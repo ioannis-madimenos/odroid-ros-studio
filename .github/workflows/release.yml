@@ -57,10 +57,12 @@ jobs:
           cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
       - name: End-to-end smoke test (connect, files, jobs, examples)
         run: python3 packaging/smoke_test.py
-      - name: Desktop window opens and loads the app
+      - name: Desktop window opens and loads the app (virtual X display, software OpenGL)
         run: |
           set -o pipefail
-          QT_QPA_PLATFORM=offscreen STUDIO_DEBUG=1 STUDIO_AUTOCLOSE=10 timeout 120 odroid-ros-studio 2>&1 | tee window.log
+          sudo apt-get install -y xvfb
+          LIBGL_ALWAYS_SOFTWARE=1 STUDIO_DEBUG=1 STUDIO_AUTOCLOSE=10 \
+            timeout 120 xvfb-run -a -s "-screen 0 1600x1000x24" odroid-ros-studio 2>&1 | tee window.log
           grep -q "page loaded: True" window.log
           grep "Qt binding" window.log
 
