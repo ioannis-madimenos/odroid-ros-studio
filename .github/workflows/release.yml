@@ -1,0 +1,85 @@
+name: Build, test and release the .deb
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: |
+          VERSION="$(cat VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          bash packaging/build_deb.sh "$VERSION"
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - name: Install the .deb like a user would (apt pulls in dependencies)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb
+          apt-cache policy python3-asyncssh python3-aiohttp | grep -E "^python3|Installed"
+          python3 -c "import PyQt6.QtWebEngineWidgets" 2>/dev/null && echo "Qt: PyQt6" || python3 -c "import PyQt5.QtWebEngineWidgets" && echo "Qt: PyQt5 (or PyQt6)"
+          test -x /usr/bin/odroid-ros-studio
+          desktop-file-validate /usr/share/applications/odroid-ros-studio.desktop
+      - name: Start an SSH server to act as the board
+        run: |
+          sudo apt-get install -y openssh-server
+          sudo systemctl start ssh
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519
+          cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
+      - name: End-to-end smoke test (connect, files, jobs, examples)
+        run: python3 packaging/smoke_test.py
+      - name: Desktop window opens and loads the app
+        run: |
+          set -o pipefail
+          QT_QPA_PLATFORM=offscreen STUDIO_DEBUG=1 STUDIO_AUTOCLOSE=10 timeout 120 odroid-ros-studio 2>&1 | tee window.log
+          grep -q "page loaded: True" window.log
+          grep "Qt binding" window.log
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+          path: dist
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/odroid-ros-studio_*_all.deb dist/odroid-ros-studio_latest_all.deb
+          sed "s/@VERSION@/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.deb --title "ODROID ROS Studio ${GITHUB_REF_NAME}" --notes-file notes.md

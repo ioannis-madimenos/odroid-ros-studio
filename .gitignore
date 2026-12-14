@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 .idea/
 legacy_v1_backup.tar.gz
+dist/

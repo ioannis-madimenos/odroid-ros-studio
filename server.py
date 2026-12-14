@@ -72,7 +72,10 @@ if os.environ.get("STUDIO_DEBUG"):
 from aiohttp import WSMsgType, web  # noqa: E402
 
 APP_NAME = "ODROID ROS Studio"
-VERSION = "2.0"
+try:
+    VERSION = (HERE / "VERSION").read_text().strip()
+except OSError:
+    VERSION = "dev"
 STATIC = HERE / "static"
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "odroid-ros-studio"

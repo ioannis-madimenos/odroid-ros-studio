@@ -22,17 +22,34 @@ HERE = Path(__file__).resolve().parent
 VENV_PY = HERE / ".venv" / "bin" / "python"
 
 
-def ensure_env(want_qt: bool):
-    """Make sure we run inside ./.venv with the dependencies; set it up on first run."""
-    def have(mod):
-        try:
-            __import__(mod)
-            return True
-        except ImportError:
-            return False
+QT_BINDINGS = ("PySide6", "PyQt6", "PyQt5")
 
+
+def have(mod):
+    try:
+        __import__(mod)
+        return True
+    except ImportError:
+        return False
+
+
+def have_qt():
+    return any(have(f"{b}.QtWebEngineWidgets") for b in QT_BINDINGS)
+
+
+def ensure_env(want_qt: bool):
+    """Make sure the dependencies are importable.
+
+    Installed from the .deb (marker file `.packaged`): use the system's Python packages.
+    Run from a source checkout: use ./.venv, creating it on first run.
+    """
     have_base = have("aiohttp") and have("asyncssh")
-    if have_base and (not want_qt or have("PySide6.QtWebEngineWidgets")):
+    if (HERE / ".packaged").exists():
+        if not have_base:
+            raise SystemExit("Missing Python packages. Install them with:\n"
+                             "  sudo apt install python3-aiohttp python3-asyncssh")
+        return  # without Qt, main() falls back to the browser
+    if have_base and (not want_qt or have_qt()):
         return
     script, args = str(HERE / "studio.py"), sys.argv[1:]
     in_venv = Path(sys.prefix).resolve() == (HERE / ".venv").resolve()
@@ -55,6 +72,36 @@ def ensure_env(want_qt: bool):
         print("Could not install the desktop window; using the browser instead.", flush=True)
         args = ["--browser", *args]
     os.execv(str(VENV_PY), [str(VENV_PY), script, *args])
+
+
+def load_qt():
+    """The Qt classes we need, from whichever binding is installed (PySide6, PyQt6 or PyQt5)."""
+    import importlib
+    from types import SimpleNamespace
+    for b in QT_BINDINGS:
+        try:
+            mod = lambda m: importlib.import_module(f"{b}.{m}")  # noqa: E731
+            core, gui, widgets, webw = mod("QtCore"), mod("QtGui"), mod("QtWidgets"), mod("QtWebEngineWidgets")
+            webc = webw if b == "PyQt5" else mod("QtWebEngineCore")
+        except ImportError:
+            continue
+        return SimpleNamespace(
+            binding=b, core=core, QUrl=core.QUrl, Qt=core.Qt, QStandardPaths=core.QStandardPaths,
+            QTimer=core.QTimer, QCoreApplication=core.QCoreApplication, QEvent=core.QEvent,
+            QDesktopServices=gui.QDesktopServices, QIcon=gui.QIcon, QKeySequence=gui.QKeySequence,
+            QShortcut=getattr(gui, "QShortcut", None) or widgets.QShortcut,
+            QApplication=widgets.QApplication, QMainWindow=widgets.QMainWindow, QMessageBox=widgets.QMessageBox,
+            QWebEngineView=webw.QWebEngineView, QWebEnginePage=webc.QWebEnginePage,
+            QWebEngineProfile=webc.QWebEngineProfile, QWebEngineSettings=webc.QWebEngineSettings)
+    return None
+
+
+def qenum(cls, scope, name):
+    """Qt enum value that works with scoped (Qt6) and unscoped (Qt5) enums."""
+    try:
+        return getattr(getattr(cls, scope), name)
+    except AttributeError:
+        return getattr(cls, name)
 
 
 def start_server():
@@ -95,84 +142,89 @@ def run_browser():
         stop()
 
 
-def run_desktop():
+def run_desktop(qt):
     if "--no-gpu" in sys.argv or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
         # safe mode for broken GPU drivers (and required for headless runs)
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " --disable-gpu").strip()
-    from PySide6.QtCore import QUrl, Qt, QStandardPaths
-    from PySide6.QtGui import QDesktopServices, QIcon, QKeySequence, QShortcut
-    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
-    from PySide6.QtWebEngineWidgets import QWebEngineView
-    from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+    Q = qt
+    WA = lambda n: qenum(Q.QWebEngineSettings, "WebAttribute", n)  # noqa: E731
+    MB = lambda n: qenum(Q.QMessageBox, "StandardButton", n)  # noqa: E731
+    debug = bool(os.environ.get("STUDIO_DEBUG"))
+    if debug:
+        print(f"[studio] Qt binding: {Q.binding}", flush=True)
 
-    QApplication.setApplicationName("odroid-ros-studio")
-    QApplication.setApplicationDisplayName("ODROID ROS Studio")
-    QApplication.setDesktopFileName("odroid-ros-studio")
-    app = QApplication(sys.argv)
-    icon = QIcon()
+    Q.QApplication.setApplicationName("odroid-ros-studio")
+    Q.QApplication.setApplicationDisplayName("ODROID ROS Studio")
+    Q.QApplication.setDesktopFileName("odroid-ros-studio")
+    app = Q.QApplication(sys.argv)
+    icon = Q.QIcon()
     for size in (16, 24, 32, 48, 64, 128, 256, 512):
-        icon.addFile(str(HERE / "static" / "icons" / f"odroid-ros-studio-{size}.png"))
+        f = HERE / "static" / "icons" / f"odroid-ros-studio-{size}.png"
+        if f.exists():
+            icon.addFile(str(f))
     if icon.isNull():
-        icon = QIcon(str(HERE / "static" / "icon.svg"))
+        icon = Q.QIcon(str(HERE / "static" / "icon.svg"))
     app.setWindowIcon(icon)
 
     url, stop = start_server()
 
-    class Page(QWebEnginePage):
+    class Page(Q.QWebEnginePage):
         def acceptNavigationRequest(self, qurl, nav_type, is_main):
             # external links (docs etc.) open in the normal browser
             if qurl.host() not in ("127.0.0.1", "localhost") and qurl.scheme() in ("http", "https"):
-                QDesktopServices.openUrl(qurl)
+                Q.QDesktopServices.openUrl(qurl)
                 return False
             return super().acceptNavigationRequest(qurl, nav_type, is_main)
 
         def createWindow(self, _type):
-            helper = QWebEnginePage(self.profile(), self)
+            helper = Q.QWebEnginePage(self.profile(), self)
 
             def go(u):
                 if u.host() in ("127.0.0.1", "localhost"):
                     self.setUrl(u)
                 else:
-                    QDesktopServices.openUrl(u)
+                    Q.QDesktopServices.openUrl(u)
                 helper.deleteLater()
             helper.urlChanged.connect(go)
             return helper
 
         def javaScriptConsoleMessage(self, level, message, line, source):
-            if os.environ.get("STUDIO_DEBUG"):
+            if debug:
                 print(f"[js] {message} ({source}:{line})", flush=True)
 
-    data_dir = Path(QStandardPaths.writableLocation(QStandardPaths.AppDataLocation) or
-                    Path.home() / ".local/share/odroid-ros-studio")
-    profile = QWebEngineProfile("odroid-ros-studio")
+    loc = qenum(Q.QStandardPaths, "StandardLocation", "AppDataLocation")
+    data_dir = Path(Q.QStandardPaths.writableLocation(loc) or Path.home() / ".local/share/odroid-ros-studio")
+    profile = Q.QWebEngineProfile("odroid-ros-studio")
     profile.setPersistentStoragePath(str(data_dir / "web"))
     profile.setCachePath(str(data_dir / "cache"))
     s = profile.settings()
-    s.setAttribute(QWebEngineSettings.JavascriptCanAccessClipboard, True)
-    s.setAttribute(QWebEngineSettings.JavascriptCanPaste, True)
-    s.setAttribute(QWebEngineSettings.LocalStorageEnabled, True)
-    s.setAttribute(QWebEngineSettings.FullScreenSupportEnabled, True)
+    for attr in ("JavascriptCanAccessClipboard", "JavascriptCanPaste", "LocalStorageEnabled", "FullScreenSupportEnabled"):
+        try:
+            s.setAttribute(WA(attr), True)
+        except AttributeError:
+            pass
     profile.downloadRequested.connect(lambda item: item.accept())
 
-    class Window(QMainWindow):
+    class Window(Q.QMainWindow):
         def __init__(self):
             super().__init__()
             self.setWindowTitle("ODROID ROS Studio")
             self.setWindowIcon(icon)
             self.resize(1480, 920)
-            self.view = QWebEngineView(self)
+            self.view = Q.QWebEngineView(self)
             self.page = Page(profile, self.view)
             self.view.setPage(self.page)
-            self.view.setContextMenuPolicy(Qt.NoContextMenu)
+            self.view.setContextMenuPolicy(qenum(Q.Qt, "ContextMenuPolicy", "NoContextMenu"))
             self.setCentralWidget(self.view)
-            if os.environ.get("STUDIO_DEBUG"):
+            if debug:
                 self.view.loadFinished.connect(lambda ok: print(f"[studio] page loaded: {ok}", flush=True))
-            self.view.load(QUrl(url))
+            self.view.load(Q.QUrl(url))
             self._closing_ok = False
-            QShortcut(QKeySequence("F11"), self, activated=self.toggle_full)
-            QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self.view.setZoomFactor(self.view.zoomFactor() + 0.1))
-            QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self.view.setZoomFactor(max(0.5, self.view.zoomFactor() - 0.1)))
-            QShortcut(QKeySequence("Ctrl+0"), self, activated=lambda: self.view.setZoomFactor(1.0))
+            zoom = self.view.setZoomFactor
+            for keys, fn in (("F11", self.toggle_full), ("Ctrl+=", lambda: zoom(self.view.zoomFactor() + 0.1)),
+                             ("Ctrl+-", lambda: zoom(max(0.5, self.view.zoomFactor() - 0.1))), ("Ctrl+0", lambda: zoom(1.0))):
+                sc = Q.QShortcut(Q.QKeySequence(keys), self)
+                sc.activated.connect(fn)
 
         def toggle_full(self):
             self.showNormal() if self.isFullScreen() else self.showFullScreen()
@@ -191,9 +243,9 @@ def run_desktop():
                         parts.append(f"{unsaved} file(s) have unsaved changes")
                     if running:
                         parts.append(f"{running} job(s) are still running on the board and will be stopped")
-                    ans = QMessageBox.question(self, "Quit ODROID ROS Studio?", ".\n".join(parts) + ".\n\nQuit anyway?",
-                                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-                    if ans != QMessageBox.Yes:
+                    ans = Q.QMessageBox.question(self, "Quit ODROID ROS Studio?", ".\n".join(parts) + ".\n\nQuit anyway?",
+                                                 MB("Yes") | MB("No"), MB("No"))
+                    if ans != MB("Yes"):
                         return
                 self._closing_ok = True
                 self.close()
@@ -204,30 +256,29 @@ def run_desktop():
 
     # quit cleanly on Ctrl+C / SIGTERM (Qt's loop must hand control back to Python now and then)
     import signal
-    from PySide6.QtCore import QTimer
 
     def on_signal(*_):
-        if os.environ.get("STUDIO_DEBUG"):
-            print("[studio] signal received, quitting", flush=True)
         win._closing_ok = True
         app.quit()
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
     if os.environ.get("STUDIO_AUTOCLOSE"):  # for automated tests
-        QTimer.singleShot(int(os.environ["STUDIO_AUTOCLOSE"]) * 1000, win.close)
-    tick = QTimer()
+        Q.QTimer.singleShot(int(os.environ["STUDIO_AUTOCLOSE"]) * 1000, win.close)
+    tick = Q.QTimer()
     tick.timeout.connect(lambda: None)
     tick.start(300)
 
-    code = app.exec()
-    if os.environ.get("STUDIO_DEBUG"):
+    code = (getattr(app, "exec", None) or app.exec_)()
+    if debug:
         print("[studio] event loop ended", flush=True)
     # Qt WebEngine aborts if the profile is destroyed before its page: tear down in order.
-    from PySide6.QtCore import QCoreApplication, QEvent
-    win.view.setPage(QWebEnginePage(win.view))  # detach our page from the view
-    win.page.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    app.processEvents()
+    try:
+        win.view.setPage(Q.QWebEnginePage(win.view))  # detach our page from the view
+        win.page.deleteLater()
+        Q.QCoreApplication.sendPostedEvents(None, qenum(Q.QEvent, "Type", "DeferredDelete"))
+        app.processEvents()
+    except Exception:
+        pass
     stop()
     sys.stdout.flush()
     os._exit(code)
@@ -239,13 +290,13 @@ def main():
     if browser:
         run_browser()
         return
-    try:
-        import PySide6.QtWebEngineWidgets  # noqa: F401
-    except ImportError:
-        print("Qt WebEngine not available; opening in the browser instead.", flush=True)
+    qt = load_qt()
+    if qt is None:
+        print("Qt WebEngine is not installed; opening in the browser instead.\n"
+              "(Ubuntu: sudo apt install python3-pyqt6.qtwebengine  or  python3-pyqt5.qtwebengine)", flush=True)
         run_browser()
         return
-    run_desktop()
+    run_desktop(qt)
 
 
 if __name__ == "__main__":

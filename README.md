@@ -4,7 +4,19 @@ A desktop app for writing, building and running ROS 2 code on an ODROID N2 (or a
 from your computer, over SSH. Your code lives on the board; the app gives you an editor, terminals,
 one-click build/run and a live view of the ROS graph.
 
-## Install (once)
+## Install on Ubuntu (easiest)
+
+Download the `.deb` from the [latest release](https://github.com/ioannis-madimenos/odroid-ros-studio/releases/latest)
+and double-click it, or:
+
+```bash
+wget https://github.com/ioannis-madimenos/odroid-ros-studio/releases/latest/download/odroid-ros-studio_latest_all.deb
+sudo apt install ./odroid-ros-studio_latest_all.deb
+```
+
+Works on Ubuntu 22.04 and newer (and Debian 12). Everything it needs comes from Ubuntu's own repositories.
+
+## Install from source (any Linux)
 
     ./install.sh
 
@@ -91,5 +103,7 @@ editor font size and auto-save before build. Saved boards: `~/.config/odroid-ros
 * `studio.py`: desktop app (starts the backend and the window).
 * `server.py`: backend (SSH, SFTP, jobs, ROS); also runs alone in browser mode.
 * `examples.py`: the example projects and node templates (beginner-commented).
+* `packaging/`: .deb build script and the end-to-end test. Pushing a tag `vX.Y.Z` builds, tests
+  (Ubuntu 22.04 + 24.04) and publishes a release automatically (`.github/workflows/release.yml`).
 * `static/`: user interface. Bundled: Monaco Editor and xterm.js (MIT).
 * The previous version of the app is the first commit in the git history.
