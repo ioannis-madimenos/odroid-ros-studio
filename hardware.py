@@ -265,6 +265,9 @@ done
 SIGNATURE_SCRIPT = ("ls -1 /dev/ttyUSB* /dev/ttyACM* /dev/video* /dev/input/js* /dev/i2c-* 2>/dev/null; "
                     "cat /sys/bus/usb/devices/*/idProduct 2>/dev/null | sort")
 
+# Board platforms are pinned to versions that micro_ros_platformio builds with
+# (newer ones broke it: espressif32 9 = Arduino-ESP32 3.x, teensy 6 = GCC 15). CI checks these.
+
 # USB IDs -> what it most likely is
 USB_IDS = {
     "10c4:ea60": {"chip": "CP210x USB-serial", "guess": "esp32", "maybe": ["esp32", "rplidar", "serial"]},
@@ -303,31 +306,31 @@ USB_IDS = {
 
 # Everything the app knows how to handle. "mcu" entries can run micro-ROS (platform/board for PlatformIO).
 DEVICE_TYPES = {
-    "esp32": {"label": "ESP32 board", "group": "mcu", "mcu": {"platform": "espressif32", "board": "esp32dev", "upload_speed": 921600},
+    "esp32": {"label": "ESP32 board", "group": "mcu", "mcu": {"platform": "espressif32 @ 6.9.0", "board": "esp32dev", "upload_speed": 921600},
               "level": "automatic", "note": "ESP32 DevKit and most ESP32 boards with a USB-serial chip."},
-    "esp32s3": {"label": "ESP32-S3 board (USB-serial chip)", "group": "mcu", "mcu": {"platform": "espressif32", "board": "esp32-s3-devkitc-1", "upload_speed": 921600},
+    "esp32s3": {"label": "ESP32-S3 board (USB-serial chip)", "group": "mcu", "mcu": {"platform": "espressif32 @ 6.9.0", "board": "esp32-s3-devkitc-1", "upload_speed": 921600},
                 "level": "automatic"},
     "esp32s3_native": {"label": "ESP32-S3 (native USB port)", "group": "mcu", "level": "automatic",
-                       "mcu": {"platform": "espressif32", "board": "esp32-s3-devkitc-1",
+                       "mcu": {"platform": "espressif32 @ 6.9.0", "board": "esp32-s3-devkitc-1",
                                "build_flags": "-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1"}},
     "esp32c3_native": {"label": "ESP32-C3 (native USB port)", "group": "mcu", "level": "automatic",
-                       "mcu": {"platform": "espressif32", "board": "esp32-c3-devkitm-1",
+                       "mcu": {"platform": "espressif32 @ 6.9.0", "board": "esp32-c3-devkitm-1",
                                "build_flags": "-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1"}},
-    "pico": {"label": "Raspberry Pi Pico", "group": "mcu", "mcu": {"platform": "raspberrypi", "board": "pico"},
+    "pico": {"label": "Raspberry Pi Pico", "group": "mcu", "mcu": {"platform": "raspberrypi @ 1.20.0", "board": "pico"},
              "level": "experimental", "note": "If uploading fails, hold BOOTSEL while plugging it in and try again."},
-    "teensy41": {"label": "Teensy 4.1", "group": "mcu", "mcu": {"platform": "teensy", "board": "teensy41"}, "level": "experimental",
+    "teensy41": {"label": "Teensy 4.1", "group": "mcu", "mcu": {"platform": "teensy @ 5.0.0", "board": "teensy41"}, "level": "experimental",
                  "note": "Press the button on the Teensy if the upload waits."},
-    "teensy40": {"label": "Teensy 4.0", "group": "mcu", "mcu": {"platform": "teensy", "board": "teensy40"}, "level": "experimental"},
-    "due": {"label": "Arduino Due", "group": "mcu", "mcu": {"platform": "atmelsam", "board": "due"}, "level": "experimental"},
+    "teensy40": {"label": "Teensy 4.0", "group": "mcu", "mcu": {"platform": "teensy @ 5.0.0", "board": "teensy40"}, "level": "experimental"},
+    "due": {"label": "Arduino Due", "group": "mcu", "mcu": {"platform": "atmelsam @ 8.3.0", "board": "due"}, "level": "experimental"},
     "nanorp2040connect": {"label": "Arduino Nano RP2040 Connect", "group": "mcu",
-                          "mcu": {"platform": "raspberrypi", "board": "nanorp2040connect"}, "level": "experimental"},
-    "portenta_h7": {"label": "Arduino Portenta H7", "group": "mcu", "mcu": {"platform": "ststm32", "board": "portenta_h7_m7"},
+                          "mcu": {"platform": "raspberrypi @ 1.20.0", "board": "nanorp2040connect"}, "level": "experimental"},
+    "portenta_h7": {"label": "Arduino Portenta H7", "group": "mcu", "mcu": {"platform": "ststm32 @ 17.6.0", "board": "portenta_h7_m7"},
                     "level": "experimental"},
-    "arduino_uno": {"label": "Arduino Uno", "group": "arduino", "bridge": {"platform": "atmelavr", "board": "uno"},
+    "arduino_uno": {"label": "Arduino Uno", "group": "arduino", "bridge": {"platform": "atmelavr @ 5.3.0", "board": "uno"},
                     "note": "Too small for micro-ROS: use the serial bridge instead."},
-    "arduino_mega": {"label": "Arduino Mega 2560", "group": "arduino", "bridge": {"platform": "atmelavr", "board": "megaatmega2560"},
+    "arduino_mega": {"label": "Arduino Mega 2560", "group": "arduino", "bridge": {"platform": "atmelavr @ 5.3.0", "board": "megaatmega2560"},
                      "note": "Too small for micro-ROS: use the serial bridge instead."},
-    "arduino_nano_clone": {"label": "Arduino Nano (clone)", "group": "arduino", "bridge": {"platform": "atmelavr", "board": "nanoatmega328new"},
+    "arduino_nano_clone": {"label": "Arduino Nano (clone)", "group": "arduino", "bridge": {"platform": "atmelavr @ 5.3.0", "board": "nanoatmega328new"},
                            "note": "Too small for micro-ROS: use the serial bridge instead. Very old clones need the “old bootloader” setting."},
     "stm32": {"label": "STM32 board", "group": "other", "note": "micro-ROS on STM32 needs STM32CubeIDE; not automatic yet."},
     "rplidar": {"label": "RPLIDAR laser scanner", "group": "sensor", "sensor": "lidar"},
