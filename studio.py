@@ -111,6 +111,17 @@ def load_qt():
     return None
 
 
+def qt_platform_ok() -> bool:
+    """Qt 6 on X11 aborts at start without libxcb-cursor; on Wayland prefer the native backend."""
+    import ctypes.util
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return True
+    if os.environ.get("WAYLAND_DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "wayland;xcb"
+        return True
+    return ctypes.util.find_library("xcb-cursor") is not None
+
+
 def qenum(cls, scope, name):
     """Qt enum value that works with scoped (Qt6) and unscoped (Qt5) enums."""
     try:
@@ -323,6 +334,12 @@ def main():
         os.environ["STUDIO_HINT"] = "old_qt"
         print("This system's Qt WebEngine is missing or too old for the editor; opening in the browser.\n"
               "For the desktop window run once:  odroid-ros-studio --install-window", flush=True)
+        run_browser()
+        return
+    if qt is not None and qt.binding != "PyQt5" and not qt_platform_ok():
+        os.environ["STUDIO_HINT"] = "xcb_cursor"
+        print("The desktop window needs libxcb-cursor0: sudo apt install libxcb-cursor0\n"
+              "Opening in the browser for now.", flush=True)
         run_browser()
         return
     if qt is None:

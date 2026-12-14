@@ -2151,6 +2151,7 @@ window.studioQuitInfo = () => [[...S.files.values()].filter((f) => f.dirty).leng
   connectEvents();
   try { await loadConfig(); } catch (e) { toastErr(e); }
   renderBoards();
+  if (S.cfg.hint === "xcb_cursor") toast("Running in your web browser", "For the desktop window install one small library, then restart the app:\nsudo apt install libxcb-cursor0", { timeout: 0 });
   if (S.cfg.hint === "old_qt" && !store.get("oldQtHint", false)) {
     store.set("oldQtHint", true);
     toast("Running in your web browser", "This system's built-in window engine is too old for the editor. For the desktop window, run once in a terminal:\nodroid-ros-studio --install-window", { timeout: 0 });
