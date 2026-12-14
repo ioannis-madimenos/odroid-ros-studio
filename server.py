@@ -63,6 +63,7 @@ if __name__ == "__main__":
 
 import warnings  # noqa: E402
 warnings.filterwarnings("ignore", message=".*DSA.*")
+warnings.filterwarnings("ignore", module=r"asyncssh")  # old ciphers deprecated by cryptography: harmless noise
 import asyncssh  # noqa: E402
 from examples import EXAMPLES, PY_TEMPLATES, example_files, launch_file  # noqa: E402
 if os.environ.get("STUDIO_DEBUG"):
@@ -196,6 +197,17 @@ class Job:
                 "code": self.code, "started": self.started, "ended": self.ended}
 
 
+def conn_alive(conn) -> bool:
+    """Is this SSH connection still open? (asyncssh < 2.14 has no is_closed())"""
+    if conn is None:
+        return False
+    is_closed = getattr(conn, "is_closed", None)
+    if is_closed is not None:
+        return not is_closed()
+    transport = getattr(conn, "_transport", None)
+    return transport is not None and not transport.is_closing()
+
+
 class Studio:
     def __init__(self):
         self.conn = None
@@ -211,7 +223,7 @@ class Studio:
 
     @property
     def connected(self):
-        return self.conn is not None and not self.conn.is_closed()
+        return conn_alive(self.conn)
 
     def require(self):
         if not self.connected:
