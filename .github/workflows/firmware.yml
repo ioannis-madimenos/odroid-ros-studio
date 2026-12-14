@@ -1,0 +1,56 @@
+name: micro-ROS firmware builds
+
+# Compiles the firmware the app generates, for the boards it supports, so a broken
+# template is caught before it reaches anyone's microcontroller.
+on:
+  push:
+    paths: ["hardware.py", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["hardware.py"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { type: esp32, distro: jazzy }
+          - { type: esp32, distro: humble }
+          - { type: esp32s3_native, distro: jazzy }
+          - { type: pico, distro: jazzy }
+          - { type: teensy41, distro: jazzy }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PlatformIO
+        run: pip install -U platformio
+      - name: Generate the project like the app does
+        run: |
+          python3 - <<'PY'
+          import os, hardware
+          t, d = "${{ matrix.type }}", "${{ matrix.distro }}"
+          os.makedirs("fw/src", exist_ok=True)
+          open("fw/platformio.ini", "w").write(hardware.platformio_ini(t, "test_node", d, "/dev/ttyUSB0"))
+          open("fw/src/main.cpp", "w").write(hardware.microros_firmware("test_node", d))
+          PY
+          cat fw/platformio.ini
+      - name: Build (downloads toolchains and builds micro-ROS)
+        run: cd fw && pio run
+  bridge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -U platformio
+      - name: Serial-bridge sketch for Arduino Uno and Mega
+        run: |
+          for t in arduino_uno arduino_mega; do
+            python3 -c "import os, hardware as h; os.makedirs('$t/src', exist_ok=True); open('$t/platformio.ini','w').write(h.platformio_ini('$t','bridge','jazzy','/dev/ttyACM0', microros=False)); open('$t/src/main.cpp','w').write(h.BRIDGE_MAIN)"
+            (cd $t && pio run)
+          done
