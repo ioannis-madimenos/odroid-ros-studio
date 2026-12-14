@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ODROID ROS Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
+<style>
+  :root {
+    --bg: #1b1e24; --panel: #22262e; --panel2: #2a2f39; --line: #343a46; --text: #d8dde6; --muted: #8b94a5;
+    --accent: #4aa8ff; --good: #4cc38a; --bad: #ef6a6a; --warn: #e5b45a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #1f6fb8; border-color: #2b86d8; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  input, select, textarea { background: #15181d; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; width: 100%; }
+  input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
+  label { display: block; color: var(--muted); margin: 8px 0 3px; font-size: 12px; }
+
+  #app { display: grid; grid-template-rows: 40px 1fr; height: 100%; }
+  #topbar { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #topbar .logo { font-weight: 600; margin-right: 6px; }
+  #pill { padding: 2px 10px; border-radius: 99px; background: #3a2226; color: var(--bad); font-size: 12px; }
+  #pill.on { background: #1d3a2e; color: var(--good); }
+  .spacer { flex: 1; }
+  #main { display: grid; grid-template-columns: 260px 1fr; min-height: 0; }
+  #side { border-right: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  #sidehead { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  #sidehead .path { flex: 1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sidehead button { padding: 1px 7px; }
+  #tree { overflow: auto; flex: 1; padding: 4px 0; user-select: none; }
+  .node { padding: 1px 6px; white-space: nowrap; cursor: pointer; display: flex; gap: 5px; align-items: center; }
+  .node:hover { background: var(--panel2); }
+  .node.sel { background: #243a52; }
+  .node .ic { width: 14px; text-align: center; color: var(--muted); flex: none; }
+  .node.dir .ic { color: var(--warn); }
+  .children { margin-left: 12px; border-left: 1px solid #2d333e; }
+  #center { display: grid; grid-template-rows: 1fr 6px var(--bottomh, 300px); min-width: 0; min-height: 0; }
+  #editorwrap { display: grid; grid-template-rows: 34px 1fr; min-height: 0; }
+  #etoolbar { display: flex; align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); overflow: hidden; }
+  #tabs { display: flex; flex: 1; overflow-x: auto; min-width: 0; }
+  .tab { padding: 7px 12px; border-right: 1px solid var(--line); cursor: pointer; white-space: nowrap; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .tab.active { background: var(--bg); color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+  .tab .x { opacity: .5; } .tab .x:hover { opacity: 1; color: var(--bad); }
+  .tab .dot { color: var(--warn); display: none; } .tab.dirty .dot { display: inline; }
+  #actions { display: flex; gap: 4px; padding: 0 6px; flex: none; }
+  #editor { min-height: 0; position: relative; }
+  #welcome { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); text-align: center; line-height: 1.8; }
+  #splitter { background: var(--line); cursor: row-resize; }
+  #splitter:hover { background: var(--accent); }
+  #bottom { display: grid; grid-template-rows: 32px 1fr; background: var(--panel); min-height: 0; }
+  #btabs { display: flex; border-bottom: 1px solid var(--line); align-items: center; }
+  .btab { padding: 6px 14px; cursor: pointer; color: var(--muted); }
+  .btab.active { color: var(--text); box-shadow: inset 0 -2px var(--accent); }
+  .pane { display: none; min-height: 0; height: 100%; }
+  .pane.active { display: block; }
+  #pane-term, #pane-jobs .term { background: #111; padding: 4px 0 0 6px; }
+  #pane-jobs.active { display: grid; grid-template-columns: 250px 1fr; }
+  #joblist { border-right: 1px solid var(--line); overflow: auto; }
+  .job { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid #2d333e; }
+  .job:hover { background: var(--panel2); } .job.sel { background: #243a52; }
+  .job .st { font-size: 11px; } .st.running { color: var(--warn); } .st.ok { color: var(--good); } .st.fail { color: var(--bad); }
+  .job .row { display: flex; gap: 6px; align-items: center; }
+  .job .title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #jobright { display: grid; grid-template-rows: 30px 1fr; min-height: 0; }
+  #jobbar { display: flex; gap: 6px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--line); color: var(--muted); }
+  #pane-ros.active { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); }
+  .roscol { background: var(--panel); display: grid; grid-template-rows: 34px 1fr; min-height: 0; }
+  .roscol header { display: flex; align-items: center; gap: 6px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  .roscol header b { flex: 1; }
+  .roscol ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
+  .roscol li { padding: 3px 10px; cursor: pointer; border-bottom: 1px solid #2a2f39; word-break: break-all; }
+  .roscol li:hover { background: var(--panel2); } .roscol li.sel { background: #243a52; }
+  .roscol li small { color: var(--muted); display: block; }
+  .rosact { display: flex; gap: 4px; padding: 6px 8px; flex-wrap: wrap; border-top: 1px solid var(--line); }
+  .empty { padding: 14px; color: var(--muted); }
+
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; width: 420px; max-width: 92vw; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog h3 { margin: 0 0 6px; }
+  dialog .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .err { color: var(--bad); margin-top: 10px; white-space: pre-wrap; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .row2 { display: grid; grid-template-columns: 1fr 90px; gap: 8px; }
+  .chk { display: flex; align-items: center; gap: 6px; color: var(--text); margin-top: 10px; }
+  .chk input { width: auto; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #2f3642; border: 1px solid var(--line);
+    padding: 8px 14px; border-radius: 8px; display: none; z-index: 20; max-width: 70vw; white-space: pre-wrap; }
+  #ctx { position: fixed; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; z-index: 30; display: none; min-width: 160px; }
+  #ctx div { padding: 5px 14px; cursor: pointer; } #ctx div:hover { background: #243a52; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <span class="logo">ODROID ROS Studio</span>
+    <span id="pill">not connected</span>
+    <span class="spacer"></span>
+    <button id="btnSettings">Settings</button>
+    <button id="btnConnect" class="primary">Connect…</button>
+    <button id="btnDisconnect" style="display:none">Disconnect</button>
+  </div>
+  <div id="main">
+    <div id="side">
+      <div id="sidehead">
+        <span class="path" id="rootpath" title=""></span>
+        <button id="btnNewFile" title="New file in the selected folder">+📄</button>
+        <button id="btnNewDir" title="New folder in the selected folder">+📁</button>
+        <button id="btnRefresh" title="Refresh">⟳</button>
+      </div>
+      <div id="tree"><div class="empty">Connect to a board to browse its files.</div></div>
+    </div>
+    <div id="center">
+      <div id="editorwrap">
+        <div id="etoolbar">
+          <div id="tabs"></div>
+          <div id="actions">
+            <button id="aSave" title="Ctrl+S">Save</button>
+            <button id="aBuild" class="primary">Build</button>
+            <button id="aTest">Test</button>
+            <button id="aRun">Run…</button>
+            <button id="aLaunch">Launch…</button>
+            <button id="aPkg">New package…</button>
+            <button id="aCustom">Command…</button>
+          </div>
+        </div>
+        <div id="editor"><div id="welcome">Open a file from the tree to start editing.<br>Ctrl+S saves it to the board.</div></div>
+      </div>
+      <div id="splitter"></div>
+      <div id="bottom">
+        <div id="btabs">
+          <div class="btab active" data-pane="term">Terminal</div>
+          <div class="btab" data-pane="jobs">Jobs <span id="jobcount"></span></div>
+          <div class="btab" data-pane="ros">ROS</div>
+          <span class="spacer"></span>
+          <button id="btnTermReconnect" style="margin-right:6px;padding:1px 8px">Reconnect terminal</button>
+        </div>
+        <div>
+          <div class="pane active" id="pane-term"></div>
+          <div class="pane" id="pane-jobs">
+            <div id="joblist"><div class="empty">No jobs yet. Use Build, Run… or Launch….</div></div>
+            <div id="jobright">
+              <div id="jobbar"><span id="jobtitle">—</span><span class="spacer"></span>
+                <button id="btnJobStop" class="danger">Stop (Ctrl-C)</button><button id="btnJobRemove">Remove</button></div>
+              <div class="term" id="jobterm"></div>
+            </div>
+          </div>
+          <div class="pane" id="pane-ros">
+            <div class="roscol" data-kind="nodes"><header><b>Nodes</b><button class="ref">Refresh</button></header><ul></ul>
+              <div class="rosact"><button data-act="node_info" disabled>Info</button></div></div>
+            <div class="roscol" data-kind="topics"><header><b>Topics</b><button class="ref">Refresh</button></header><ul></ul>
+              <div class="rosact"><button data-act="echo" disabled>Echo</button><button data-act="hz" disabled>Rate (hz)</button><button data-act="topic_info" disabled>Info</button></div></div>
+            <div class="roscol" data-kind="services"><header><b>Services</b><button class="ref">Refresh</button></header><ul></ul>
+              <div class="rosact"><span class="note" style="margin:0">Use the terminal for <code>ros2 service call</code>.</span></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="dlgConnect">
+  <h3>Connect to your ODROID</h3>
+  <div class="row2"><div><label>Host / IP</label><input id="cHost" placeholder="10.0.0.37" autocomplete="off"></div>
+    <div><label>SSH port</label><input id="cPort" value="22"></div></div>
+  <label>User</label><input id="cUser" placeholder="your user" autocomplete="off">
+  <label>Password</label><input id="cPass" type="password" autocomplete="off" placeholder="leave empty to use your SSH key / agent">
+  <div class="note">The password stays in memory on this laptop and is never saved.</div>
+  <div class="err" id="cErr"></div>
+  <div id="cTrust" style="display:none">
+    <div class="note" style="color:var(--text)">Fingerprint: <code id="cFp"></code></div>
+    <div class="note">Only trust it if you are connecting to your own board on your own network.</div>
+  </div>
+  <div class="btns">
+    <button id="cForget" class="danger" style="display:none">Forget old key</button>
+    <button id="cTrustBtn" class="primary" style="display:none">Trust &amp; connect</button>
+    <button id="cCancel">Cancel</button>
+    <button id="cGo" class="primary">Connect</button>
+  </div>
+</dialog>
+
+<dialog id="dlgSettings">
+  <h3>Settings</h3>
+  <label>ROS setup file (sourced before every build/run)</label><input id="sRos" placeholder="/opt/ros/lyrical/setup.bash">
+  <label>Workspace folder (colcon builds here)</label><input id="sWs" placeholder="~/ros2_ws">
+  <label>Build: parallel workers (use 2 on the ODROID N2 to avoid running out of RAM)</label><input id="sWorkers" type="number" min="1" max="8">
+  <div class="btns"><button id="sCancel">Cancel</button><button id="sSave" class="primary">Save</button></div>
+</dialog>
+
+<dialog id="dlgForm">
+  <h3 id="fTitle"></h3>
+  <div id="fBody"></div>
+  <div class="err" id="fErr"></div>
+  <div class="btns"><button id="fCancel">Cancel</button><button id="fGo" class="primary">OK</button></div>
+</dialog>
+
+<div id="toast"></div>
+<div id="ctx"></div>
+
+<script src="/static/vendor/xterm/xterm.js"></script>
+<script src="/static/vendor/xterm/addon-fit.js"></script>
+<script src="/static/vendor/monaco/vs/loader.js"></script>
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const state = { connected: false, info: {}, jobs: new Map(), selJob: null, openFiles: new Map(), active: null, selNode: null,
+                settings: Object.assign({ ros: "/opt/ros/lyrical/setup.bash", ws: "~/ros2_ws", workers: 2 },
+                  JSON.parse(localStorage.getItem("studio.settings") || "{}")) };
+let monacoRef = null, editor = null;
+
+/* ---------- helpers ---------- */
+async function api(path, opts = {}) {
+  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, opts,
+    opts.body && typeof opts.body !== "string" ? { body: JSON.stringify(opts.body) } : {}));
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error((data && data.error) || res.statusText); err.data = data || {}; err.status = res.status; throw err; }
+  return data;
+}
+const post = (p, body) => api(p, { method: "POST", body });
+let toastTimer;
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = "none", 4500); }
+const b64 = (u8) => { let s = ""; u8.forEach(c => s += String.fromCharCode(c)); return btoa(s); };
+const unb64 = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const joinPath = (a, b) => a.replace(/\/+$/, "") + "/" + b;
+const dirname = (p) => p.replace(/\/[^/]*$/, "") || "/";
+const ICONS = { dir: "▸", dirOpen: "▾", file: "·" };
+
+/* ---------- terminals (xterm) ---------- */
+function makeTerm(el, opts = {}) {
+  const term = new Terminal(Object.assign({ fontFamily: 'ui-monospace, "DejaVu Sans Mono", Menlo, monospace', fontSize: 13, cursorBlink: true,
+    theme: { background: "#111111" }, scrollback: 5000, convertEol: false }, opts));
+  const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
+  return { term, fit };
+}
+const mainTerm = makeTerm($("#pane-term"));
+const jobTerm = makeTerm($("#jobterm"));
+let termWs = null;
+function connectTerminal() {
+  if (termWs) { try { termWs.close(); } catch (e) {} }
+  if (!state.connected) { mainTerm.term.reset(); mainTerm.term.write("Connect to a board to open a terminal.\r\n"); return; }
+  mainTerm.term.reset();
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${proto}://${location.host}/ws/term?cols=${mainTerm.term.cols}&rows=${mainTerm.term.rows}`);
+  ws.binaryType = "arraybuffer"; termWs = ws;
+  ws.onmessage = (e) => mainTerm.term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
+  ws.onclose = () => { if (termWs === ws) mainTerm.term.write("\r\n[disconnected]\r\n"); };
+}
+mainTerm.term.onData((d) => { if (termWs && termWs.readyState === 1) termWs.send(new TextEncoder().encode(d)); });
+mainTerm.term.onResize(({ cols, rows }) => { if (termWs && termWs.readyState === 1) termWs.send(JSON.stringify({ resize: [cols, rows] })); });
+$("#btnTermReconnect").onclick = connectTerminal;
+
+/* ---------- events websocket (jobs) ---------- */
+let evWs = null;
+function connectEvents() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  evWs = new WebSocket(`${proto}://${location.host}/ws/events`);
+  evWs.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "start") { state.jobs.set(m.job.id, m.job); renderJobs(); selectJob(m.job.id, true); showBottom("jobs"); }
+    else if (m.type === "out") { if (state.selJob === m.job) jobTerm.term.write(unb64(m.data)); }
+    else if (m.type === "exit") { const j = state.jobs.get(m.job); if (j) { j.status = "exited"; j.code = m.code; renderJobs(); updateJobBar(); } }
+  };
+  evWs.onclose = () => setTimeout(connectEvents, 1500);
+}
+jobTerm.term.onData((d) => { if (evWs && evWs.readyState === 1 && state.selJob != null) evWs.send(JSON.stringify({ type: "stdin", job: state.selJob, data: b64(new TextEncoder().encode(d)) })); });
+jobTerm.term.onResize(({ cols, rows }) => { if (evWs && evWs.readyState === 1 && state.selJob != null) evWs.send(JSON.stringify({ type: "resize", job: state.selJob, cols, rows })); });
+
+function renderJobs() {
+  const list = $("#joblist"); list.innerHTML = "";
+  const jobs = [...state.jobs.values()].reverse();
+  $("#jobcount").textContent = jobs.some(j => j.status === "running") ? "●" : "";
+  if (!jobs.length) { list.innerHTML = '<div class="empty">No jobs yet. Use Build, Run… or Launch….</div>'; return; }
+  for (const j of jobs) {
+    const d = document.createElement("div"); d.className = "job" + (j.id === state.selJob ? " sel" : "");
+    const st = j.status === "running" ? ["running", "running"] : (j.code === 0 ? ["ok", "finished"] : ["fail", `exited (${j.code})`]);
+    d.innerHTML = `<div class="row"><span class="title"></span></div><div class="st ${st[0]}">#${j.id} · ${st[1]}</div>`;
+    d.querySelector(".title").textContent = j.title;
+    d.onclick = () => selectJob(j.id);
+    list.appendChild(d);
+  }
+}
+function updateJobBar() {
+  const j = state.jobs.get(state.selJob);
+  $("#jobtitle").textContent = j ? `#${j.id} ${j.title}` : "—";
+  $("#btnJobStop").disabled = !j || j.status !== "running";
+  $("#btnJobRemove").disabled = !j || j.status === "running";
+}
+async function selectJob(id, fresh = false) {
+  state.selJob = id; renderJobs(); updateJobBar();
+  jobTerm.term.reset();
+  try { const r = await api(`/api/jobs/${id}/output`); if (state.selJob === id) jobTerm.term.write(unb64(r.data)); } catch (e) {}
+  setTimeout(() => { jobTerm.fit.fit(); }, 30);
+}
+$("#btnJobStop").onclick = () => state.selJob != null && post(`/api/jobs/${state.selJob}/stop`).catch(e => toast(e.message));
+$("#btnJobRemove").onclick = async () => {
+  const id = state.selJob; if (id == null) return;
+  try { await api(`/api/jobs/${id}`, { method: "DELETE" }); state.jobs.delete(id); state.selJob = null; jobTerm.term.reset(); renderJobs(); updateJobBar(); } catch (e) { toast(e.message); }
+};
+
+/* ---------- bottom panel ---------- */
+function showBottom(name) {
+  $$(".btab").forEach(t => t.classList.toggle("active", t.dataset.pane === name));
+  $$(".pane").forEach(p => p.classList.toggle("active", p.id === "pane-" + name));
+  setTimeout(fitAll, 30);
+  if (name === "ros" && state.connected && !$("#pane-ros").dataset.loaded) { refreshRos(); }
+}
+$$(".btab").forEach(t => t.onclick = () => showBottom(t.dataset.pane));
+function fitAll() { try { mainTerm.fit.fit(); } catch (e) {} try { jobTerm.fit.fit(); } catch (e) {} }
+window.addEventListener("resize", fitAll);
+(() => { // draggable splitter
+  const sp = $("#splitter"); let drag = false;
+  sp.onmousedown = (e) => { drag = true; e.preventDefault(); };
+  window.addEventListener("mouseup", () => { if (drag) { drag = false; fitAll(); } });
+  window.addEventListener("mousemove", (e) => { if (!drag) return;
+    const h = Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - e.clientY)); $("#center").style.setProperty("--bottomh", h + "px"); fitAll(); });
+})();
+
+/* ---------- ROS inspector ---------- */
+function rosParams() { return { ros_setup: state.settings.ros, ws: state.settings.ws }; }
+async function refreshRos(kind) {
+  const kinds = kind ? [kind] : ["nodes", "topics", "services"];
+  $("#pane-ros").dataset.loaded = "1";
+  for (const k of kinds) {
+    const col = $(`.roscol[data-kind="${k}"]`), ul = $("ul", col); ul.innerHTML = '<li class="empty">loading…</li>';
+    try {
+      const q = new URLSearchParams(Object.assign({ kind: k }, rosParams()));
+      const r = await api("/api/ros/list?" + q);
+      ul.innerHTML = "";
+      if (!r.items.length) ul.innerHTML = '<li class="empty">none running</li>';
+      for (const item of r.items) {
+        const li = document.createElement("li"); const m = item.match(/^(\S+)\s+\[(.+)\]$/);
+        li.dataset.name = m ? m[1] : item;
+        li.textContent = li.dataset.name; if (m) { const s = document.createElement("small"); s.textContent = m[2]; li.appendChild(s); }
+        li.onclick = () => { $$("li", col).forEach(x => x.classList.remove("sel")); li.classList.add("sel"); $$(".rosact button", col).forEach(b => b.disabled = false); col._sel = li.dataset.name; };
+        ul.appendChild(li);
+      }
+    } catch (e) { ul.innerHTML = ""; const li = document.createElement("li"); li.className = "empty"; li.textContent = e.message; ul.appendChild(li); }
+  }
+}
+$$(".roscol").forEach(col => {
+  $(".ref", col).onclick = () => refreshRos(col.dataset.kind);
+  $$(".rosact button", col).forEach(b => b.onclick = () => col._sel && startJob({ kind: b.dataset.act, topic: col._sel, node: col._sel }));
+});
+
+/* ---------- jobs ---------- */
+async function startJob(spec) {
+  if (!state.connected) return toast("Connect to a board first.");
+  try { await post("/api/jobs", Object.assign({ ros_setup: state.settings.ros, ws: state.settings.ws, workers: state.settings.workers,
+    cols: jobTerm.term.cols, rows: jobTerm.term.rows }, spec)); }
+  catch (e) { toast(e.message); }
+}
+
+/* ---------- generic form dialog ---------- */
+function form(title, fields, onSubmit) {
+  $("#fTitle").textContent = title; $("#fErr").textContent = "";
+  const body = $("#fBody"); body.innerHTML = "";
+  for (const f of fields) {
+    const l = document.createElement("label"); l.textContent = f.label; body.appendChild(l);
+    let input;
+    if (f.type === "select") { input = document.createElement("select"); f.options.forEach(o => { const op = document.createElement("option"); op.value = op.textContent = o; input.appendChild(op); }); }
+    else { input = document.createElement("input"); input.placeholder = f.placeholder || ""; }
+    input.id = "f_" + f.key; input.value = f.value || (f.type === "select" ? f.options[0] : ""); body.appendChild(input);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#fGo").click(); } });
+  }
+  const dlg = $("#dlgForm"); dlg.showModal(); const first = $("input,select", body); first && first.focus();
+  $("#fCancel").onclick = () => dlg.close();
+  $("#fGo").onclick = async () => {
+    const values = {}; fields.forEach(f => values[f.key] = $("#f_" + f.key).value.trim());
+    try { await onSubmit(values); dlg.close(); } catch (e) { $("#fErr").textContent = e.message; }
+  };
+}
+$("#aBuild").onclick = () => form("Build workspace", [
+  { key: "packages", label: "Only these packages (optional, space separated)", placeholder: "my_pkg other_pkg" }],
+  async (v) => { await startJob({ kind: "build", packages: v.packages }); });
+$("#aTest").onclick = () => startJob({ kind: "test" });
+$("#aRun").onclick = () => form("ros2 run", [
+  { key: "package", label: "Package", placeholder: "demo_nodes_cpp" }, { key: "executable", label: "Executable", placeholder: "talker" },
+  { key: "args", label: "Arguments (optional)", placeholder: "--ros-args -p rate:=5.0" }],
+  async (v) => { await startJob({ kind: "run", package: v.package, executable: v.executable, args: v.args }); });
+$("#aLaunch").onclick = () => form("ros2 launch", [
+  { key: "package", label: "Package" }, { key: "file", label: "Launch file", placeholder: "my_launch.py" },
+  { key: "args", label: "Arguments (optional)", placeholder: "use_sim_time:=false" }],
+  async (v) => { await startJob({ kind: "launch", package: v.package, file: v.file, args: v.args }); });
+$("#aPkg").onclick = () => form("Create a package (in <workspace>/src)", [
+  { key: "package", label: "Package name", placeholder: "my_robot" },
+  { key: "build_type", label: "Type", type: "select", options: ["ament_python", "ament_cmake"] },
+  { key: "dependencies", label: "Dependencies (optional)", placeholder: "rclpy std_msgs" },
+  { key: "node_name", label: "Example node name (optional)", placeholder: "my_node" }],
+  async (v) => { await startJob({ kind: "pkg_create", package: v.package, build_type: v.build_type, dependencies: v.dependencies, node_name: v.node_name }); setTimeout(() => loadTree(), 4000); });
+$("#aCustom").onclick = () => form("Run a shell command (in the workspace, ROS sourced)", [
+  { key: "command", label: "Command", placeholder: "ros2 topic list" }],
+  async (v) => { await startJob({ kind: "custom", command: v.command }); });
+
+/* ---------- connection ---------- */
+function setConnected(on, info = {}) {
+  state.connected = on; state.info = info;
+  const pill = $("#pill"); pill.classList.toggle("on", on);
+  pill.textContent = on ? `${info.user}@${info.host}` : "not connected";
+  $("#btnConnect").style.display = on ? "none" : ""; $("#btnDisconnect").style.display = on ? "" : "none";
+  if (on) {
+    if (info.ros_distros && info.ros_distros.length && !info.ros_distros.some(d => state.settings.ros.includes("/opt/ros/" + d + "/")))
+      state.settings.ros = `/opt/ros/${info.ros_distros[info.ros_distros.length - 1]}/setup.bash`;
+    loadTree(); connectTerminal();
+  } else {
+    $("#tree").innerHTML = '<div class="empty">Connect to a board to browse its files.</div>'; $("#rootpath").textContent = "";
+    connectTerminal(); $("#pane-ros").dataset.loaded = "";
+  }
+}
+function openConnect() {
+  const d = $("#dlgConnect"), s = JSON.parse(localStorage.getItem("studio.conn") || "{}");
+  $("#cHost").value = s.host || ""; $("#cPort").value = s.port || 22; $("#cUser").value = s.user || ""; $("#cPass").value = "";
+  resetConnectUi(); d.showModal(); ($("#cHost").value ? $("#cPass") : $("#cHost")).focus();
+}
+function resetConnectUi() { $("#cErr").textContent = ""; $("#cTrust").style.display = "none"; $("#cTrustBtn").style.display = "none"; $("#cForget").style.display = "none"; }
+async function doConnect(trust) {
+  const body = { host: $("#cHost").value.trim(), port: $("#cPort").value.trim() || "22", user: $("#cUser").value.trim(), password: $("#cPass").value, trust: !!trust };
+  resetConnectUi(); $("#cGo").disabled = true; $("#cGo").textContent = "Connecting…";
+  try {
+    const r = await post("/api/connect", body);
+    localStorage.setItem("studio.conn", JSON.stringify({ host: body.host, port: body.port, user: body.user }));
+    $("#dlgConnect").close(); setConnected(true, r); toast(`Connected to ${r.user}@${r.host}`);
+  } catch (e) {
+    const d = e.data || {};
+    $("#cErr").textContent = e.message;
+    if (d.need_trust) { $("#cTrust").style.display = ""; $("#cFp").textContent = `${d.algorithm} ${d.fingerprint}`; $("#cTrustBtn").style.display = ""; }
+    if (d.host_key_changed) $("#cForget").style.display = "";
+  } finally { $("#cGo").disabled = false; $("#cGo").textContent = "Connect"; }
+}
+$("#btnConnect").onclick = openConnect;
+$("#cGo").onclick = () => doConnect(false);
+$("#cTrustBtn").onclick = () => doConnect(true);
+$("#cCancel").onclick = () => $("#dlgConnect").close();
+$("#cForget").onclick = async () => {
+  try { await post("/api/forget_host", { host: $("#cHost").value.trim(), port: $("#cPort").value.trim() || 22 }); resetConnectUi(); $("#cErr").textContent = "Old key removed. Click Connect and verify the new fingerprint."; }
+  catch (e) { $("#cErr").textContent = e.message; }
+};
+$("#dlgConnect").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#cGo").click(); } });
+$("#btnDisconnect").onclick = async () => { await post("/api/disconnect"); closeAllTabs(); setConnected(false); };
+
+/* ---------- settings ---------- */
+$("#btnSettings").onclick = () => { $("#sRos").value = state.settings.ros; $("#sWs").value = state.settings.ws; $("#sWorkers").value = state.settings.workers; $("#dlgSettings").showModal(); };
+$("#sCancel").onclick = () => $("#dlgSettings").close();
+$("#sSave").onclick = () => {
+  state.settings = { ros: $("#sRos").value.trim(), ws: $("#sWs").value.trim() || "~/ros2_ws", workers: Math.max(1, Math.min(8, +$("#sWorkers").value || 2)) };
+  localStorage.setItem("studio.settings", JSON.stringify(state.settings)); $("#dlgSettings").close(); if (state.connected) loadTree();
+};
+
+/* ---------- file tree ---------- */
+let rootDir = null;
+async function loadTree() {
+  if (!state.connected) return;
+  const root = state.settings.ws || "~/ros2_ws";
+  const t = $("#tree"); t.innerHTML = "";
+  try {
+    let r;
+    try { r = await api("/api/fs/list?path=" + encodeURIComponent(root)); }
+    catch (e) { await post("/api/fs/op", { op: "mkdir", path: root }); r = await api("/api/fs/list?path=" + encodeURIComponent(root)); }
+    rootDir = r.path; $("#rootpath").textContent = r.path; $("#rootpath").title = r.path; state.selNode = { path: r.path, dir: true };
+    renderEntries(t, r.path, r.entries);
+  } catch (e) { t.innerHTML = ""; const d = document.createElement("div"); d.className = "empty"; d.textContent = e.message; t.appendChild(d); }
+}
+function renderEntries(container, base, entries) {
+  container.innerHTML = "";
+  if (!entries.length) { const d = document.createElement("div"); d.className = "empty"; d.textContent = "(empty)"; container.appendChild(d); return; }
+  for (const e of entries) {
+    const path = joinPath(base, e.name);
+    const wrap = document.createElement("div"), row = document.createElement("div");
+    row.className = "node" + (e.dir ? " dir" : ""); row.dataset.path = path;
+    row.innerHTML = `<span class="ic">${e.dir ? ICONS.dir : ICONS.file}</span><span class="nm"></span>`; $(".nm", row).textContent = e.name;
+    const kids = document.createElement("div"); kids.className = "children"; kids.style.display = "none";
+    row.onclick = async (ev) => {
+      ev.stopPropagation(); selectNode(row, path, e.dir);
+      if (e.dir) {
+        const open = kids.style.display === "none";
+        if (open) { try { const r = await api("/api/fs/list?path=" + encodeURIComponent(path)); renderEntries(kids, path, r.entries); } catch (err) { return toast(err.message); } }
+        kids.style.display = open ? "" : "none"; $(".ic", row).textContent = open ? ICONS.dirOpen : ICONS.dir;
+      } else openFile(path);
+    };
+    row.oncontextmenu = (ev) => { ev.preventDefault(); selectNode(row, path, e.dir); ctxMenu(ev.clientX, ev.clientY, path, e.dir, row); };
+    wrap.appendChild(row); wrap.appendChild(kids); container.appendChild(wrap);
+  }
+}
+function selectNode(row, path, dir) { $$(".node.sel").forEach(n => n.classList.remove("sel")); row.classList.add("sel"); state.selNode = { path, dir }; }
+function targetDir() { const n = state.selNode; if (!n) return rootDir; return n.dir ? n.path : dirname(n.path); }
+$("#btnRefresh").onclick = loadTree;
+$("#btnNewFile").onclick = () => newEntry("newfile");
+$("#btnNewDir").onclick = () => newEntry("mkdir");
+function newEntry(op) {
+  if (!state.connected) return;
+  const dir = targetDir();
+  form(op === "mkdir" ? "New folder" : "New file", [{ key: "name", label: `Name (in ${dir})` }], async (v) => {
+    if (!v.name || v.name.includes("/")) throw new Error("Enter a name without slashes.");
+    await post("/api/fs/op", { op, path: joinPath(dir, v.name) }); await loadTree(); if (op === "newfile") openFile(joinPath(dir, v.name));
+  });
+}
+function ctxMenu(x, y, path, dir, row) {
+  const m = $("#ctx"); m.innerHTML = "";
+  const add = (label, fn) => { const d = document.createElement("div"); d.textContent = label; d.onclick = () => { m.style.display = "none"; fn(); }; m.appendChild(d); };
+  if (dir) { add("New file here", () => newEntry("newfile")); add("New folder here", () => newEntry("mkdir")); }
+  add("Rename…", () => form("Rename", [{ key: "name", label: "New name", value: path.split("/").pop() }], async (v) => {
+    if (!v.name || v.name.includes("/")) throw new Error("Enter a name without slashes.");
+    await post("/api/fs/op", { op: "rename", path, new_path: joinPath(dirname(path), v.name) }); closeTab(path, true); await loadTree(); }));
+  add("Delete…", () => { if (confirm(`Delete ${path}${dir ? " and everything inside it" : ""}?`)) post("/api/fs/op", { op: "delete", path, recursive: dir }).then(() => { closeTab(path, true); loadTree(); }).catch(e => toast(e.message)); });
+  add("Copy path", () => navigator.clipboard && navigator.clipboard.writeText(path));
+  m.style.left = Math.min(x, innerWidth - 180) + "px"; m.style.top = Math.min(y, innerHeight - 160) + "px"; m.style.display = "block";
+}
+window.addEventListener("click", () => $("#ctx").style.display = "none");
+
+/* ---------- editor ---------- */
+require.config({ paths: { vs: "/static/vendor/monaco/vs" } });
+self.MonacoEnvironment = { getWorkerUrl: () => "data:text/javascript;charset=utf-8," + encodeURIComponent("self.MonacoEnvironment={baseUrl:'" + location.origin + "/static/vendor/monaco/'};importScripts('" + location.origin + "/static/vendor/monaco/vs/base/worker/workerMain.js');") };
+const monacoReady = new Promise((resolve) => require(["vs/editor/editor.main"], () => {
+  monacoRef = monaco;
+  monaco.editor.defineTheme("studio", { base: "vs-dark", inherit: true, rules: [], colors: { "editor.background": "#1b1e24" } });
+  editor = monaco.editor.create($("#editor"), { model: null, theme: "studio", automaticLayout: true, fontSize: 13, minimap: { enabled: false },
+    scrollBeyondLastLine: false, tabSize: 4, renderWhitespace: "selection" });
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveActive());
+  resolve();
+}));
+async function openFile(path) {
+  await monacoReady;
+  if (state.openFiles.has(path)) return activate(path);
+  try {
+    const r = await api("/api/fs/read?path=" + encodeURIComponent(path));
+    const model = monacoRef.editor.createModel(r.content, undefined, monacoRef.Uri.file(path));
+    const f = { path, model, mtime: r.mtime, dirty: false, saved: r.content };
+    model.onDidChangeContent(() => { f.dirty = model.getValue() !== f.saved; renderTabs(); });
+    state.openFiles.set(path, f); activate(path);
+  } catch (e) { toast(e.message); }
+}
+function activate(path) {
+  state.active = path; const f = state.openFiles.get(path);
+  editor.setModel(f ? f.model : null); $("#welcome").style.display = f ? "none" : ""; renderTabs(); if (f) editor.focus();
+}
+function renderTabs() {
+  const tabs = $("#tabs"); tabs.innerHTML = "";
+  for (const f of state.openFiles.values()) {
+    const t = document.createElement("div"); t.className = "tab" + (f.path === state.active ? " active" : "") + (f.dirty ? " dirty" : "");
+    t.title = f.path; t.innerHTML = '<span class="dot">●</span><span class="nm"></span><span class="x">✕</span>'; $(".nm", t).textContent = f.path.split("/").pop();
+    t.onclick = () => activate(f.path); $(".x", t).onclick = (e) => { e.stopPropagation(); closeTab(f.path); };
+    tabs.appendChild(t);
+  }
+  $("#aSave").disabled = !(state.active && state.openFiles.get(state.active) && state.openFiles.get(state.active).dirty);
+}
+function closeTab(path, force) {
+  const f = state.openFiles.get(path); if (!f) return;
+  if (f.dirty && !force && !confirm(`${path.split("/").pop()} has unsaved changes. Close without saving?`)) return;
+  state.openFiles.delete(path); f.model.dispose();
+  if (state.active === path) { const next = [...state.openFiles.keys()].pop(); next ? activate(next) : activate(null); } else renderTabs();
+}
+function closeAllTabs() { for (const p of [...state.openFiles.keys()]) closeTab(p, true); }
+async function saveActive(force) {
+  const f = state.openFiles.get(state.active); if (!f) return;
+  const content = f.model.getValue();
+  try {
+    const r = await post("/api/fs/write", { path: f.path, content, expected_mtime: f.mtime, force: !!force });
+    f.mtime = r.mtime; f.saved = content; f.dirty = false; renderTabs(); toast("Saved " + f.path.split("/").pop());
+  } catch (e) {
+    if (e.data && e.data.conflict && confirm("This file changed on the board since you opened it.\nOverwrite it with your version?")) return saveActive(true);
+    toast(e.message);
+  }
+}
+$("#aSave").onclick = () => saveActive();
+window.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveActive(); } });
+window.addEventListener("beforeunload", (e) => { if ([...state.openFiles.values()].some(f => f.dirty)) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- boot ---------- */
+(async () => {
+  connectEvents(); renderTabs(); updateJobBar(); mainTerm.term.write("Connect to a board to open a terminal.\r\n"); setTimeout(fitAll, 100);
+  try {
+    const s = await api("/api/status");
+    for (const j of s.jobs) state.jobs.set(j.id, j);
+    renderJobs();
+    if (s.connected) setConnected(true, s);
+  } catch (e) { toast(e.message); }
+})();
+</script>
+</body>
+</html>
