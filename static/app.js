@@ -2151,6 +2151,10 @@ window.studioQuitInfo = () => [[...S.files.values()].filter((f) => f.dirty).leng
   connectEvents();
   try { await loadConfig(); } catch (e) { toastErr(e); }
   renderBoards();
+  if (S.cfg.hint === "old_qt" && !store.get("oldQtHint", false)) {
+    store.set("oldQtHint", true);
+    toast("Running in your web browser", "This system's built-in window engine is too old for the editor. For the desktop window, run once in a terminal:\nodroid-ros-studio --install-window", { timeout: 0 });
+  }
   try {
     const st = await api("/api/status");
     applyStatus(st);

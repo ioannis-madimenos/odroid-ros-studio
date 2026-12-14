@@ -20,6 +20,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 VENV_PY = HERE / ".venv" / "bin" / "python"
+# a per-user environment with a modern Qt, for systems whose own Qt WebEngine is too old (Ubuntu 22.04)
+USER_VENV = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "odroid-ros-studio" / "venv"
+QT_PACKAGES = ["PySide6-Essentials>=6.6", "PySide6-WebEngine>=6.12"]
 
 
 QT_BINDINGS = ("PySide6", "PyQt6", "PyQt5")
@@ -72,6 +75,18 @@ def ensure_env(want_qt: bool):
         print("Could not install the desktop window; using the browser instead.", flush=True)
         args = ["--browser", *args]
     os.execv(str(VENV_PY), [str(VENV_PY), script, *args])
+
+
+def install_window():
+    """odroid-ros-studio --install-window: put a modern Qt WebEngine into USER_VENV (about 400 MB)."""
+    print(f"Installing the desktop window into {USER_VENV} (one-time download, about 400 MB) ...", flush=True)
+    if subprocess.call([sys.executable, "-m", "venv", "--system-site-packages", str(USER_VENV)]) != 0:
+        raise SystemExit("Could not create the environment. On Ubuntu install python3-venv first:\n"
+                         "  sudo apt install python3-venv")
+    py = str(USER_VENV / "bin" / "python")
+    subprocess.check_call([py, "-m", "pip", "install", "--quiet", "--upgrade", "pip"])
+    subprocess.check_call([py, "-m", "pip", "install", "--quiet", *QT_PACKAGES])
+    print("Done. Start ODROID ROS Studio from the menu as usual.", flush=True)
 
 
 def load_qt():
@@ -295,7 +310,21 @@ def main():
     if browser:
         run_browser()
         return
+    if "--install-window" in sys.argv:
+        install_window()
+        return
     qt = load_qt()
+    if qt is None or qt.binding == "PyQt5":
+        # Qt 5's WebEngine (Chromium 87) can't run the editor: prefer the per-user modern Qt, else the browser
+        upy = USER_VENV / "bin" / "python"
+        if upy.exists() and not os.environ.get("STUDIO_USER_VENV"):
+            os.environ["STUDIO_USER_VENV"] = "1"
+            os.execv(str(upy), [str(upy), str(HERE / "studio.py"), *sys.argv[1:]])
+        os.environ["STUDIO_HINT"] = "old_qt"
+        print("This system's Qt WebEngine is missing or too old for the editor; opening in the browser.\n"
+              "For the desktop window run once:  odroid-ros-studio --install-window", flush=True)
+        run_browser()
+        return
     if qt is None:
         print("Qt WebEngine is not installed; opening in the browser instead.\n"
               "(Ubuntu: sudo apt install python3-pyqt6.qtwebengine  or  python3-pyqt5.qtwebengine)", flush=True)

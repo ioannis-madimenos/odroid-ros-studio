@@ -79,7 +79,7 @@ Priority: optional
 Architecture: all
 Installed-Size: $SIZE
 Depends: python3 (>= 3.10), python3-aiohttp, python3-asyncssh, openssh-client
-Recommends: python3-pyqt6.qtwebengine | python3-pyqt5.qtwebengine, iproute2, xdg-utils
+Recommends: python3-pyqt6.qtwebengine | python3-pyqt5.qtwebengine, python3-venv, iproute2, xdg-utils
 Suggests: avahi-utils
 Maintainer: ioannis-madimenos <214000718+ioannis-madimenos@users.noreply.github.com>
 Homepage: https://github.com/ioannis-madimenos/odroid-ros-studio

@@ -539,7 +539,8 @@ async def security(request: web.Request, handler):
 async def api_config(request):
     cfg = load_config()
     return web.json_response({"boards": cfg["boards"], "last": cfg.get("last"), "ui": cfg["ui"],
-                              "version": VERSION, "local_key": local_public_key() is not None})
+                              "version": VERSION, "local_key": local_public_key() is not None,
+                              "hint": os.environ.get("STUDIO_HINT")})
 
 
 async def api_board_save(request):
