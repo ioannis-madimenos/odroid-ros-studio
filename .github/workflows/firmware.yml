@@ -1,0 +1,59 @@
+name: micro-ROS firmware builds
+
+# Builds the firmware the app generates, with the same install script the app runs on the
+# ODROID, so a broken template or toolchain change is caught before it reaches a board.
+on:
+  push:
+    paths: ["hardware.py", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["hardware.py"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { type: esp32, distro: jazzy }
+          - { type: esp32, distro: humble }
+          - { type: esp32s3_native, distro: jazzy }
+          - { type: pico, distro: jazzy }
+          - { type: teensy41, distro: jazzy }
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the project and build it like the app does on the board
+        run: |
+          python3 - <<'PY'
+          import os, hardware
+          t, d = "${{ matrix.type }}", "${{ matrix.distro }}"
+          os.makedirs(os.path.expanduser("~/microros/test_node/src"), exist_ok=True)
+          p = os.path.expanduser("~/microros/test_node")
+          open(p + "/platformio.ini", "w").write(hardware.platformio_ini(t, "test_node", d, "/dev/ttyUSB0"))
+          open(p + "/src/main.cpp", "w").write(hardware.microros_firmware("test_node", d))
+          # the real install-and-build script, minus the upload step (no board attached here)
+          script = hardware.flash_script(p, "/dev/ttyUSB0", t, True)
+          script = script[:script.index('say "Uploading')]
+          open("build.sh", "w").write(script)
+          PY
+          cat ~/microros/test_node/platformio.ini
+          bash build.sh
+  bridge:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Serial-bridge sketch for Arduino Uno and Mega
+        run: |
+          for t in arduino_uno arduino_mega; do
+            python3 - "$t" <<'PY'
+          import os, sys, hardware
+          t = sys.argv[1]; p = os.path.expanduser(f"~/microros/{t}")
+          os.makedirs(p + "/src", exist_ok=True)
+          open(p + "/platformio.ini", "w").write(hardware.platformio_ini(t, "bridge", "jazzy", "/dev/ttyACM0", microros=False))
+          open(p + "/src/main.cpp", "w").write(hardware.BRIDGE_MAIN)
+          s = hardware.flash_script(p, "/dev/ttyACM0", t, False)
+          open("build.sh", "w").write(s[:s.index('say "Uploading')])
+          PY
+            bash build.sh
+          done

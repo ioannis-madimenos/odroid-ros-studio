@@ -58,6 +58,27 @@ When something fails, the **Problems** tab explains the error in plain language 
 (e.g. "Build now", "Install dependencies"). When the board asks for its `sudo` password, a password box
 pops up. If you change code and press ▶, the app rebuilds the package first.
 
+## Hardware: sensors and microcontrollers
+
+Open the **Hardware** panel (USB icon). Everything here is automatic:
+
+* **Board setup check** on every connection: ROS installed, build tools, rosdep, the board clock (the N2 has
+  no clock battery), swap for building, permission to use USB/I2C/GPIO, I2C driver, and known troublemakers
+  (`brltty` grabbing CH340 adapters, ModemManager blocking uploads). One **Fix** button fixes them together.
+* **Devices are detected** as you plug them in: ESP32, Raspberry Pi Pico, Teensy, Arduino, cameras, RealSense,
+  RPLIDAR, GPS, game controllers, plus I2C sensors on the pin header (MPU6050, BME280 and more).
+  Each gets a one-click action: start the camera/LiDAR/GPS driver, drive the robot with the controller,
+  or create a ready-made node for an I2C sensor.
+* **micro-ROS**: when an ESP32/Pico/Teensy is plugged in, the app checks whether it already runs micro-ROS.
+  If yes it starts the agent; if not, **Install micro-ROS** builds and uploads firmware (PlatformIO on the
+  board) and installs the micro-ROS agent. The firmware finds **I2C sensors wired to the microcontroller**
+  and reports them (shown in the panel); an MPU6050/MPU9250 is published as `/<node>/imu` automatically.
+  Next time the board is plugged in, its agent starts by itself.
+* **Arduino Uno/Nano/Mega** (too small for micro-ROS) get a serial bridge: a sketch plus a ROS node that
+  turns lines like `temp:21.5` into topics.
+
+ESP32 boards are the best supported; Pico, Teensy, Due and Portenta are marked experimental.
+
 ## Everyday use
 
 | Want to… | Do this |

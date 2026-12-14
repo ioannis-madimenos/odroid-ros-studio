@@ -16,7 +16,7 @@ SHARE="$ROOT/usr/share"
 mkdir -p "$LIB" "$ROOT/usr/bin" "$SHARE/applications" "$SHARE/doc/$PKG" "$ROOT/DEBIAN"
 
 # application files
-cp studio.py server.py examples.py "$LIB/"
+cp studio.py server.py examples.py hardware.py "$LIB/"
 echo "$VERSION" > "$LIB/VERSION"
 cp -r static "$LIB/"
 touch "$LIB/.packaged"          # tells studio.py to use the system's Python packages

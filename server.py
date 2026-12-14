@@ -65,7 +65,8 @@ import warnings  # noqa: E402
 warnings.filterwarnings("ignore", message=".*DSA.*")
 warnings.filterwarnings("ignore", module=r"asyncssh")  # old ciphers deprecated by cryptography: harmless noise
 import asyncssh  # noqa: E402
-from examples import EXAMPLES, PY_TEMPLATES, example_files, launch_file  # noqa: E402
+from examples import EXAMPLES, PACKAGE_XML, PY_TEMPLATES, SETUP_CFG, SETUP_PY, example_files, launch_file  # noqa: E402
+import hardware  # noqa: E402
 if os.environ.get("STUDIO_DEBUG"):
     import logging
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -91,6 +92,7 @@ SAFE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.+-]*$")          # packages, e
 SAFE_IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")                      # new node / package names
 SAFE_ROS_NAME = re.compile(r"^[A-Za-z0-9_/~{}.:-]+$")               # topics, nodes, services
 SAFE_TYPE = re.compile(r"^[A-Za-z0-9_]+/(msg|srv|action)/[A-Za-z0-9_]+$")
+SAFE_DEV = re.compile(r"^/dev/(tty(USB|ACM)\d+|serial/by-id/[A-Za-z0-9_.:+@-]+|video\d+|input/js\d+)$")
 SAFE_FILE = re.compile(r"^[A-Za-z0-9_./+-]+$")                      # launch files
 
 HARDKERNEL_OUIS = ("00:1e:06",)
@@ -194,7 +196,7 @@ class Job:
 
     def summary(self):
         return {"id": self.id, "title": self.title, "kind": self.kind, "status": self.status,
-                "code": self.code, "started": self.started, "ended": self.ended}
+                "code": self.code, "started": self.started, "ended": self.ended, "dev": self.spec.get("dev")}
 
 
 def conn_alive(conn) -> bool:
@@ -220,6 +222,9 @@ class Studio:
         self.lock = asyncio.Lock()
         self.cpu_prev = None
         self.scan_cancel = None
+        self.hw = None
+        self.hw_sig = None
+        self.check = None
 
     @property
     def connected(self):
@@ -254,6 +259,7 @@ class Studio:
                 pass
         self.conn = self.sftp = None
         self.info, self.board, self.cpu_prev = {}, None, None
+        self.hw = self.hw_sig = self.check = None
 
 
 studio = Studio()
@@ -287,7 +293,7 @@ def board_setting(key):
     return (studio.board or DEFAULT_BOARD).get(key) or DEFAULT_BOARD[key]
 
 
-def wrap_command(cmd: str, use_ws: bool = True) -> str:
+def wrap_command(cmd: str, use_ws: bool = True, ros: bool = True) -> str:
     """Wrap a command so it runs with ROS (and the workspace overlay) sourced."""
     setup, ws = board_setting("ros_setup"), board_setting("ws")
     parts = []
@@ -295,7 +301,7 @@ def wrap_command(cmd: str, use_ws: bool = True) -> str:
     if dom.isdigit():
         parts.append(f"export ROS_DOMAIN_ID={int(dom)}")
     parts.append("export RCUTILS_COLORIZED_OUTPUT=1 PYTHONUNBUFFERED=1")
-    if setup:
+    if setup and ros:
         parts.append(f"source {shpath(setup)}")
     if use_ws and ws:
         parts.append(f"mkdir -p {shpath(ws)}/src && cd {shpath(ws)}")
@@ -437,6 +443,33 @@ def build_command(spec: dict) -> tuple:
         cmd, title, workdir = INSTALL_ROS, "Install ROS 2", False
     elif kind == "doctor":
         cmd, title, workdir = "ros2 doctor --report", "ros2 doctor", False
+    elif kind == "fix":
+        ids = [i for i in spec.get("ids") or [] if i in hardware.FIXES]
+        if not ids:
+            raise AppError("Nothing to fix.")
+        return "Fix board setup", wrap_command(hardware.fix_script(ids, time.time()), False, ros=False)
+    elif kind == "mcu_flash":
+        port, typ = dev_arg(spec), str(spec.get("type", ""))
+        if typ not in hardware.DEVICE_TYPES:
+            raise AppError("Unknown board type")
+        project = remote_path(spec.get("project"))
+        if not project.startswith(remote_path("~/microros/")):
+            raise AppError("Invalid project folder")
+        microros = bool(spec.get("microros", True))
+        title = ("Install micro-ROS on " if microros else "Upload serial bridge to ") + hardware.DEVICE_TYPES[typ]["label"]
+        return title, wrap_command(hardware.flash_script(project, port, typ, microros), False, ros=False)
+    elif kind == "microros_agent_install":
+        distro = ros_distro_name()
+        return "Install micro-ROS agent", wrap_command(hardware.agent_install_script(distro), False)
+    elif kind == "microros_agent":
+        port, baud = dev_arg(spec), int(spec.get("baud") or 115200)
+        return f"micro-ROS agent {port.rsplit('/', 1)[-1][:28]}", wrap_command(hardware.agent_run_command(port, baud), False)
+    elif kind in hardware.SENSOR_KINDS:
+        try:
+            title, cmd = hardware.sensor_command(kind, {**spec, "dev": dev_arg(spec)}, ros_distro_name())
+        except ValueError as exc:
+            raise AppError(str(exc))
+        return title, wrap_command(cmd, False)
     elif kind == "custom":
         cmd = str(spec.get("command", "")).strip()
         if not cmd:
@@ -445,6 +478,18 @@ def build_command(spec: dict) -> tuple:
     else:
         raise AppError(f"Unknown job kind: {kind}")
     return title, wrap_command(cmd, workdir)
+
+
+def dev_arg(spec: dict) -> str:
+    dev = str(spec.get("dev") or "").strip()
+    if not SAFE_DEV.match(dev):
+        raise AppError(f"Invalid device: {dev!r}")
+    return dev
+
+
+def ros_distro_name() -> str:
+    m = re.search(r"/opt/ros/([^/]+)/", board_setting("ros_setup") or "")
+    return m.group(1) if m else ((studio.info.get("ros_distros") or ["humble"])[-1])
 
 
 async def run_remote(command: str, timeout: float = 40):
@@ -1270,6 +1315,187 @@ async def api_ws_new_node(request):
     return web.json_response({"ok": True, "file": target, "notes": notes})
 
 
+# --------------------------------------------------------------------------
+# Board setup check and hardware
+# --------------------------------------------------------------------------
+async def api_board_check(request):
+    studio.require()
+    ws_ok = True
+    try:
+        await studio.sftp.makedirs(ws_root() + "/src", exist_ok=True)
+    except (asyncssh.SFTPError, OSError):
+        ws_ok = False
+    res = await run_remote(wrap_command(hardware.CHECK_SCRIPT, False), 60)
+    kv = hardware.parse_kv(res.stdout)
+    checks = hardware.evaluate_checks(kv, time.time(), ws_ok)
+    studio.check = {"checks": checks, "facts": {k: kv.get(k) for k in ("ARCH", "OS_NAME", "OS_CODENAME", "AGENT", "PIO")},
+                    "agent": kv.get("AGENT") == "1", "pio": kv.get("PIO") == "1"}
+    return web.json_response(studio.check)
+
+
+async def api_board_fix(request):
+    d = await request.json()
+    ids = [i for i in d.get("ids") or [] if i in hardware.FIXES]
+    job = await start_job({"kind": "fix", "ids": ids, "cols": d.get("cols"), "rows": d.get("rows")})
+    return web.json_response({**job.summary(), "reconnect": bool(set(ids) & hardware.NEEDS_RECONNECT)})
+
+
+def remembered_devices() -> dict:
+    return load_config().get("devices", {})
+
+
+async def scan_hardware() -> dict:
+    res = await run_remote(hardware.SCAN_SCRIPT, 40)
+    result = hardware.parse_scan(res.stdout, remembered_devices())
+    studio.hw = result
+    return result
+
+
+async def api_hardware(request):
+    studio.require()
+    result = await scan_hardware()
+    try:
+        sig = await run_remote(hardware.SIGNATURE_SCRIPT, 15)
+        studio.hw_sig = sig.stdout
+    except AppError:
+        pass
+    return web.json_response(result)
+
+
+async def api_hardware_remember(request):
+    d = await request.json()
+    key = str(d.get("key") or "")[:200]
+    if not key:
+        raise AppError("Missing device")
+    cfg = load_config()
+    devs = cfg.setdefault("devices", {})
+    entry = devs.setdefault(key, {})
+    if d.get("type") in hardware.DEVICE_TYPES:
+        entry["type"] = d["type"]
+    for k in ("microros", "bridge", "auto_agent"):
+        if k in d:
+            entry[k] = d[k]
+    save_config(cfg)
+    return web.json_response(entry)
+
+
+async def api_microros_project(request):
+    """Write a PlatformIO project (micro-ROS or serial-bridge firmware) into ~/microros/<name>."""
+    studio.require()
+    d = await request.json()
+    typ, name, port = str(d.get("type")), str(d.get("name", "")).strip(), dev_arg(d)
+    microros = bool(d.get("microros", True))
+    t = hardware.DEVICE_TYPES.get(typ)
+    if not t or not (t.get("mcu") if microros else (t.get("bridge") or t.get("mcu"))):
+        raise AppError("This board type can't be programmed automatically.")
+    if not SAFE_IDENT.match(name):
+        raise AppError("Name: lowercase letters, digits and _ (start with a letter).")
+    project = remote_path(f"~/microros/{name}")
+    await studio.sftp.makedirs(project + "/src", exist_ok=True)
+    distro = ros_distro_name()
+    await sftp_write_text(f"{project}/platformio.ini", hardware.platformio_ini(typ, name, distro, port, microros))
+    main = f"{project}/src/main.cpp"
+    if d.get("overwrite", True) or not await sftp_exists(main):
+        await sftp_write_text(main, hardware.microros_firmware(name, distro) if microros else hardware.BRIDGE_MAIN)
+    return web.json_response({"ok": True, "project": project, "main": main,
+                              "distro": hardware.microros_distro(distro)})
+
+
+async def api_microros_probe(request):
+    """Does the microcontroller already run micro-ROS? (needs the agent on the board)"""
+    studio.require()
+    d = await request.json()
+    port = dev_arg(d)
+    res = await run_remote(wrap_command(hardware.probe_command(port), False), 25)
+    return web.json_response({"microros": res.exit_status == 0 and bool((res.stdout or "").strip())})
+
+
+async def api_microros_sensors(request):
+    """Which I2C sensors does a micro-ROS board report on /<node>/sensors?"""
+    node = request.query.get("node", "")
+    if not SAFE_IDENT.match(node):
+        raise AppError("Invalid node name")
+    res = await run_remote(wrap_command(f"timeout 6 ros2 topic echo --once /{node}/sensors std_msgs/msg/String", False), 20)
+    m = re.search(r"data:\s*'?([^'\n]*)'?", res.stdout or "")
+    if not m:
+        return web.json_response({"online": False, "sensors": []})
+    sensors = hardware.i2c_names(m.group(1))
+    for s_ in sensors:
+        s_["topic"] = f"/{node}/imu" if s_["template"] == "mpu6050" else None
+    return web.json_response({"online": True, "sensors": sensors})
+
+
+HW_PKG = "board_devices"
+
+
+async def ensure_python_package(pkg: str, description: str) -> str:
+    base = f"{ws_root()}/src/{pkg}"
+    if not await sftp_exists(f"{base}/package.xml"):
+        files = {
+            "package.xml": PACKAGE_XML.format(pkg=pkg, description=description,
+                                              depends="  <depend>rclpy</depend>\n  <depend>std_msgs</depend>"),
+            "setup.py": SETUP_PY.format(pkg=pkg, description=description, scripts=""),
+            "setup.cfg": SETUP_CFG.format(pkg=pkg), f"resource/{pkg}": "", f"{pkg}/__init__.py": "",
+        }
+        for rel, text in files.items():
+            await studio.sftp.makedirs(os.path.dirname(f"{base}/{rel}"), exist_ok=True)
+            await sftp_write_text(f"{base}/{rel}", text)
+    return base
+
+
+async def api_hardware_node(request):
+    """Create a ready-to-run node for a detected sensor in the package board_devices."""
+    studio.require()
+    d = await request.json()
+    tmpl, name = d.get("template"), str(d.get("name", "")).strip()
+    if tmpl not in hardware.NODE_TEMPLATES or not SAFE_IDENT.match(name):
+        raise AppError("Choose a template and a valid name (lowercase letters, digits, _).")
+    code, deps = hardware.NODE_TEMPLATES[tmpl]
+    try:
+        bus, addr = int(d.get("bus") or 1), int(d.get("addr") or 0)
+    except (TypeError, ValueError):
+        raise AppError("Invalid bus or address")
+    port = dev_arg(d) if tmpl == "serial_bridge" else "/dev/ttyUSB0"
+    base = await ensure_python_package(HW_PKG, "Nodes for the sensors and devices connected to this board")
+    target = f"{base}/{HW_PKG}/{name}.py"
+    if await sftp_exists(target) and not d.get("overwrite"):
+        raise AppError(f"{name}.py already exists in {HW_PKG}.", 409, exists=True, file=target)
+    await sftp_write_text(target, code.format(name=name, bus=bus, addr=f"0x{addr:02x}", port=port))
+    setup = await sftp_read_text(f"{base}/setup.py")
+    entry = f"{name} = {HW_PKG}.{name}:main"
+    if entry not in setup:
+        m = re.search(r"""(['"])console_scripts\1\s*:\s*\[""", setup)
+        if m:
+            setup = setup[:m.end()] + f"\n            '{entry}'," + setup[m.end():]
+            await sftp_write_text(f"{base}/setup.py", setup)
+    xml = await sftp_read_text(f"{base}/package.xml")
+    for dep in deps:
+        xml = add_xml_depend(xml, dep)
+    await sftp_write_text(f"{base}/package.xml", xml)
+    return web.json_response({"ok": True, "package": HW_PKG, "path": base, "file": target, "executable": name})
+
+
+async def hardware_watch(app):
+    """Notice devices being plugged in or out (cheap fingerprint every 4 s, full scan on change)."""
+    while True:
+        await asyncio.sleep(4)
+        if not studio.connected or not studio.clients or studio.hw_sig is None:
+            continue
+        try:
+            sig = (await run_remote(hardware.SIGNATURE_SCRIPT, 15)).stdout
+            if sig == studio.hw_sig:
+                continue
+            old = {d["key"] for d in (studio.hw or {}).get("devices", [])}
+            studio.hw_sig = sig
+            await asyncio.sleep(1.5)  # let the device finish appearing (serial/by-id links)
+            result = await scan_hardware()
+            studio.hw_sig = (await run_remote(hardware.SIGNATURE_SCRIPT, 15)).stdout
+            new = {d["key"] for d in result["devices"]}
+            await studio.broadcast({"type": "hardware", **result, "added": sorted(new - old), "removed": sorted(old - new)})
+        except Exception:
+            continue
+
+
 async def api_examples(request):
     return web.json_response([{"id": k, "title": v["title"], "summary": v["summary"], "learn": v["learn"],
                                "nodes": list(v["nodes"]), "launch": list(v["launch"]), "open": v["open"]}
@@ -1659,7 +1885,7 @@ async def watchdog(app):
 async def index(request):
     """Serve the page with versioned asset URLs, so an updated app never runs stale cached files."""
     html = (STATIC / "index.html").read_text()
-    for name in ("app.js", "app.css", "learn.js"):
+    for name in ("app.js", "app.css", "learn.js", "hardware.js"):
         f = STATIC / name
         if f.exists():
             html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int(f.stat().st_mtime)}\"")
@@ -1694,6 +1920,14 @@ def make_app(port: int, token: str) -> web.Application:
         web.get("/api/ws/packages", api_ws_packages),
         web.post("/api/ws/new_node", api_ws_new_node),
         web.get("/api/examples", api_examples),
+        web.get("/api/board/check", api_board_check),
+        web.post("/api/board/fix", api_board_fix),
+        web.get("/api/hardware", api_hardware),
+        web.post("/api/hardware/remember", api_hardware_remember),
+        web.post("/api/hardware/node", api_hardware_node),
+        web.post("/api/microros/project", api_microros_project),
+        web.post("/api/microros/probe", api_microros_probe),
+        web.get("/api/microros/sensors", api_microros_sensors),
         web.post("/api/ws/example", api_ws_example),
         web.post("/api/ws/new_launch", api_ws_new_launch),
         web.post("/api/jobs", api_job_start),
@@ -1713,9 +1947,11 @@ def make_app(port: int, token: str) -> web.Application:
 
     async def on_startup(_app):
         _app["watchdog"] = asyncio.create_task(watchdog(_app))
+        _app["hwwatch"] = asyncio.create_task(hardware_watch(_app))
 
     async def on_cleanup(_app):
         _app["watchdog"].cancel()
+        _app["hwwatch"].cancel()
         if studio.scan_cancel:
             studio.scan_cancel.set()
         await studio.disconnect()

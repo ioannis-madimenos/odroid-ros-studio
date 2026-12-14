@@ -85,6 +85,11 @@ const ICONS = {
   doctor: '<path d="M11 2v2M5 2v2M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/>',
   params: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  usb: '<circle cx="12" cy="20" r="1.6"/><path d="M12 18.4V4M9.5 6.5 12 3l2.5 3.5M12 14l-4.5-2.2V9M12 12l4.5-2.2V7.6"/><rect x="15.5" y="5.6" width="2" height="2"/><circle cx="7.5" cy="8" r="1"/>',
+  camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
+  gamepad: '<rect x="2" y="6" width="20" height="12" rx="6"/><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/><path d="m12 12 6.4-6.4"/>',
+  wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   school: '<path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/><path d="M22 10v6"/>',
   bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2Z"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
@@ -456,7 +461,7 @@ async function loadConfig() {
 }
 
 /** Connect, handling host-key trust and password prompts. Returns "ok" or "need_password". */
-async function connectFlow(params, password, { trust = false } = {}) {
+async function connectFlow(params, password, { trust = false, quiet = false } = {}) {
   const body = Object.assign({}, params, { password: password || null, trust });
   try {
     const r = await post("/api/connect", body);
@@ -465,6 +470,7 @@ async function connectFlow(params, password, { trust = false } = {}) {
     return "ok";
   } catch (e) {
     const d = e.data || {};
+    if (quiet && (d.need_trust || d.host_key_changed)) throw e;
     if (d.need_trust) {
       const ok = await modal({
         icon: "lock", title: "Trust this board?", subtitle: "First time connecting to this board",
@@ -592,17 +598,38 @@ function enterIDE() {
   if (!terms.length) newTerminal(); else terms.forEach((t) => t.reconnect());
   clearInterval(statsTimer); S.stats = null; pollStats(); statsTimer = setInterval(pollStats, 5000);
   setTimeout(fitAll, 60);
+  stopAutoReconnect();
+  emit("connected", S.board);
 }
 
 function leaveIDE(lost) {
   clearInterval(statsTimer);
   if (lost) {
     const b = $("#banner"); b.className = ""; b.hidden = false;
-    b.innerHTML = `${ic("alert")}<span><b>Connection to ${esc(lost.host || "the board")} was lost.</b> The board may have rebooted or left the network. Your open files are kept.</span><span class="spacer"></span>
+    b.innerHTML = `${ic("alert")}<span id="bnText"><b>Connection to ${esc(lost.host || "the board")} was lost.</b> The board may have rebooted or left the network. Your open files are kept.</span><span class="spacer"></span>
       <button class="btn sm primary" id="bnRe">Reconnect</button><button class="btn sm" id="bnHome">Back to boards</button>`;
     $("#bnRe").onclick = reconnect; $("#bnHome").onclick = () => disconnect(true);
     updateChip(); updateStatusBar();
+    autoReconnect();
   }
+}
+
+/* The board rebooted or dropped off the network: keep trying for a few minutes. */
+let autoTimer = null;
+function stopAutoReconnect() { clearTimeout(autoTimer); autoTimer = null; }
+function autoReconnect(attempt = 0) {
+  stopAutoReconnect();
+  const params = S.lastConnect || (S.board ? { id: S.board.id } : null);
+  if (!params || attempt > 36) return;
+  const label = $("#bnText");
+  if (label && attempt) label.innerHTML = `<b>Connection lost — reconnecting automatically</b> (attempt ${attempt}). Waiting for the board to come back…`;
+  autoTimer = setTimeout(async () => {
+    if (S.connected || $("#ide").hidden) return;
+    try {
+      const r = await connectFlow(params, S.password, { quiet: true });
+      if (r === "need_password") return;  // the buttons in the banner take over
+    } catch (e) { autoReconnect(attempt + 1); }
+  }, attempt ? 5000 : 3000);
 }
 
 async function reconnect() {
@@ -626,7 +653,9 @@ async function disconnect(force) {
     const msg = [dirty && `${dirty} file(s) have unsaved changes (they will be lost)`, running && `${running} job(s) will be stopped`].filter(Boolean).join(". ") + ".";
     if (!(await confirmModal("Disconnect from the board?", msg, { okLabel: "Disconnect", danger: true }))) return;
   }
+  S.userDisconnect = true; stopAutoReconnect();
   try { await post("/api/disconnect"); } catch (e) {}
+  setTimeout(() => { S.userDisconnect = false; }, 1500);
   clearInterval(statsTimer);
   closeAllTabs(true);
   terms.slice().forEach((t) => t.dispose());
@@ -638,7 +667,7 @@ async function disconnect(force) {
 onEvent("status", (m) => {
   const was = S.connected;
   applyStatus(m);
-  if (was && !m.connected) {
+  if (was && !m.connected && !S.userDisconnect) {
     for (const j of S.jobs.values()) if (j.status === "running") j.status = "exited";
     renderJobs(); leaveIDE(m.lost || S.info);
   }
@@ -667,6 +696,7 @@ function showView(name, toggle = false) {
   if (name === "packages" && !S.packages) loadPackages();
   if (name === "ros" && !S.ros[S.rosKind]) loadRos();
   if (name === "board") renderBoardView();
+  if (name === "hardware" && typeof renderHardware === "function") { renderHardware(); if (!S.hw) scanHardware(); }
   if (name === "search") setTimeout(() => $("#grepInput").focus(), 20);
   setTimeout(fitAll, 20);
 }
@@ -1844,6 +1874,7 @@ function renderBoardView() {
   html += `<div class="h-sub">Tools</div><div class="tool-list">
     ${noRos ? `<button class="tool" data-t="install"><i style="color:var(--warn)">${icon("download")}</i><div><b>Install ROS 2 on the board</b><span>ROS 2 was not found. One click installs it (needs internet)</span></div></button>` : ""}
     ${!i.key_auth ? `<button class="tool" data-t="key"><i>${icon("key")}</i><div><b>Set up passwordless login</b><span>Never type the password again (SSH key)</span></div></button>` : ""}
+    <button class="tool" data-t="hardware"><i>${icon("usb")}</i><div><b>Board setup & connected devices</b><span>Check the board, find sensors and microcontrollers</span></div></button>
     <button class="tool" data-t="settings"><i>${icon("gear")}</i><div><b>Board settings</b><span>ROS version, workspace, build workers, domain ID</span></div></button>
     <button class="tool" data-t="rosdep"><i>${icon("download")}</i><div><b>Install package dependencies</b><span>rosdep install for everything in src/</span></div></button>
     <button class="tool" data-t="doctor"><i>${icon("doctor")}</i><div><b>Check ROS setup</b><span>ros2 doctor report</span></div></button>
@@ -1855,7 +1886,7 @@ function renderBoardView() {
   </div>`;
   box.innerHTML = html;
   $$("[data-t]", box).forEach((b) => b.onclick = () => ({
-    key: setupKey, settings: openSettings, install: () => installRos(), rosdep: () => startJob({ kind: "rosdep" }), doctor: () => startJob({ kind: "doctor" }), clean: cleanWs,
+    key: setupKey, settings: openSettings, install: () => installRos(), hardware: () => showView("hardware"), rosdep: () => startJob({ kind: "rosdep" }), doctor: () => startJob({ kind: "doctor" }), clean: cleanWs,
     reboot: () => power("reboot"), poweroff: () => power("poweroff"),
   })[b.dataset.t]());
 }
@@ -1979,6 +2010,9 @@ function commands() {
     { label: "Check ROS setup (ros2 doctor)", icon: "doctor", run: () => startJob({ kind: "doctor" }) },
     !S.info.key_auth && { label: "Set up passwordless login", icon: "key", run: setupKey },
     { label: "Board health", icon: "cpu", run: () => showView("board") },
+    { label: "Hardware: devices and sensors on the board", icon: "usb", run: () => showView("hardware") },
+    { label: "Check board setup", icon: "wrench", run: () => runBoardCheck({ popup: true, force: true }) },
+    { label: "Install micro-ROS on a microcontroller…", icon: "cpu", run: () => pickMicrocontroller() },
     { label: "Settings", icon: "gear", run: openSettings },
     { label: "Toggle terminal panel", icon: "terminal", kbd: "Ctrl `", run: togglePanel },
     { label: "Refresh packages", icon: "refresh", run: () => { S.packages = null; loadPackages(); } },
