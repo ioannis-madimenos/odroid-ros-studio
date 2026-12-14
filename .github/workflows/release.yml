@@ -43,7 +43,7 @@ jobs:
       - name: Install the .deb like a user would (apt pulls in dependencies)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ./dist/*.deb
+          sudo apt-get install -y ./dist/*.deb desktop-file-utils
           apt-cache policy python3-asyncssh python3-aiohttp | grep -E "^python3|Installed"
           python3 -c "import PyQt6.QtWebEngineWidgets" 2>/dev/null && echo "Qt: PyQt6" || python3 -c "import PyQt5.QtWebEngineWidgets" && echo "Qt: PyQt5 (or PyQt6)"
           test -x /usr/bin/odroid-ros-studio
