@@ -102,6 +102,7 @@
       <button data-view="packages" title="Packages and nodes"><i data-icon="package"></i></button>
       <button data-view="ros" title="Live ROS graph"><i data-icon="graph"></i></button>
       <button data-view="search" title="Search in workspace (Ctrl+Shift+F)"><i data-icon="search"></i></button>
+      <button data-view="hardware" title="Hardware: board setup, sensors and microcontrollers"><i data-icon="usb"></i><span class="count" id="hwBadge" hidden></span></button>
       <button data-view="board" title="Board health and tools"><i data-icon="cpu"></i></button>
       <div class="spacer"></div>
       <button id="actHelp" title="Keyboard shortcuts"><i data-icon="help"></i></button>
@@ -159,6 +160,16 @@
         <div class="filter big"><i data-icon="search"></i><input id="grepInput" placeholder="Search in workspace files…">
           <button class="icon-btn sm" id="grepCase" title="Match case">Aa</button></div>
         <div id="grepResults" class="scroll"></div>
+      </div>
+
+      <!-- Hardware -->
+      <div class="view" data-view="hardware" hidden>
+        <div class="view-head">
+          <span class="view-title">Hardware</span>
+          <label class="toggle" title="Tell me when something is plugged into the board"><input type="checkbox" id="hwWatch" checked><span></span>watch</label>
+          <button class="icon-btn sm" id="hwRefresh" title="Scan again"><i data-icon="refresh"></i></button>
+        </div>
+        <div id="hwView" class="scroll"></div>
       </div>
 
       <!-- Board -->
@@ -233,5 +244,6 @@
 <script src="/static/vendor/monaco/vs/loader.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/learn.js"></script>
+<script src="/static/hardware.js"></script>
 </body>
 </html>
