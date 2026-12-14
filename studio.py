@@ -153,6 +153,11 @@ def run_desktop(qt):
     if debug:
         print(f"[studio] Qt binding: {Q.binding}", flush=True)
 
+    # Qt WebEngine (required on Qt 5) needs shared OpenGL contexts, set before the application exists
+    try:
+        Q.QCoreApplication.setAttribute(qenum(Q.Qt, "ApplicationAttribute", "AA_ShareOpenGLContexts"))
+    except AttributeError:
+        pass
     Q.QApplication.setApplicationName("odroid-ros-studio")
     Q.QApplication.setApplicationDisplayName("ODROID ROS Studio")
     Q.QApplication.setDesktopFileName("odroid-ros-studio")
