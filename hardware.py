@@ -40,7 +40,7 @@ echo "I2C_ADAPTERS=$(ls /sys/class/i2c-adapter 2>/dev/null | wc -l)"
 echo "I2C_DEVS=$(ls /dev/i2c-* 2>/dev/null | wc -l)"
 echo "BRLTTY=$(dpkg -s brltty >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "MODEMMANAGER=$(systemctl is-active ModemManager 2>/dev/null)"
-echo "PIO=$([ -x "$HOME/.microros/pio/bin/pio" ] && echo 1 || echo 0)"
+echo "PIO=$([ -x "$HOME/.platformio/penv/bin/pio" ] && echo 1 || echo 0)"
 echo "AGENT=$( (ros2 pkg prefix micro_ros_agent || (. "$HOME/microros_ws/install/local_setup.bash" && ros2 pkg prefix micro_ros_agent)) >/dev/null 2>&1 && echo 1 || echo 0)"
 """
 
@@ -426,7 +426,7 @@ def parse_scan(text: str, remembered: dict | None = None) -> dict:
             devices.append({"key": "pico-bootsel", "kind": "usb", "dev": "", "path": "", "access": True, "type": "pico",
                             "chip": "Raspberry Pi Pico (BOOTSEL mode)", "info": DEVICE_TYPES["pico"], "bootsel": True})
     others = [u for u in usb_all if u["vid"] != "1d6b"]
-    return {"info": info, "devices": devices, "usb": others, "i2c": i2c, "gpio": gpio}
+    return {"info": info, "devices": devices, "usb": others, "i2c": i2c, "gpio": gpio, "types": DEVICE_TYPES}
 
 
 # --------------------------------------------------------------------------
@@ -729,16 +729,21 @@ if [ ! -f /etc/udev/rules.d/99-platformio-udev.rules ]; then
 fi"""
     return r"""set -e
 say(){ echo; echo -e "\e[1;36m▶ $*\e[0m"; }
-PIO="$HOME/.microros/pio/bin/pio"
+PIO="$HOME/.platformio/penv/bin/pio"
 need=""
 for t in git cmake curl; do command -v $t >/dev/null || need="$need $t"; done
 python3 -c 'import ensurepip, venv' 2>/dev/null || need="$need python3-venv"
 if [ -n "$need" ]; then say "Installing build tools:$need"; sudo apt-get update; sudo apt-get install -y $need; fi
 if [ ! -x "$PIO" ]; then
+  # the official installer: micro-ROS expects PlatformIO in ~/.platformio/penv
   say "Installing PlatformIO, the firmware build tool (once, a few minutes)"
-  python3 -m venv "$HOME/.microros/pio"
-  "$HOME/.microros/pio/bin/pip" install -q -U pip platformio
-fi""" + udev
+  curl -fsSL -o /tmp/get-platformio.py https://raw.githubusercontent.com/platformio/platformio-core-installer/master/get-platformio.py
+  python3 /tmp/get-platformio.py
+fi
+# micro_ros_platformio does not work with PlatformIO 6.2 yet (build flags became nested lists)
+"$HOME/.platformio/penv/bin/python" -c 'import platformio, sys; sys.exit(0 if platformio.__version__ < "6.2" else 1)' 2>/dev/null \
+  || "$HOME/.platformio/penv/bin/pip" install -q "platformio>=6.1,<6.2"
+"$PIO" --version""" + udev
 
 
 def flash_script(project_dir: str, port: str, typ: str, microros: bool) -> str:
