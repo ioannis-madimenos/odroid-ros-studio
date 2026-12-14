@@ -87,6 +87,21 @@ def main():
         pk = call("GET", "/api/ws/packages")
         assert any(p["name"] == "hello_ros" and p["launch"] for p in pk["packages"]), pk
 
+        step("board setup check")
+        chk = call("GET", "/api/board/check")
+        ids = {c["id"] for c in chk["checks"]}
+        assert {"ros", "groups", "time", "ws"} <= ids, chk
+        print("    " + ", ".join(f"{c['id']}={c['status']}" for c in chk["checks"]))
+
+        step("hardware scan")
+        hw = call("GET", "/api/hardware")
+        assert "devices" in hw and "i2c" in hw and hw["info"]["arch"], hw
+        print(f"    {len(hw['devices'])} devices, {len(hw['usb'])} other USB, arch {hw['info']['arch']}")
+
+        step("micro-ROS project generation")
+        pr = call("POST", "/api/microros/project", {"dev": "/dev/ttyUSB0", "type": "esp32", "name": "ci_node"})
+        assert pr["project"].endswith("/microros/ci_node"), pr
+
         step("board stats")
         st = call("GET", "/api/board/stats")
         assert st["mem_total"] > 0 and st["cpus"] >= 1, st
