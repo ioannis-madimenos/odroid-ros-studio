@@ -1,0 +1,3 @@
+# Native desktop window (Qt WebEngine). Optional: without it the app opens in your browser.
+PySide6-Essentials>=6.6
+PySide6-WebEngine>=6.12

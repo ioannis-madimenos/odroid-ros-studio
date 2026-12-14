@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Starts ODROID ROS Studio. First run creates a private Python venv next to this script.
-set -e
+# Start ODROID ROS Studio without installing it (first run sets up ./.venv).
+#   ./run.sh            desktop window
+#   ./run.sh --browser  open in your web browser instead
 cd "$(dirname "$0")"
-if [ ! -x .venv/bin/python ]; then
-  echo "First run: creating virtual environment and installing dependencies..."
-  python3 -m venv .venv
-  .venv/bin/pip install --quiet --upgrade pip
-  .venv/bin/pip install --quiet -r requirements.txt
-fi
-exec .venv/bin/python server.py "$@"
+PY=python3
+[ -x .venv/bin/python ] && .venv/bin/python -c "import sys" >/dev/null 2>&1 && PY=.venv/bin/python
+exec "$PY" studio.py "$@"
