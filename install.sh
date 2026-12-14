@@ -12,17 +12,22 @@ cd "$(dirname "$0")"
 APP="$PWD"
 BIN="$HOME/.local/bin/odroid-ros-studio"
 DESKTOP="$HOME/.local/share/applications/odroid-ros-studio.desktop"
-ICON="$HOME/.local/share/icons/hicolor/scalable/apps/odroid-ros-studio.svg"
+ICONS="$HOME/.local/share/icons/hicolor"
+ICON="$ICONS/scalable/apps/odroid-ros-studio.svg"
+SIZES="16 24 32 48 64 128 256 512"
 
 refresh_menu() {
   update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
-  gtk-update-icon-cache -q "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+  # --ignore-theme-index: the per-user hicolor folder has no index.theme, without it the cache isn't rebuilt
+  # and a stale cache hides the icon from the taskbar
+  gtk-update-icon-cache -f -t -q "$ICONS" >/dev/null 2>&1 || rm -f "$ICONS/icon-theme.cache"
   if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 >/dev/null 2>&1 || true
   elif command -v kbuildsycoca5 >/dev/null; then kbuildsycoca5 >/dev/null 2>&1 || true; fi
 }
 
 if [ "${1:-}" = "--uninstall" ]; then
   rm -f "$BIN" "$DESKTOP" "$ICON"
+  for s in $SIZES; do rm -f "$ICONS/${s}x${s}/apps/odroid-ros-studio.png"; done
   refresh_menu
   echo "Removed the menu entry and the odroid-ros-studio command."
   echo "Saved boards are in ~/.config/odroid-ros-studio (delete it to forget them)."
@@ -53,6 +58,10 @@ exec "$APP/.venv/bin/python" "$APP/studio.py" "\$@"
 LAUNCH
 chmod +x "$BIN"
 cp static/icon.svg "$ICON"
+for s in $SIZES; do
+  mkdir -p "$ICONS/${s}x${s}/apps"
+  cp "static/icons/odroid-ros-studio-$s.png" "$ICONS/${s}x${s}/apps/odroid-ros-studio.png"
+done
 cat > "$DESKTOP" <<ENTRY
 [Desktop Entry]
 Type=Application
@@ -60,7 +69,7 @@ Name=ODROID ROS Studio
 GenericName=ROS 2 IDE
 Comment=Write, build and run ROS 2 code on your ODROID
 Exec="$BIN"
-Icon=odroid-ros-studio
+Icon=$ICONS/256x256/apps/odroid-ros-studio.png
 Terminal=false
 Categories=Development;IDE;
 Keywords=ROS;ROS2;robot;odroid;ssh;colcon;

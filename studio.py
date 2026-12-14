@@ -109,7 +109,11 @@ def run_desktop():
     QApplication.setApplicationDisplayName("ODROID ROS Studio")
     QApplication.setDesktopFileName("odroid-ros-studio")
     app = QApplication(sys.argv)
-    icon = QIcon(str(HERE / "static" / "icon.svg"))
+    icon = QIcon()
+    for size in (16, 24, 32, 48, 64, 128, 256, 512):
+        icon.addFile(str(HERE / "static" / "icons" / f"odroid-ros-studio-{size}.png"))
+    if icon.isNull():
+        icon = QIcon(str(HERE / "static" / "icon.svg"))
     app.setWindowIcon(icon)
 
     url, stop = start_server()
