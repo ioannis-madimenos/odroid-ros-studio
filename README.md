@@ -15,6 +15,7 @@ sudo apt install ./odroid-ros-studio_latest_all.deb
 ```
 
 Works on Ubuntu 22.04 and newer (and Debian 12). Everything it needs comes from Ubuntu's own repositories.
+On Ubuntu 22.04 it opens in your browser; run `odroid-ros-studio --install-window` once for the desktop window.
 
 ## Install from source (any Linux)
 
