@@ -99,6 +99,11 @@ def forever():
     return True
 
 
+def count_range(a, b):
+    a, b = int(num(a)), int(num(b))
+    return range(a, b + 1) if a <= b or (a, b) == (1, 0) else range(a, b - 1, -1)      # "1 to 0" = an empty list
+
+
 def wait_until(condition):
     while not condition():
         wait(0.03)
@@ -139,6 +144,8 @@ def compare(a, op, b):
 
 
 def math_op(a, op, b):
+    if a is None or b is None:           # no reading in, no reading out: "distance - 20" must not become -20
+        return None
     a, b = num(a), num(b)
     if op == "+":
         return a + b
@@ -327,13 +334,23 @@ def when_started(fn):
 
 
 def every(seconds):
+    """seconds may be a function: then it is read again each time (a variable or a slider can change it)."""
     def deco(fn):
-        s, period = _Stack(fn), max(0.02, num(seconds))
+        s = _Stack(fn)
 
         def loop():
             while not stopping.is_set():
-                s.fire()
-                stopping.wait(period)
+                try:
+                    period = num(seconds() if callable(seconds) else seconds)
+                except StopProgram:
+                    return
+                except BlockError as e:
+                    return report_error(e, str(e))
+                except Exception as e:                           # noqa: BLE001
+                    return report_error(e, f"Something went wrong here: {e}")
+                if period > 0:
+                    s.fire()
+                stopping.wait(max(0.02, period))
         _watchers.append(loop)
         return fn
     return deco
@@ -551,8 +568,9 @@ def find_pins():
                 if m:
                     pins[int(m.group(1))] = {"chip": chip, "line": i, "used": used}
             if "ODROID-N2" in model.upper() and lines >= 85 and not any(n.startswith("PIN_") for n, _ in names.values()):
+                off = 1 if lines == 86 else 0                # Hardkernel's 4.9 kernel has an extra line at the start
                 for pin, line in N2_LINES.items():          # older kernels don't name the pins
-                    pins[pin] = {"chip": chip, "line": line, "used": names[line][1]}
+                    pins[pin] = {"chip": chip, "line": line + off, "used": names[line + off][1]}
             _ = label
         except OSError:
             pass
@@ -637,9 +655,13 @@ class Pins:
     def read(self, pin, mode="in"):
         pin = int(num(pin))
         if SIM:
-            x = bool(_fake.get(f"pin {pin}", 0))
+            x = bool(_fake.get(f"pin {pin}", self.state.get(pin, 0) if mode == "in" else 0))
             return (not x) if mode == "button" else x
         with self.lock:
+            have = self.open.get(pin)
+            if mode == "in" and have and have[0] == "out":       # our own output: say what we set, don't let go of it
+                p = self.pwm.get(pin)
+                return bool(p[0]) if p else self.state.get(pin, False)
             data = bytearray(64)
             fcntl.ioctl(self._handle(pin, mode), _GETVAL, data)
             return bool(data[0])
@@ -914,6 +936,7 @@ class Adxl345(Sensor):
 
     def start(self):
         self.d.put(0x2D, 8)
+        time.sleep(0.03)
 
     def read(self):
         m = _motion(*(x / 256 for x in struct.unpack("<3h", self.d.get(0x32, 6))))
@@ -1032,7 +1055,7 @@ class Ads1115(Sensor):
 
     def percent(self, ch):
         with self.lock:
-            self.d.put(1, 0xC1 | (ch << 4), 0xE3)     # one shot, +-4.096 V, 860/s
+            self.d.put(1, 0xC3 | (ch << 4), 0xE3)     # one shot, +-4.096 V, 860/s
             time.sleep(0.003)
             return max(0.0, min(100.0, self.d.s16(0) * 0.000125 / 3.3 * 100))
 
@@ -1163,6 +1186,15 @@ DRIVERS = {"mpu": Mpu, "adxl345": Adxl345, "bno055": Bno055, "bmx280": Bmx280, "
            "qmc5883": Qmc5883, "mlx90614": Mlx90614, "ds3231": Ds3231, "pca9685": Pca9685, "ssd1306": Ssd1306}
 
 
+def crc8(data):
+    c = 0xFF
+    for x in data:
+        c ^= x
+        for _ in range(8):
+            c = ((c << 1) ^ 0x31 if c & 0x80 else c << 1) & 0xFF
+    return c
+
+
 def identify(d, addr):
     """Which chip is it? Several sensors share an address, so ask the chip itself."""
     def is_(fn):
@@ -1171,7 +1203,9 @@ def identify(d, addr):
         except OSError:
             return False
     if addr in (0x68, 0x69):
-        return "mpu" if is_(lambda: d.u8(0x75) in (0x68, 0x70, 0x71, 0x73, 0x98)) else "ds3231" if addr == 0x68 else None
+        if is_(lambda: d.u8(0x75) in (0x68, 0x70, 0x71, 0x73, 0x98)):
+            return "mpu"
+        return "ds3231" if addr == 0x68 and is_(lambda: d.u8(0x12) & 0x3F == 0 and d.u8(0x0F) & 0x70 == 0) else None
     if addr in (0x76, 0x77):
         return "bmx280" if is_(lambda: d.u8(0xD0) in (0x56, 0x57, 0x58, 0x60)) else None
     if addr in (0x28, 0x29) and is_(lambda: d.u8(0x00) == 0xA0):
@@ -1183,12 +1217,15 @@ def identify(d, addr):
     if 0x48 <= addr <= 0x4B:
         return "ads1115" if is_(lambda: d.u16(2) == 0x8000 and d.u16(3) == 0x7FFF) else "lm75"
     if 0x40 <= addr <= 0x45:
-        if addr >= 0x44:
-            if is_(lambda: d.xfer(b"\xF3\x2D") is not None and len(d.xfer(read=3)) == 3):
-                return "sht3x"
+        def sht():
+            d.xfer(b"\xF3\x2D")
+            r = d.xfer(read=3)
+            return crc8(r[:2]) == r[2]
         if is_(lambda: d.u16(0) in (0x399F, 0x019F)):
             return "ina219"
-        return "pca9685" if is_(lambda: 3 <= d.u8(0xFE) <= 0xFE) else None
+        if addr >= 0x44 and is_(sht):
+            return "sht3x"
+        return "pca9685" if is_(lambda: d.u8(0x05) == 0xE0 and 3 <= d.u8(0xFE) <= 0xFE) else None
     return {0x23: "bh1750", 0x5C: "bh1750", 0x38: "aht20", 0x1E: "hmc5883", 0x0D: "qmc5883", 0x3C: "ssd1306", 0x3D: "ssd1306",
             0x53: "adxl345", 0x5A: "mlx90614"}.get(addr)
 
@@ -1254,6 +1291,7 @@ class Ros:
         self.tried = False
         self.lock = threading.RLock()
         self.latest, self.subs, self.pubs = {}, {}, {}
+        self.stamped = None
 
     def start(self):
         with self.lock:
@@ -1263,7 +1301,11 @@ class Ros:
             try:
                 import rclpy
                 from rclpy.executors import SingleThreadedExecutor
-                rclpy.init(args=[])
+                try:
+                    from rclpy.signals import SignalHandlerOptions
+                    rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)     # we stop the wheels first
+                except ImportError:
+                    rclpy.init(args=[])
                 self.node = rclpy.create_node("blocks_program")
                 ex = SingleThreadedExecutor()
                 ex.add_node(self.node)
@@ -1329,13 +1371,25 @@ class Ros:
     def twist(self, lin, ang):
         if not self.start():
             return
-        from geometry_msgs.msg import Twist
+        from geometry_msgs.msg import Twist, TwistStamped
         with self.lock:
-            if "/cmd_vel" not in self.pubs:
-                self.pubs["/cmd_vel"] = self.node.create_publisher(Twist, "/cmd_vel", 10)
-        m = Twist()
-        m.linear.x, m.angular.z = float(lin), float(ang)
-        self.pubs["/cmd_vel"].publish(m)
+            if self.stamped is None:                             # newer robots want the version with a time stamp
+                listeners = self.node.get_subscriptions_info_by_topic("/cmd_vel")
+                if listeners:
+                    self.stamped = any(x.topic_type.endswith("/TwistStamped") for x in listeners)
+                else:
+                    return                                       # nobody listens yet: Robot.loop calls again in 50 ms
+            kind = TwistStamped if self.stamped else Twist
+            key = "/cmd_vel " + kind.__name__
+            if key not in self.pubs:
+                self.pubs[key] = self.node.create_publisher(kind, "/cmd_vel", 10)
+        m = kind()
+        t = m
+        if self.stamped:
+            m.header.stamp = self.node.get_clock().now().to_msg()
+            t = m.twist
+        t.linear.x, t.angular.z = float(lin), float(ang)
+        self.pubs[key].publish(m)
 
 
 ros = Ros()
@@ -1575,7 +1629,7 @@ def lidar_scan(source="auto"):
         if not source:
             raise BlockError("No laser scanner (LiDAR) was found. Plug it into the board's USB port.")
     if source.startswith("topic:"):
-        m = ros.message(source[6:])
+        m = ros.message(source[6:], max_age=1.0)
         if m is None:
             return {}
         return {int(math.degrees(m.angle_min + i * m.angle_increment)) % 360: r * 100
@@ -1606,7 +1660,7 @@ def lidar_freest():
     s = lidar_scan()
     if not s:
         return 0
-    best = max(range(-150, 151, 10), key=lambda a: min([d for b, d in s.items() if abs((b - a + 180) % 360 - 180) <= 15] or [0]) - abs(a) * 0.05)
+    best = max(range(-150, 151, 10), key=lambda a: min([d for b, d in s.items() if abs((b - a + 180) % 360 - 180) <= 15] or [300]) - abs(a) * 0.05)
     show_live("freest direction", best, "°")
     return best
 
@@ -1690,8 +1744,9 @@ def _read_source(q, source):
                 _cache[source] = (time.monotonic(), vals)
         return vals.get(q)
     if kind == "topic":
-        typ = ros.topics().get(rest) if rest not in _cache else _cache[rest]
-        _cache[rest] = typ
+        typ = _cache.get(rest) or ros.topics().get(rest)
+        if typ:
+            _cache[rest] = typ
         m = ros.message(rest)
         return TOPIC_SENSE[typ][q](m) if m is not None and typ in TOPIC_SENSE else None
     if kind == "serial":
@@ -1699,6 +1754,9 @@ def _read_source(q, source):
         return serial_port(path).get(name)
     if kind == "w1":
         raw = _read(f"/sys/bus/w1/devices/{rest}/temperature")
+        if not raw:                                              # older kernels
+            m = re.search(r"YES\s.*t=(-?\d+)", _read(f"/sys/bus/w1/devices/{rest}/w1_slave"), re.S)
+            raw = m[1] if m else ""
         return num(raw) / 1000 if raw else None
     if kind == "lidar":
         return lidar("front", source.replace("lidar:", "", 1))
@@ -1718,6 +1776,8 @@ def sense(q, source="auto"):
                 raise BlockError(f"No sensor for {label} is connected. Plug one in, or switch to Practice to try the program without it.")
             source = options[0]["id"]
         x = _read_source(q, source)
+    if isinstance(x, float) and not math.isfinite(x):            # ROS says "not measured" with NaN
+        x = None
     if isinstance(x, float):
         x = round(x, 6 if q in ("latitude", "longitude") else 2)
     show_live(label, x, unit)
@@ -1789,15 +1849,21 @@ class Camera:
 _cams = {}
 
 
+_cam_lock = threading.Lock()         # opening a camera takes seconds: don't hold up the other sensors
+
+
 def camera(source="auto"):
-    with _dev_lock:
-        if source == "auto":
-            source = next((c["id"] for c in inventory()["cameras"]), None)
-            if source is None:
-                raise BlockError("No camera was found. Plug one into the board's USB port.")
+    if source == "auto":
+        source = next((c["id"] for c in inventory()["cameras"]), None)
+        if source is None:
+            raise BlockError("No camera was found. Plug one into the board's USB port.")
+    with _cam_lock:
         if source not in _cams:
             _cams[source] = Camera(source)
-        return _cams[source]
+        c = _cams[source]
+    if time.monotonic() - c.stamp > 1.5 and not stopping.is_set():
+        raise BlockError("The camera stopped sending pictures. Check its cable.")
+    return c
 
 
 def see_color(color, what):
@@ -1874,38 +1940,72 @@ PAD_BUTTONS = {"A": 0, "B": 1, "X": 2, "Y": 3, "LB": 4, "RB": 5, "back": 6, "sta
 PAD_AXES = {"left stick ↕": (1, -1), "left stick ↔": (0, 1), "right stick ↕": (4, -1), "right stick ↔": (3, 1)}
 
 
+PAD_CODES = {"A": 0x130, "B": 0x131, "X": 0x133, "Y": 0x134, "LB": 0x136, "RB": 0x137, "back": 0x13A, "start": 0x13B}
+
+
+def _pad_layout(f):
+    """Event number -> name. Pads number their sticks and buttons differently, so ask the driver."""
+    buttons, axes = {i: n for n, i in PAD_BUTTONS.items()}, {i: (n, sign) for n, (i, sign) in PAD_AXES.items()}
+    try:
+        n_axes, ax, bt = bytearray(1), bytearray(64), bytearray(1024)
+        fcntl.ioctl(f, 0x80016A11, n_axes), fcntl.ioctl(f, 0x80406A32, ax), fcntl.ioctl(f, 0x84006A34, bt)
+        codes, ax = struct.unpack("512H", bytes(bt)), list(ax[:n_axes[0]])
+        if 0 in ax and 1 in ax:
+            ps = 0x132 in codes and 0x13C in codes and {2, 3, 4, 5} <= set(ax)   # PlayStation pad, generic driver: 3 and 4 are triggers
+            if 0x130 in codes:
+                want = dict(zip(PAD_CODES, (0x131, 0x132, 0x130, 0x133, 0x134, 0x135, 0x138, 0x139))) if ps else PAD_CODES
+                buttons = {codes.index(c): n for n, c in want.items() if c in codes}
+            rx, ry = (3, 4) if 3 in ax and 4 in ax and not ps else (2, 5)
+            want = {"left stick ↔": (0, 1), "left stick ↕": (1, -1), "right stick ↔": (rx, 1), "right stick ↕": (ry, -1)}
+            axes = {ax.index(c): (n, sign) for n, (c, sign) in want.items() if c in ax}
+    except OSError:
+        pass
+    return buttons, axes
+
+
 def _pad_loop(path):
     try:
         f = open(path, "rb", buffering=0)
     except OSError:
         return
-    while not stopping.is_set():
-        if not select.select([f], [], [], 0.2)[0]:
-            continue
-        ev = f.read(8)
-        if not ev or len(ev) < 8:
-            return
-        _t, val, typ, n = struct.unpack("IhBB", ev)
-        if typ & 1:
-            for name, i in PAD_BUTTONS.items():
-                if i == n:
-                    _pad["buttons"][name] = val
-        elif typ & 2:
-            for name, (i, sign) in PAD_AXES.items():
-                if i == n:
-                    x = val / 327.67 * sign
-                    _pad["axes"][name] = 0 if abs(x) < 8 else round(x)
+    try:
+        buttons, axes = _pad_layout(f)
+        while not stopping.is_set():
+            if not select.select([f], [], [], 0.2)[0]:
+                continue
+            ev = f.read(8)
+            if not ev or len(ev) < 8:
+                return
+            _t, val, typ, n = struct.unpack("IhBB", ev)
+            if typ & 1 and n in buttons:
+                _pad["buttons"][buttons[n]] = val
+            elif typ & 2 and n in axes:
+                name, sign = axes[n]
+                x = val / 327.67 * sign
+                _pad["axes"][name] = 0 if abs(x) < 8 else round(x)
+    except OSError:
+        pass
+    finally:                             # unplugged or out of range: let go of everything
+        f.close()
+        _pad["axes"].clear()
+        _pad["buttons"].clear()
 
 
 _pad_started = False
+
+
+def _pad_watch():
+    while not stopping.is_set():
+        for p in sorted(glob.glob("/dev/input/js*"))[:1]:
+            _pad_loop(p)
+        stopping.wait(1)
 
 
 def _pad_start():
     global _pad_started
     if not _pad_started:
         _pad_started = True
-        for p in glob.glob("/dev/input/js*")[:1]:
-            threading.Thread(target=_pad_loop, args=(p,), daemon=True).start()
+        threading.Thread(target=_pad_watch, daemon=True).start()
 
 
 def pad_axis(name):
@@ -1923,6 +2023,18 @@ def pad_button(name):
 # --------------------------------------------------------------------------
 # Driving
 # --------------------------------------------------------------------------
+class _Cancelled(BaseException):
+    """Ends a smart behaviour whose wheels were taken away by "stop driving"."""
+
+
+_cancel, _goal_lock = [0], threading.RLock()
+
+
+def _stale():
+    mine = getattr(_here, "token", None)
+    return mine is not None and mine != _cancel[0]
+
+
 class Robot:
     """Wheels. Sends /cmd_vel for ROS robots and/or switches motor-driver pins directly."""
 
@@ -1939,7 +2051,7 @@ class Robot:
             stopping.wait(0.05)
             t = time.monotonic()
             dt, last = min(0.2, t - last), t
-            self.now = self.goal
+            self.now = (0.0, 0.0) if link_quiet(2) else self.goal          # connection hiccup: stand still
             lin, ang = self.now
             self.dist += abs(lin) * dt * 100
             if SIM:
@@ -1948,7 +2060,11 @@ class Robot:
                 if n % 2 == 0:
                     emit("robot", x=round(world.x, 1), y=round(world.y, 1), th=round(world.th, 3), d=round(world.ray(0), 1))
             elif self.used and (lin or ang or not sent_stop):
-                self.output(lin, ang)
+                try:
+                    self.output(lin, ang)
+                except Exception as e:                           # noqa: BLE001
+                    self.goal = (0.0, 0.0)
+                    return report_error(e, str(e) if isinstance(e, BlockError) else f"The motors can't be controlled: {e}")
                 sent_stop = not (lin or ang)
 
     def output(self, lin, ang):
@@ -1967,18 +2083,38 @@ class Robot:
             return
         if not self.motors and not ros.start():
             raise BlockError("I don't know how to drive yet: add the block “my robot's motors are on pins …”, or install ROS 2 for a ROS robot.")
+        for m in self.motors or []:                              # a wrong pin is reported before anything moves
+            for p in m:
+                if p:
+                    pins.write(p, False)
         self.used = True
 
     def set(self, lin, ang):
         self.ready()
-        self.goal = (float(lin), float(ang))
+        with _goal_lock:
+            if _stale():
+                raise _Cancelled
+            self.goal, _here.wheels = (float(lin), float(ang)), _cancel[0]
+        _here.drove = bool(lin or ang)
         show_live("driving", ("stopped" if not lin and not ang else "forward" if lin > 0 else "backward" if lin < 0
                               else "turning left" if ang > 0 else "turning right"), "")
 
     def stop(self):
-        self.goal = (0.0, 0.0)
+        _here.drove = False
+        with _goal_lock:
+            if _stale():                                         # another stack took over the wheels
+                return
+            self.goal = (0.0, 0.0)
         if self.used or SIM:
             show_live("driving", "stopped", "")
+
+    def release(self):
+        """Stop at the end of a timed move, unless "stop driving" gave the wheels to another stack since."""
+        with _goal_lock:
+            if getattr(_here, "wheels", None) == _cancel[0]:
+                self.stop()
+            else:
+                _here.drove = False
 
 
 robot = Robot()
@@ -1995,18 +2131,22 @@ def drive_for(direction, speed, seconds):
     try:
         wait(seconds)
     finally:
-        robot.stop()
+        robot.release()
 
 
 def drive_cm(direction, cm, speed):
     """Uses the time a wheel turn takes; exact in practice mode, close enough on a real robot."""
-    s = max(10, limit(speed, 0, 100))
-    drive_for(direction, s, abs(num(cm)) / (robot.top_lin * s))
+    s, cm = max(10, limit(speed, 0, 100)), num(cm)
+    if cm < 0:                                                   # "forward -5 cm" is 5 cm backward
+        direction = "backward" if direction == "forward" else "forward"
+    drive_for(direction, s, abs(cm) / (robot.top_lin * s))
 
 
 def turn_deg(direction, degrees):
     """Turns with the motion sensor if there is one, otherwise by time."""
-    degrees = abs(num(degrees))
+    degrees = num(degrees)
+    if degrees < 0:
+        direction, degrees = ("right" if direction == "left" else "left"), -degrees
     source = None if SIM else next((s["id"] for s in inventory()["sources"].get("turn_rate", [])), None)
     drive(direction, 45)
     try:
@@ -2014,16 +2154,20 @@ def turn_deg(direction, degrees):
             done, last, end = 0.0, time.monotonic(), time.monotonic() + 3 + degrees / 20
             while done < degrees and time.monotonic() < end:
                 wait(0.01)
-                t = time.monotonic()
-                done, last = done + abs(num(_read_source("turn_rate", source))) * (t - last), t
+                rate = _read_source("turn_rate", source)
+                t = time.monotonic()                             # no reading: count by time, as without a sensor
+                done, last = done + (math.degrees(robot.top_ang * 0.45) if rate is None else abs(num(rate))) * (t - last), t
         else:
             wait(math.radians(degrees) / (robot.top_ang * 0.45))
     finally:
-        robot.stop()
+        robot.release()
 
 
 def stop_driving():
-    _cancel[0] += 1                      # also ends smart driving started by another stack
+    with _goal_lock:
+        _here.own = getattr(_here, "own", 0) + 1
+        _cancel[0] += 1                  # also ends smart driving started by another stack
+        robot.goal = (0.0, 0.0)
     robot.stop()
 
 
@@ -2040,29 +2184,79 @@ def top_speed(cm_s):
 
 
 def doing_for(seconds):
-    """for _ in doing_for(5): ...   also ends smart behaviours inside the loop when the time is over."""
+    """for _ in doing_for(5): ...   also ends smart behaviours inside the loop when the time is over.
+    "stop driving" in another stack ends the loop too, when this one is driving."""
     limits = _here.__dict__.setdefault("limits", [])
     limits.append(time.monotonic() + num(seconds))
+    outer, ended = getattr(_here, "drove", False), False
+    others = lambda: _cancel[0] - getattr(_here, "own", 0)       # noqa: E731   "stop driving" used by other stacks
+    before = others()
+    _here.drove = _here.cancelled = False
+
+    def taken():
+        return others() != before and (getattr(_here, "drove", False) or getattr(_here, "cancelled", False))
     try:
-        while time.monotonic() < limits[-1]:
+        while time.monotonic() < limits[-1] and not ended:
             yield
-            wait(0.02)
+            ended = taken()
+            if not ended:
+                wait(0.02)
+                ended = taken()
+        if getattr(_here, "drove", False):                       # "for 5 seconds drive forward" ends by stopping
+            robot.release()
     finally:
         limits.pop()
+        _here.cancelled = ended                                  # ends a "for" around this one too
+        _here.drove = outer and robot.goal != (0.0, 0.0)         # a "for" around this one still has to stop the wheels
 
 
-# smart behaviours: keep going until the program stops, the time is over, or "stop driving" is used
-_cancel = [0]
-
-
-def _behave(step, pause=0.05, at_end=None):
+def _behave(step, pause=0.05, at_end=None, wheels=True):
+    """Smart behaviours go on until the program stops, the time is over, or "stop driving" is used."""
     mine, end = _cancel[0], min(_here.__dict__.get("limits") or [math.inf])
+    if wheels:
+        _here.token = mine
     try:
-        while _cancel[0] == mine and time.monotonic() < end:
+        while (not wheels or _cancel[0] == mine) and time.monotonic() < end:
             step()
             wait(pause)
+    except _Cancelled:
+        pass
     finally:
-        (at_end or robot.stop)()
+        try:
+            (at_end or robot.stop)()
+        finally:
+            if wheels:
+                _here.token = None
+                _here.cancelled = _cancel[0] != mine
+
+
+def _blind():
+    """The distance sensor stopped answering (not the same as "nothing in range"): never drive on an old picture."""
+    if SIM:
+        return False
+    inv = inventory()
+    if inv["lidars"]:
+        src = inv["lidars"][0]["id"]
+        lidar_scan()                                             # opens it when needed
+        stamp = ros.latest.get(src[6:], (0, None))[0] if src.startswith("topic:") else _lidar[src].stamp
+        blind = time.monotonic() - stamp > 1                     # no message; "no echo anywhere" is open space
+    else:
+        src = (inv["sources"].get("distance") or [{"id": ""}])[0]["id"]
+        kind, _, rest = src.partition(":")
+        now = time.monotonic()
+        if kind == "i2c":
+            blind = _cache.get(src, (0, None))[1] == {}
+        elif kind == "topic":
+            blind = now - ros.latest.get(rest, (0, None))[0] > 1
+        elif kind == "serial":
+            path, _, name = rest.rpartition("#")
+            blind = now - serial_port(path).values.get(name, (None, 0))[1] > 1.5
+        else:
+            blind = False
+    if blind:
+        robot.stop()
+        show_live("smart driving", "no reading from the sensor: waiting", "")
+    return blind
 
 
 def front_distance():
@@ -2081,6 +2275,8 @@ def _has_lidar():
 def explore(speed, cm):
     def step():
         d = front_distance()
+        if _blind():
+            return
         if d is not None and d < num(cm):
             robot.stop()
             show_live("smart driving", "obstacle: turning away", "")
@@ -2111,6 +2307,8 @@ def follow_color(color, speed):
 def keep_distance(cm, speed):
     def step():
         d = front_distance()
+        if _blind():
+            return
         err = 0 if d is None else d - num(cm)
         steer(0 if abs(err) < 2 else limit(err * 2.5, -num(speed), num(speed)), 0)
     _behave(step)
@@ -2121,6 +2319,8 @@ def follow_wall(side, cm, speed):
 
     def step():
         front, d = lidar("front"), lidar(side)
+        if _blind():
+            return
         if front is not None and front < num(cm) + 12:
             steer(0, 45 * sign)
         else:
@@ -2136,29 +2336,45 @@ def drive_with_controller(speed):
 def go_to_light_or_heading(degrees, seconds=8):
     """Turn until the compass shows the wanted direction."""
     end = time.monotonic() + num(seconds)
+    _here.token = _cancel[0]
     try:
-        while time.monotonic() < end:
+        while time.monotonic() < end and not _stale():
             h = sense("heading")
-            err = (num(degrees) - num(h) + 180) % 360 - 180
-            if h is not None and abs(err) < 4:
-                break
-            steer(0, limit(err * 0.9, -40, 40) or 0)
+            if h is None:
+                robot.stop()                                     # never turn without a reading
+            else:
+                err = (num(degrees) - num(h) + 180) % 360 - 180
+                if abs(err) < 4:
+                    break
+                steer(0, limit(err * 0.9, -40, 40) or 0)
             wait(0.04)
+    except _Cancelled:
+        pass
     finally:
         robot.stop()
+        _here.cancelled = _stale()
+        _here.token = None
 
 
 def regulate(q, target, pin, action):
     """Thermostat for anything: switches a pin so a measurement stays near the target."""
     band = max(0.3, abs(num(target)) * 0.02)
 
+    last = [time.monotonic()]
+
     def step():
         x = sense(q)
-        if x is not None and x < num(target) - band:
+        if x is None:
+            if time.monotonic() - last[0] > 3:                   # never leave a heater on without a sensor
+                set_pin(pin, False)
+                show_live("thermostat", "no reading: switched off", "")
+            return
+        last[0] = time.monotonic()
+        if x < num(target) - band:
             set_pin(pin, action == "raises")
-        elif x is not None and x > num(target) + band:
+        elif x > num(target) + band:
             set_pin(pin, action == "lowers")
-    _behave(step, 0.2, lambda: set_pin(pin, False))
+    _behave(step, 0.2, lambda: set_pin(pin, False), wheels=False)
 
 
 _every = {}
@@ -2196,7 +2412,7 @@ def display_text(line, x, source="auto"):
 _inventory = None
 
 
-def sniff_serial(path, seconds=1.8):
+def sniff_serial(path, seconds=4.5):
     """Listen to a USB serial device and work out what it is."""
     try:
         fd = open_serial(path, 115200)
@@ -2212,6 +2428,7 @@ def sniff_serial(path, seconds=1.8):
             time.sleep(0.12)
             if select.select([fd], [], [], 0.1)[0] and b"\xA5\x5A\x14" in os.read(fd, 256):
                 return {"kind": "lidar", "baud": baud}
+        good = None
         for baud in (115200, 9600):
             a = termios.tcgetattr(fd)
             a[4] = a[5] = getattr(termios, f"B{baud}")
@@ -2221,6 +2438,8 @@ def sniff_serial(path, seconds=1.8):
             while time.monotonic() < end:
                 if select.select([fd], [], [], 0.1)[0]:
                     buf += os.read(fd, 4096)
+            if buf and sum(32 <= c < 127 or c in (9, 10, 13) for c in buf) / len(buf) >= 0.8:
+                good = good or baud
             names, gps = {}, False
             for raw in buf.split(b"\n")[1:-1]:
                 line = raw.decode(errors="replace").strip()
@@ -2231,7 +2450,7 @@ def sniff_serial(path, seconds=1.8):
                 return {"kind": "gps", "baud": baud}
             if names:
                 return {"kind": "values", "baud": baud, "names": sorted(names)[:40]}
-        return {"kind": "serial", "baud": 115200, "names": []}
+        return {"kind": "serial", "baud": good or 115200, "names": []}
     except OSError:
         return {"kind": "busy"}
     finally:
@@ -2279,7 +2498,7 @@ def inventory(hint=None, with_topics=False):
                 inv["analog"].append({"id": f"iio:{m[1]}:{m[2]}", "label": f"analog {pin}"})
         inv["pins"] = [{"n": n, "used": i["used"], "note": SPECIAL_PINS.get(n, "") if n2 else ""} for n, i in sorted(find_pins().items())]
         for c in sorted(glob.glob("/sys/class/video4linux/video*"), key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)))):
-            if _read(c + "/index") == "0":
+            if _read(c + "/index") == "0" and not re.search(r"decoder|encoder|vdec|ge2d|amlvideo|ionvideo", _read(c + "/name"), re.I):
                 inv["cameras"].append({"id": "/dev/" + os.path.basename(c), "label": _read(c + "/name").split(":")[0] or "camera"})
         for j in sorted(glob.glob("/sys/class/input/js*")):
             inv["pads"].append({"id": "/dev/input/" + os.path.basename(j), "label": _read(j + "/device/name") or "controller"})
@@ -2331,9 +2550,26 @@ def inventory(hint=None, with_topics=False):
 # --------------------------------------------------------------------------
 # Running
 # --------------------------------------------------------------------------
+_heard = [0.0]                       # when the app last sent anything (it sends a sign of life every second)
+
+
+def link_quiet(seconds):
+    """Has the app gone silent? Wi-Fi can vanish without closing the connection."""
+    return not SERVICE and not SIM and _heard[0] > 0 and time.monotonic() - _heard[0] > seconds
+
+
+def _watch_link():
+    while not stopping.wait(0.25):
+        if link_quiet(5):
+            stopping.set()
+    time.sleep(4)                    # printing may hang on the dead connection: never stay behind
+    os._exit(0)
+
+
 def _commands():
     """Buttons, sliders and Stop come from the app on stdin. If the app goes away, stop safely."""
     for line in sys.stdin:
+        _heard[0] = time.monotonic()
         try:
             m = json.loads(line)
         except ValueError:
@@ -2370,12 +2606,14 @@ def _telemetry():
 
 
 def run():
+    import signal
+    for sig in (signal.SIGTERM, signal.SIGHUP):                  # always end through the safe stop below
+        signal.signal(sig, lambda *_: threading.Thread(target=stopping.set, daemon=True).start())
     if not SERVICE:
-        threading.Thread(target=_commands, daemon=True).start()
-        threading.Thread(target=_telemetry, daemon=True).start()
-    else:
-        import signal
-        signal.signal(signal.SIGTERM, lambda *_: stopping.set())
+        if "--inv" in sys.argv:                                  # started by the app: expect its first sign of life soon
+            _heard[0] = time.monotonic() + 5
+        for job in (_commands, _telemetry, _watch_link):
+            threading.Thread(target=job, daemon=True).start()
     drive_thread = threading.Thread(target=robot.loop, daemon=True)
     drive_thread.start()
     emit("started", sim=SIM)
@@ -2388,7 +2626,8 @@ def run():
         while not stopping.is_set():
             stopping.wait(0.1)
             if not waiting and not any(s.busy for s in _starters) and robot.goal == (0.0, 0.0):
-                if not any(p[0] for p in pins.pwm.values()):
+                # servos keep pulsing (a servo board even by itself): stay running so that Stop can end them
+                if not any(p[0] for p in pins.pwm.values()) and not any(k[0] == "pca9685" for k in list(_devices)):
                     break
     except KeyboardInterrupt:
         pass
@@ -2404,7 +2643,17 @@ def run():
         except Exception:                                        # noqa: BLE001
             pass
     if not finished:
+        time.sleep(0.03)                                         # let running pulses end
         pins.all_off()
+        for (kind, _bus, _addr), dev in list(_devices.items()):
+            if kind == "pca9685":
+                try:
+                    dev.d.put(0xFD, 0x10)                        # all servos off
+                except OSError:
+                    pass
+    last = threading.Timer(3, os._exit, (0,))                    # the messages below may hang on a dead connection
+    last.daemon = True
+    last.start()
     names, _changed = list(_changed_live), _changed_live.clear()
     if names:
         emit("live", values={n: _live[n] for n in names})

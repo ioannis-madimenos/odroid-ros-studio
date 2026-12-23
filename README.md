@@ -16,8 +16,9 @@ snap blocks together, press **Run**, and watch each block light up while the rob
 
 1. Start the app and click **Try it now, without a robot**. Pick an example, press **Run**.
 2. Drag blocks from the left, or type what you want in the box at the bottom. Right-click a block → **Try only this**.
-3. Connect your ODROID, switch from **Practice** to **Robot**, press **Run**. **Stop** (or closing the app, or losing
-   the connection) stops the wheels.
+3. Connect your ODROID, switch from **Practice** to **Robot**, press **Run**. **Stop** halts the
+   wheels right away; closing the app or losing Wi-Fi halts them within a few seconds. A program you set to *start by
+   itself with the robot* keeps running without the app. For the first run, lift the wheels off the ground.
 4. Program menu → **Start by itself with the robot** runs a program at power-on, without the laptop.
 
 **Live** shows every value the program uses, with graphs, the camera picture, and controls (buttons, sliders, joystick)

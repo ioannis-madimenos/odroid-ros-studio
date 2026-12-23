@@ -34,16 +34,18 @@ function smartOptions(src, block) {
 function blocksSmartLabel(src, v, b) {
   if (src === "sense" || src === "serial" || src === "analog" || src === "servo") {
     const inv = BK.inv || {}, all = src === "sense" ? inv.sources?.[b?.fields?.Q] : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
-    return (all || []).find((x) => x.id === v)?.label || v;
+    return ((l) => (l && !l.includes('"') && all.filter((x) => x.label === l).length === 1 ? l : v))((all || []).find((x) => x.id === v)?.label);
   }
   return v;
 }
-function smartValue(src, label) {
+function smartValue(src, label, q) {
   if (label === "auto" || label === "automatic") return "auto";
-  const inv = BK.inv || {}, all = src === "sense" ? Object.values(inv.sources || {}).flat() : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
+  const inv = BK.inv || {}, all = src === "sense" ? (q ? inv.sources?.[q] : Object.values(inv.sources || {}).flat()) : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
   return (["sense", "servo", "analog", "serial"].includes(src) && (all || []).find((x) => x.label.toLowerCase() === label.toLowerCase())?.id) || label;
 }
 const NEW_WORDS = { var: "New thing to remember", list: "New list", message: "New message", button: "New screen button", slider: "New slider", func: "New block name" };
+
+const okName = (n) => { const a = Lang.sentence(`set ${n} to 1`, { vars: [n] }), b = Lang.sentence(`say ${n}`, { vars: [n] })?.inputs?.X?.block; return a?.type === "var_set" && a.fields.V === n && !a.next && b?.type === "var_get" && b.fields.V === n; };
 
 let SmartField = null;   // created once Blockly is there
 function makeSmartField() {
@@ -61,7 +63,8 @@ function makeSmartField() {
     async ask(rename) {
       const b = this.getSourceBlock(), a = DEF[b.type].args[this.name], old = this.getValue();
       const v = await formModal({ title: rename ? `Rename “${old}”` : NEW_WORDS[a.group] || "Type the name", icon: "edit", submitLabel: "OK", fields: [{ key: "n", label: "Name", value: rename ? old : "" }],
-        onSubmit: async (x) => { if (!x.n || /["\\{}]/.test(x.n) || x.n.length > 40 || (a.group === "var" && /^\d|[()+*/<>=]/.test(x.n))) throw new Error("Please use a short name made of letters and numbers."); } });
+        onSubmit: async (x) => { if (!x.n || /["\\{}]/.test(x.n) || x.n.length > 40 || (a.group === "var" && /^\d|[()+*/<>=]/.test(x.n))) throw new Error("Please use a short name made of letters and numbers.");
+          if (a.group === "var" && !okName(x.n)) throw new Error(`That word already means something else. Try “my ${x.n}”.`); } });
       if (!v) return;
       if (!rename) return this.setValue(v.n);
       for (const x of BK.ws.getAllBlocks(false)) for (const [k, y] of Object.entries(DEF[x.type]?.args || {})) if (y.k === "name" && y.group === a.group && x.getFieldValue(k) === old) x.setFieldValue(v.n, k);
@@ -155,7 +158,7 @@ function initBlocks() {
   const theme = Blockly.Theme.defineTheme("studio", { name: "studio", base: Blockly.Themes.Zelos, fontStyle: { family: 'Inter, "Segoe UI", system-ui, sans-serif', size: 11.5, weight: "600" }, startHats: false,
     componentStyles: { workspaceBackgroundColour: "#0d1017", toolboxBackgroundColour: "#11151e", toolboxForegroundColour: "#b8c0d2", flyoutBackgroundColour: "#151a25", flyoutForegroundColour: "#8d97ac", flyoutOpacity: 0.97, scrollbarColour: "#2e374b", insertionMarkerColour: "#ffffff", insertionMarkerOpacity: 0.35, cursorColour: "#22d3ee" } });
   Blockly.Scrollbar.scrollbarThickness = 9;
-  BK.ws = Blockly.inject("bkDiv", { toolbox: toolbox(), renderer: "zelos", theme, media: "/static/vendor/blockly/media/", trashcan: true, sounds: false, maxTrashcanContents: 20,
+  BK.ws = Blockly.inject("bkDiv", { toolbox: toolbox(), renderer: "zelos", theme, media: "/static/vendor/blockly/media/", trashcan: true, sounds: false, disable: false, maxTrashcanContents: 20,
     grid: { spacing: 28, length: 2, colour: "#1d2432", snap: false }, zoom: { controls: true, wheel: false, pinch: true, startScale: 0.82, maxScale: 1.6, minScale: 0.4, scaleSpeed: 1.15 }, move: { scrollbars: true, drag: true, wheel: true } });
   flyouts();
   Blockly.ContextMenuRegistry.registry.register({ id: "bk_try", weight: 0, scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK, displayText: () => "▶ Try only this", preconditionFn: (s) => (s.block.isInFlyout || s.block.isShadow() ? "hidden" : "enabled"), callback: (s) => tryBlock(s.block) });
@@ -170,7 +173,7 @@ function initBlocks() {
   $("#bkChip").onclick = (e) => chipMenu(e.currentTarget);
   $$("#bkMode button").forEach((b) => b.onclick = () => setMode(b.dataset.mode, true));
   $$("#bkTabs button").forEach((b) => b.onclick = () => blocksTab(b.dataset.tab));
-  $("#bkWords").oninput = () => { BK.wordsEdited = true; $("#bkToBlocks").disabled = false; checkWords(); };
+  $("#bkWords").oninput = () => { BK.wordsEdited = !!$("#bkWords").value.trim(); $("#bkToBlocks").disabled = !BK.wordsEdited; checkWords(); };
   $("#bkToBlocks").onclick = wordsToBlocks; $("#bkPython").onclick = showPython;
   initQuick();
   new ResizeObserver(() => { Blockly.svgResize(BK.ws); drawMap(); }).observe($(".bk-work"));
@@ -179,14 +182,28 @@ function initBlocks() {
 async function enterBlocks() {
   showScreen("blocks");
   if (!BK.ws) { initBlocks(); await openLast(); } else Blockly.svgResize(BK.ws);
-  setMode(S.connected ? "robot" : "practice"); updateBkChip();
+  await syncRunning();
+  setMode(BK.running ? BK.runMode : S.connected && BK.wantMode !== "practice" ? "robot" : "practice"); updateBkChip();
 }
+/** After a reload or a lost message: is a program running? */
+async function syncRunning() {
+  if (!BK.ws) return;
+  try { const r = await api("/api/blocks/programs"); if (r.running) BK.runMode = r.mode; if (r.running !== BK.running) setRunning(r.running); } catch (e) {}
+}
+document.addEventListener("studio:events", syncRunning);
+window.addEventListener("pagehide", () => {      // don't lose the last change when the window closes
+  if (!BK.saveTimer) return;
+  clearTimeout(BK.saveTimer); BK.saveTimer = 0;
+  const body = JSON.stringify({ name: BK.name, data: bkSave() });
+  fetch("/api/blocks/program", { method: "POST", keepalive: body.length < 60000, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
+});
 function goAdvanced() { showScreen("ide"); setTimeout(() => { fitAll(); terms.forEach((t) => t.closed && t.reconnect()); }, 30); }
-async function leaveBlocks() { if (BK.running) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; }
+async function leaveBlocks() { if (BK.running) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; BK.wantMode = ""; }
 async function goHome() { if (S.connected) return disconnect(); await leaveBlocks(); renderBoards(); showScreen("home"); }
 function setMode(m, byUser) {
+  if (byUser) BK.wantMode = m;       // someone who chose Practice stays in Practice, also after a reconnect
   if (m === "robot" && !S.connected) { if (byUser) toast("No robot connected", "Connect to your ODROID to run the program on the real robot.", { type: "warn", actions: [{ label: "Connect", run: goHome }] }); m = "practice"; }
-  if (BK.running && byUser && m !== BK.mode) stopProgram();
+  if (byUser && m !== BK.mode) stopProgram();      // also cancels a program that is just starting
   BK.mode = m;
   $$("#bkMode button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", b.dataset.mode === m); });
   renderLive();
@@ -198,7 +215,7 @@ function chipMenu(btn) {
 }
 function blocksTab(t) {
   BK.tab = t; $$("#bkTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t)); $$(".bk-tab").forEach((x) => x.hidden = x.dataset.tab !== t);
-  if (t === "words") refreshWords(); if (t === "devices") renderDevices(); if (t === "live") renderLive();
+  if (t === "words" && !BK.wordsEdited) refreshWords(); if (t === "devices") renderDevices(); if (t === "live") renderLive();
 }
 
 /* =====================================================================
@@ -212,7 +229,7 @@ async function openLast() {
 }
 const LangProgram = (text) => Lang.program(text, { smart: smartValue }).program;
 function loadProgram(name, data, tidyUp = true) {
-  BK.loading = true;
+  BK.loading = true; BK.wordsEdited = false;
   try { BK.ws.clear(); Blockly.serialization.workspaces.load(data, BK.ws); if (tidyUp) layout(); }
   catch (e) { toast("This program could not be opened completely", e.message, { type: "error" }); }
   finally { setTimeout(() => { BK.loading = false; BK.ws.clearUndo(); refreshAll(); }, 30); }
@@ -243,18 +260,25 @@ async function programMenu(btn) {
   const { programs } = await api("/api/blocks/programs");
   menuFor(btn, [{ label: "New program…", icon: "plus", action: () => gallery(false) }, { label: "Rename…", icon: "edit", action: renameProgram }, { label: "Make a copy", icon: "copy", action: copyProgram },
     S.connected && { label: BK.inv?.autostart === BK.name ? "Don't start with the robot" : "Start by itself with the robot", icon: "power", action: toggleAutostart },
+    S.connected && BK.inv?.autostart && BK.inv.autostart !== BK.name && { label: `Stop starting “${BK.inv.autostart}” with the robot`, icon: "power", action: autostartOff },
     { label: "Tidy up the blocks", icon: "broom", action: layout }, "-", { header: "My programs" },
-    ...programs.slice(0, 12).map((p) => ({ label: p.name + (p.name === BK.inv?.autostart ? "  (starts with the robot)" : ""), icon: p.name === BK.name ? "check" : "puzzle", action: () => p.name !== BK.name && openProgram(p.name) })), "-",
+    ...programs.map((p) => ({ label: p.name + (p.name === BK.inv?.autostart ? "  (starts with the robot)" : ""), icon: p.name === BK.name ? "check" : "puzzle", action: () => p.name !== BK.name && openProgram(p.name) })), "-",
     { label: "Delete this program…", icon: "trash", danger: true, action: deleteProgram }]);
 }
 async function renameProgram() {
   await saveProgram();
   await formModal({ title: "Rename program", icon: "edit", submitLabel: "Rename", fields: [{ key: "n", label: "Name", value: BK.name }], onSubmit: async (v) => { if (v.n === BK.name) return; await post("/api/blocks/op", { op: "rename", name: BK.name, to: v.n }); BK.name = v.n; $("#bkName").textContent = v.n; store.set("bkLast", v.n); } });
 }
-async function copyProgram() { await saveProgram(); const n = await freeName(BK.name + " copy"); await post("/api/blocks/program", { name: n, data: bkSave() }); await openProgram(n); toast("Copied", `You are now working on “${n}”.`); }
+async function copyProgram() {
+  try { await saveProgram(); const n = await freeName([...BK.name].slice(0, 50).join("") + " copy"); await post("/api/blocks/program", { name: n, data: bkSave() }); await openProgram(n); toast("Copied", `You are now working on “${n}”.`); }
+  catch (e) { toastErr(e, "Could not copy it"); }
+}
 async function deleteProgram() {
   if (!(await confirmModal(`Delete “${BK.name}”?`, "A copy is kept in the folder “deleted” next to your programs.", { okLabel: "Delete", danger: true }))) return;
-  clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); await post("/api/blocks/op", { op: "delete", name: BK.name }); await openLast();
+  clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); if (S.connected && BK.inv?.autostart === BK.name) await autostartOff(); await post("/api/blocks/op", { op: "delete", name: BK.name }); await openLast();
+}
+async function autostartOff() {
+  try { await post("/api/blocks/autostart", { on: false }); if (BK.inv) BK.inv.autostart = ""; toast("Switched off", "The robot waits for you again.", { type: "success" }); } catch (e) { toastErr(e, "That didn't work"); }
 }
 async function toggleAutostart() {
   const on = BK.inv?.autostart !== BK.name;
@@ -279,10 +303,16 @@ const NEED_WORDS = { camera: ["a camera", (i) => i.cameras.length], lidar: ["a l
 const NEED_PKG = { camera: "python3-opencv", display: "python3-pil", speech: "espeak-ng" };
 async function runProgram(program = null) {
   hideError(); hideMenu();
-  const p = program || bkSave();
+  let p = program || bkSave(); const name = BK.name, stops = BK.stops;
   if (!(p.blocks?.blocks || []).length) return toast("Nothing to run yet", "Drag a block in from the left, or type what the robot should do.", { type: "warn" });
   if (BK.mode === "robot") {
-    if (!BK.inv) await loadInventory();
+    if (!BK.inv) {
+      if (BK.starting) return;
+      BK.starting = true; $("#bkRun").disabled = true; $("#bkStop").disabled = false; $("#bkRun span").textContent = "Looking…";
+      try { await loadInventory(); } finally { BK.starting = false; $("#bkRun").disabled = false; $("#bkStop").disabled = !BK.running; $("#bkRun span").textContent = "Run"; }
+      if (BK.mode !== "robot" || BK.name !== name || BK.stops !== stops) return;     // connection lost, Stop pressed, or another mode or program meanwhile
+      if (!program) p = bkSave();          // the blocks may have been edited meanwhile
+    }
     const { needs } = programNeeds(p), inv = BK.inv, own = new Set((p.blocks.blocks || []).length ? BK.ws.getAllBlocks(false).map((b) => b.type) : []);
     if (inv) {
       const pkgs = [...needs].map((n) => NEED_PKG[n]).filter((x) => x && inv.missing.includes(x));
@@ -293,16 +323,16 @@ async function runProgram(program = null) {
         const v = await modal({ icon: "warn", title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Plug it in and press “Look again”, or try the program in Practice, where it is pretended.</p>`,
           actions: [{ label: "Run anyway", value: "go", left: true }, { label: "Look again", value: "scan" }, { label: "Try in Practice", primary: true, value: "practice" }] });
         if (v === "scan") { await loadInventory(true); return runProgram(program); }
-        if (v === "practice") setMode("practice"); else if (v !== "go") return;
+        if (v === "practice") { BK.wantMode = "practice"; setMode("practice"); } else if (v !== "go") return;
       }
     }
   }
   $("#bkLog").innerHTML = ""; BK.values.clear(); BK.hist.clear(); BK.trail = []; BK.robot = null; $("#bkCam").hidden = true; blocksTab("live");
-  $("#bkRun").disabled = true;
+  $("#bkRun").disabled = true; $("#bkStop").disabled = false;      // Stop works while it is still starting
   try { await post("/api/blocks/run", { name: BK.name, mode: BK.mode, code: toPython(p) }); }
-  catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; }
+  catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; $("#bkStop").disabled = !BK.running; }
 }
-async function stopProgram() { try { await post("/api/blocks/stop"); } catch (e) { toastErr(e); } }
+async function stopProgram() { BK.stops = (BK.stops || 0) + 1; try { await post("/api/blocks/stop"); } catch (e) { toastErr(e); } }
 function tryBlock(block) {
   const j = Blockly.serialization.blocks.save(block, { addNextBlocks: false }); delete j.x; delete j.y;
   const d = DEF[block.type], start = (b) => ({ blocks: { languageVersion: 0, blocks: [{ type: "when_start", id: block.id, inputs: { DO: { block: b } } }] } });
@@ -321,7 +351,7 @@ function showError(msg, id, details) {
   const add = (l, fn) => { const x = document.createElement("button"); x.className = "btn sm"; x.textContent = l; x.onclick = fn; $(".row", box).appendChild(x); };
   if (b) { b.getSvgRoot().classList.add("bk-bad"); BK.ws.centerOnBlock(b.id); add("Show the block", () => { BK.ws.centerOnBlock(b.id); Blockly.common?.setSelected?.(b); }); }
   if (/Install helpers/.test(msg) && S.connected) add("Install helpers", () => installHelpers(BK.inv?.missing || [], false));
-  if (BK.runMode === "robot") add("Try in Practice", () => { setMode("practice"); runProgram(); });
+  if (BK.runMode === "robot") add("Try in Practice", () => { BK.wantMode = "practice"; setMode("practice"); runProgram(); });
   if (details) add("Details", () => modal({ icon: "info", title: "Technical details", wide: true, body: `<pre class="bk-pre">${esc(details)}</pre>` }));
   if (BK.tab !== "live") blocksTab("live");
 }
@@ -522,7 +552,8 @@ function checkWords() {
 }
 function wordsToBlocks() {
   const r = checkWords(); if (r.errors.length) return toast("Some lines are not clear yet", "See the notes under the text.", { type: "warn" });
-  Blockly.Events.setGroup(true); try { Blockly.serialization.workspaces.load(r.program, BK.ws, { recordUndo: true }); layout(); } finally { Blockly.Events.setGroup(false); } changed(); refreshWords(); toast("Turned into blocks", "", { type: "success", timeout: 1800 });
+  const old = bkSave();
+  Blockly.Events.setGroup(true); try { Blockly.serialization.workspaces.load(r.program, BK.ws, { recordUndo: true }); layout(); } catch (e) { Blockly.serialization.workspaces.load(old, BK.ws); return toastErr(e, "Could not turn it into blocks"); } finally { Blockly.Events.setGroup(false); } changed(); refreshWords(); toast("Turned into blocks", "", { type: "success", timeout: 1800 });
 }
 function showPython() { modal({ icon: "fileCode", title: "The Python behind your blocks", subtitle: "For the curious. The blocks write this for you.", wide: true, body: `<pre class="bk-pre">${esc(toPython(bkSave()).replace(/^ *at\(.*\)\n/gm, ""))}</pre>`, actions: [{ label: "Close", primary: true, value: 1 }] }); }
 

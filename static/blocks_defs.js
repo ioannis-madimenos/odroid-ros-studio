@@ -34,7 +34,7 @@ const CATS = [
 const DEFS = [
   // ---------- start
   ["when_start", "start", "when the program starts {DO}", { DO }, "@when_started", { hat: 1, also: ["when program starts {DO}", "at the start {DO}", "start {DO}"] }],
-  ["when_every", "start", "every {N} seconds {DO}", { N: N(2), DO }, "@every({N})", { hat: 1 }],
+  ["when_every", "start", "every {N} seconds {DO}", { N: N(2), DO }, "@every(lambda: {N})", { hat: 1 }],
   ["when_sensor", "start", "when {Q} goes {OP} {N} {DO}", { Q: O(QUANTITIES), OP: O([["below", "<"], ["above", ">"]]), N: N(20), DO }, "@when_true(lambda: compare(sense({Q}), {OP}, {N}))",
     { hat: 1, needs: (f) => ["q:" + f.Q], also: ["when {Q} is {OP} {N} {DO}", "when {Q} gets {OP} {N} {DO}"], tip: "Runs once each time the measurement crosses the value." }],
   ["when_color", "start", "when the camera sees {C} {DO}", { C: O(COLORS), DO }, "@when_true(lambda: see_color({C}, \"seen\"))", { hat: 1, needs: ["camera"], also: ["when i see {C} {DO}", "when you see {C} {DO}"] }],
@@ -55,7 +55,7 @@ const DEFS = [
   ["while", "control", "repeat while {C} {DO}", { C: YN, DO }, "while forever() and ({C}):", { also: ["while {C} {DO}"] }],
   ["until", "control", "repeat until {C} {DO}", { C: YN, DO }, "while forever() and not ({C}):", { also: ["until {C} {DO}"] }],
   ["for_time", "control", "for {N} seconds keep doing {DO}", { N: N(5), DO }, "for _t in doing_for({N}):", { also: ["for {N} seconds {DO}"], tip: "Repeats the blocks inside for this long. Also limits smart blocks." }],
-  ["count", "control", "count {V} from {A} to {B} {DO}", { V: NAME("var", "number"), A: N(1), B: N(10), DO }, "for v[{V}] in range(int(num({A})), int(num({B})) + 1):"],
+  ["count", "control", "count {V} from {A} to {B} {DO}", { V: NAME("var", "number"), A: N(1), B: N(10), DO }, "for v[{V}] in count_range({A}, {B}):"],
   ["now_then", "control", "only every {N} seconds {DO}", { N: N(1), DO }, "if now_and_then({KEY}, {N}):", { tip: "Inside a loop that runs fast: do this only now and then." }],
   ["stop_all", "control", "stop the program", {}, "stop_program()", { also: ["end the program", "stop everything", "stop program"] }],
 
@@ -106,11 +106,11 @@ const DEFS = [
   ["photo", "camera", "take a photo", {}, "take_photo()", { needs: ["camera"], also: ["take photo", "take a picture"], tip: "Saved on the robot in the folder blocks_data." }],
 
   // ---------- pins
-  ["pin_set", "pins", "turn pin {P} {S}", { P: PIN(11), S: RAW(ONOFF) }, "set_pin({P}, {S})", { needs: ["pins"], also: ["turn {S} pin {P}", "switch pin {P} {S}", "set pin {P} {S}"], tip: "LED: pin → resistor (330 Ω) → LED → GND." }],
+  ["pin_set", "pins", "turn pin {P} {S}", { P: PIN(11), S: RAW(ONOFF) }, "set_pin({P}, {S})", { needs: ["pins"], also: ["turn {S} pin {P}", "switch pin {P} {S}", "set pin {P} {S}", "set pin {P} to {S}"], tip: "LED: pin → resistor (330 Ω) → LED → GND." }],
   ["pin_blink", "pins", "blink pin {P} {N} times, {S} seconds each", { P: PIN(11), N: N(5), S: N(0.5) }, "blink_pin({P}, {N}, {S})", { needs: ["pins"], also: ["blink pin {P} {N} times", "blink pin {P}"] }],
   ["pin_toggle", "pins", "switch pin {P} over", { P: PIN(11) }, "toggle_pin({P})", { needs: ["pins"], also: ["toggle pin {P}"], tip: "On becomes off, off becomes on." }],
   ["pin_dim", "pins", "set pin {P} to {N} %", { P: PIN(11), N: N(50) }, "dim_pin({P}, {N})", { needs: ["pins"], also: ["dim pin {P} to {N} %"], tip: "Dims an LED or sets the speed of a motor driver." }],
-  ["servo", "pins", "move servo {P} to {N} degrees", { P: SMART("servo", "33"), N: N(90) }, "servo({P}, {N})", { needs: ["pins"], also: ["turn servo {P} to {N} degrees"] }],
+  ["servo", "pins", "move servo {P} to {N} degrees", { P: SMART("servo", "33"), N: N(90) }, "servo({P}, {N})", { needs: ["pins"], also: ["turn servo {P} to {N} degrees", "set servo {P} to {N} degrees", "set servo {P} to {N}"] }],
   ["servo_slow", "pins", "move servo {P} slowly to {N} degrees in {S} seconds", { P: SMART("servo", "33"), N: N(180), S: N(2) }, "servo_slowly({P}, {N}, {S})", { needs: ["pins"] }],
   ["pin_button", "pins", "button on pin {P} is pressed", { P: PIN(16) }, "button_pressed({P})", { out: "bool", needs: ["pins"], also: ["the button on pin {P} is pressed"] }],
   ["pin_read", "pins", "pin {P} is on", { P: PIN(16) }, "pin_is_on({P})", { out: "bool", needs: ["pins"] }],
@@ -217,7 +217,7 @@ function toPython(program) {
   tops.forEach(walk);
   for (const f of calls) if (!defs.has(f)) out.push(`def my_${ident(f)}():`, `    raise BlockError(${pyStr(`There is no “to ${f} do” block yet. Get it from My blocks.`)})`, "");
   for (const b of [...tops].sort((x, y) => (y.type === "def") - (x.type === "def"))) {
-    const d = DEF[b.type]; if (!d) continue;
+    const d = DEF[b.type]; if (!d || b.disabledReasons?.length || b.enabled === false) continue;
     if (d.hat) {
       if (b.type === "def") out.push(fill(b, d.py));
       else out.push(fill(b, d.py), `def stack_${++n}():`);

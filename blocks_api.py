@@ -26,7 +26,7 @@ class Runner:
     def __init__(self, srv):
         self.srv = srv
         self.proc = self.mode = self.task = None
-        self.name = ""
+        self.name, self.stops = "", 0
         self.lock = asyncio.Lock()
 
     @property
@@ -51,15 +51,25 @@ class Runner:
         conn = srv.studio.require()
         base = await deploy_runtime(srv)
         await srv.sftp_write_text(f"{base}/program.py", code)
-        # an auto-started program would fight over the same motors and pins
-        cmd = ("pkill -f '[o]droid_blocks/autostart.py'; cd ~/.odroid_blocks && "
-               "exec python3 -u program.py --inv inventory.json")
+        # an auto-started program, or one left over from a lost connection, would fight over the same motors:
+        # end it (it stops its wheels first) and wait until it is gone
+        await srv.run_remote("pkill -f '[p]rogram[.]py --inv inventory[.]json'; pkill -f '[o]droid_blocks/autostart[.](py|sh)'; "
+                             "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do pgrep -f '[p]rogram[.]py --inv inventory[.]json|"
+                             "[o]droid_blocks/autostart[.]py' >/dev/null || break; sleep 0.25; done", 15)
+        cmd = "cd ~/.odroid_blocks && exec python3 -u program.py --inv inventory.json"
         self.proc = await conn.create_process(srv.wrap_command(cmd), encoding="utf-8", errors="replace")
         self.begin(name, "robot")
 
     def begin(self, name, mode):
         self.name, self.mode = name, mode
         self.task = asyncio.create_task(self.pump(self.proc))
+        self.beat = asyncio.create_task(self.sign_of_life(self.proc))
+
+    async def sign_of_life(self, proc):
+        """The program on the robot stops its wheels when this goes quiet (Wi-Fi lost, laptop asleep)."""
+        while self.proc is proc:
+            await self.send({"ping": 1})
+            await asyncio.sleep(1)
 
     async def pump(self, proc):
         text = lambda x: x.decode("utf-8", "replace") if isinstance(x, bytes) else x  # noqa: E731
@@ -86,8 +96,9 @@ class Runner:
         except Exception:
             err_task.cancel()
         code = getattr(proc, "returncode", None)
-        if self.proc is proc:
-            self.proc = None
+        if self.proc is not proc:         # stop() gave up on it and has already told the page
+            return
+        self.proc = None
         await self.event(t="ended", code=code, stderr="\n".join(errors[-25:]) if code not in (0, None) or errors else "")
 
     async def send(self, message: dict):
@@ -192,15 +203,21 @@ def setup(app, srv):
         code, name = str(d.get("code") or ""), str(d.get("name") or "program")
         if not code.strip() or len(code) > 2_000_000:
             raise AppError("There is nothing to run yet.")
+        asked = runner.stops
         async with runner.lock:
             await runner.stop()
             if d.get("mode") == "robot":
                 await runner.start_robot(name, code)
             else:
                 await runner.start_practice(name, code)
+            if runner.stops != asked:     # Stop was pressed while it was starting
+                await runner.stop()
         return web.json_response({"ok": True})
 
     async def stop(request):
+        runner.stops += 1
+        if not runner.running:            # the page missed the end: tell it again
+            await runner.event(t="ended", code=None, stderr="")
         await runner.stop()
         return web.json_response({"ok": True})
 
@@ -240,7 +257,7 @@ def setup(app, srv):
         studio.require()
         d = await request.json()
         if not d.get("on"):
-            await srv.run_remote("crontab -l 2>/dev/null | grep -v odroid_blocks | crontab -; pkill -f '[o]droid_blocks/autostart.py'; "
+            await srv.run_remote("crontab -l 2>/dev/null | grep -v odroid_blocks | crontab -; pkill -f '[o]droid_blocks/autostart[.](py|sh)'; "
                                  "rm -f ~/.odroid_blocks/autostart.name", 15)
             return web.json_response({"ok": True, "name": ""})
         path_of(d.get("name"))
@@ -257,10 +274,13 @@ def setup(app, srv):
             raise AppError("Could not set it up: " + (res.stderr or "").strip()[-200:])
         return web.json_response({"ok": True, "name": d["name"]})
 
-    async def on_cleanup(_app):
+    async def on_shutdown(_app):          # before aiohttp waits for open connections
+        runner.stops += 1
         await runner.stop()
+        for ws in list(studio.clients):   # otherwise quitting hangs for up to a minute while the page is open
+            await ws.close()
 
-    app.on_cleanup.insert(0, on_cleanup)
+    app.on_shutdown.append(on_shutdown)
     app.add_routes([
         web.get("/api/blocks/programs", programs), web.get("/api/blocks/program", program_get),
         web.post("/api/blocks/program", program_save), web.post("/api/blocks/op", program_op),

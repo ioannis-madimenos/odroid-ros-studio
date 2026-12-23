@@ -632,3 +632,5 @@ input[type=checkbox] { width: auto; accent-color: var(--accent); }
 .steps-mini ol { margin: 6px 0 6px 18px; padding: 0; }
 .steps-mini li { margin: 3px 0; }
 .steps-mini em { color: var(--muted); font-style: normal; }
+
+.menu { max-height: calc(100vh - 16px); overflow-y: auto; }

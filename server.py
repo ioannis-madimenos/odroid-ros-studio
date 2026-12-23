@@ -1789,6 +1789,13 @@ async def api_board_power(request):
 # --------------------------------------------------------------------------
 # WebSockets
 # --------------------------------------------------------------------------
+async def stop_when_alone(runner):
+    await asyncio.sleep(4)                # a page reload is back within this time
+    async with runner.lock:
+        if not studio.clients:
+            await runner.stop()
+
+
 async def ws_events(request):
     ws = web.WebSocketResponse(heartbeat=20)
     await ws.prepare(request)
@@ -1813,6 +1820,9 @@ async def ws_events(request):
                 pass
     finally:
         studio.clients.discard(ws)
+        if not studio.clients:            # the last window was closed: don't leave a robot driving
+            runner = request.app["runner"]
+            runner.alone = asyncio.create_task(stop_when_alone(runner))
     return ws
 
 

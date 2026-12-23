@@ -156,6 +156,7 @@ function onEvent(type, fn) { (evHandlers[type] = evHandlers[type] || []).push(fn
 function connectEvents() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/events`);
   evWs = ws;
+  ws.onopen = () => emit("events");
   ws.onmessage = (e) => { let m; try { m = JSON.parse(e.data); } catch (_) { return; } (evHandlers[m.type] || []).forEach((fn) => fn(m)); };
   ws.onclose = () => { if (evWs === ws) setTimeout(connectEvents, 1200); };
 }
@@ -2147,7 +2148,7 @@ window.addEventListener("keydown", (e) => {
 }, true);
 window.addEventListener("beforeunload", (e) => { if ([...S.files.values()].some((f) => f.dirty)) { e.preventDefault(); e.returnValue = ""; } });
 /* used by the desktop window to warn before quitting */
-window.studioQuitInfo = () => [[...S.files.values()].filter((f) => f.dirty).length, [...S.jobs.values()].filter((j) => j.status === "running").length];
+window.studioQuitInfo = () => (typeof BK !== "undefined" && BK.saveTimer && saveProgram(), [[...S.files.values()].filter((f) => f.dirty).length, [...S.jobs.values()].filter((j) => j.status === "running").length]);
 
 /* =====================================================================
    Boot

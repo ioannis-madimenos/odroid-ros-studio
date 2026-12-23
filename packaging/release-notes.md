@@ -17,4 +17,7 @@ browser. For the desktop window run once: `odroid-ros-studio --install-window` (
 sentences. The app recognizes connected sensors, pins, cameras and controllers and offers blocks for them. A practice
 robot on the screen lets you try everything without hardware. All earlier tools are under **Advanced**.
 
+**First run on a real robot:** lift the wheels off the ground and keep the power switch in reach. The blocks are tested
+in the practice world, over SSH and with simulated sensors, not yet with every real sensor and motor driver.
+
 Remove it with `sudo apt remove odroid-ros-studio` (your saved boards stay in `~/.config/odroid-ros-studio`).

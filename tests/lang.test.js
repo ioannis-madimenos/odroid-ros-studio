@@ -28,6 +28,54 @@ say("if button on pin 16 is pressed and not (light > 100) then stop", "if button
 say("wait until distance > 50", "wait until distance is greater than 50");
 say("make me a sandwich", null);
 
+// --- found in review ---
+say("wait 10 minutes", "wait 600 seconds");
+say("drive forward 1.5 meters", "drive forward 150 cm at 50 %");
+say("drive forward for 1.5 minutes", "drive forward at 50 % for 90 seconds");
+say("if x = 5 then stop", null);
+say("wait until x = 5", null);
+say("count = 5", "set count to 5");
+say("set pin 11 to off", "turn pin 11 off");
+say("set pin 11 to 50", null);
+say("set servo 33 to 90 degrees", one("turn servo 33 to 90 degrees"));
+say("for 3 seconds drive forward then stop", "for 3 seconds keep doing\n    drive forward at 50 %\nstop driving");
+say("set x to 10 - -5", "set x to (10 - -5)", ["x"]);
+say("set x to 5 * speeed", null, ["x"]);
+say("set x to -distance", null, ["x"]);
+say('say "hi “there”"', 'say "hi “there”"');
+say('say (join "x) y" with "z")', 'say (join "x) y" with "z")');
+say("set distance to 5", null);
+say("set times to times + 1", "set times to (times + 1)", ["times"]);
+say("set x to 10 - times - 5", "set x to ((10 - times) - 5)", ["x", "times"]);
+say("set servo angle to 90", "set servo angle to 90");
+say("set x to 5 then set y to 6", "set x to 5\nset y to 6");
+say("add 1 to x then stop", one("change x by 1", ["x"]) + "\nstop driving", ["x"]);
+say("for 2 seconds drive forward then stop the program", "for 2 seconds keep doing\n    drive forward at 50 %\nstop the program");
+say("set message to hello - world", 'set message to "hello - world"');
+say("set x to (10 - my-speed)", "set x to (10 - my-speed)", ["x", "my-speed"]);
+say("set ball color to 5", "set ball color to 5");
+check("names are the same with and without capitals", () => assert.strictEqual(D.toWords(L.program("set Speed to 50\nchange speed by 10\ndrive forward at the speed %").program).trim(), "set Speed to 50\nchange Speed by 10\ndrive forward at Speed %"));
+check("steps under 'when' without indenting", () => { const r = L.program("when the program starts\n# go\ndrive forward\nwait 2 seconds\nstop"); assert.deepStrictEqual([r.errors.length, r.program.blocks.blocks.length], [0, 1]); });
+check("a device name does not swallow what follows", () => { for (const w of ["(value angle from USB device /dev/ttyACM0 but between 0 and 180)", "(value data of topic /chatter is at most 5)"]) { const b = L.sentence("say " + w)?.inputs.X.block; assert.ok(b && !["serial", "topic_val"].includes(b.type), w + JSON.stringify(b)); } });
+const words = (t) => { const r = L.program(t); return [r.errors.length, D.toWords(r.program).trim()]; };
+check("else if owns its lines", () => assert.deepStrictEqual(words("if distance < 20 then\n    stop\nelse if distance < 50 then\n    turn left 20 degrees\nelse\n    drive forward"),
+  [0, "if distance is less than 20 then\n    stop driving\nelse\n    if distance is less than 50 then\n        turn left 20 degrees\n    else\n        drive forward at 50 %"]));
+check("blank lines keep one stack", () => assert.strictEqual(L.program("drive forward\n\nwait 1 seconds\n\nstop").program.blocks.blocks.length, 1));
+check("shapes that don't exist as blocks are reported", () => {
+  assert.ok(L.program("when the program starts\n    forever\n        every 2 seconds\n            say hi").errors.length);
+  assert.ok(L.program("when the program starts\n    stop the program\n    say hi").errors.length);
+});
+check("a name does not swallow the sum behind it", () => {
+  const t = 'say (temperature from "My sensor" - 5)'; const b = L.sentence(t).inputs.X.block; assert.strictEqual(b.type, "math", JSON.stringify(b));
+});
+check("a disabled stack does not run", () => {
+  const p = L.program("when the program starts\n    drive forward").program; p.blocks.blocks[0].disabledReasons = ["MANUALLY_DISABLED"];
+  assert.ok(!/drive\(/.test(D.toPython(p)));
+});
+check("the chosen quantity reaches the sensor lookup", () => {
+  let seen; L.sentence('say (temperature from "GPS")', { smart: (src, n, q) => { seen = [src, n, q]; return n; } }); assert.deepStrictEqual(seen, ["sense", "GPS", "temperature"]);
+});
+
 check("every block survives words -> blocks -> words", () => {
   const known = ["number", "x"];
   for (const d of D.DEFS) {
