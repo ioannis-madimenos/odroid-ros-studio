@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import errno
 import hmac
 import ipaddress
 import json
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -73,6 +75,8 @@ if os.environ.get("STUDIO_DEBUG"):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     asyncssh.set_debug_level(1)
 from aiohttp import WSMsgType, web  # noqa: E402
+
+sys.setrecursionlimit(6000)   # Python 3.10 reads JSON recursively: a long stack of blocks is nested deeply
 
 APP_NAME = "ODROID ROS Studio"
 try:
@@ -538,6 +542,10 @@ async def security(request: web.Request, handler):
         return web.json_response({"error": f"{exc.reason}"}, status=400)
     except (asyncssh.Error, OSError, asyncio.TimeoutError) as exc:
         return web.json_response({"error": f"{type(exc).__name__}: {exc}"}, status=502)
+    except ValueError as exc:                # request.json() of something that isn't JSON, text where a number belongs
+        if not isinstance(exc, (json.JSONDecodeError, UnicodeError)):
+            traceback.print_exc()
+        return web.json_response({"error": f"I could not read that request. ({exc})"}, status=400)
 
 
 # --------------------------------------------------------------------------
@@ -547,7 +555,8 @@ async def api_config(request):
     cfg = load_config()
     return web.json_response({"boards": cfg["boards"], "last": cfg.get("last"), "ui": cfg["ui"],
                               "version": VERSION, "local_key": local_public_key() is not None,
-                              "hint": os.environ.get("STUDIO_HINT")})
+                              "hint": os.environ.get("STUDIO_HINT"),
+                              "autoscan": not os.environ.get("STUDIO_NO_SCAN")})      # tests don't search the network
 
 
 async def api_board_save(request):
@@ -576,7 +585,8 @@ async def api_board_delete(request):
 async def api_ui_save(request):
     d = await request.json()
     cfg = load_config()
-    cfg["ui"].update({k: v for k, v in d.items() if k in ("fontSize", "autoSave", "wordWrap", "minimap", "sidebar", "bottomHeight", "advanced")})
+    cfg["ui"].update({k: v for k, v in d.items() if k in ("fontSize", "autoSave", "wordWrap", "minimap", "sidebar", "bottomHeight", "advanced")
+                      or k in ("missions", "seen") and isinstance(v, dict) and len(json.dumps(v)) < 20000})
     save_config(cfg)
     return web.json_response(cfg["ui"])
 
@@ -595,6 +605,30 @@ def status_payload():
 
 async def api_status(request):
     return web.json_response(status_payload())
+
+
+def connect_error(host: str, exc: BaseException) -> AppError:
+    """Why a board can't be reached, in plain words; what the system said stays in brackets."""
+    raw = str(getattr(exc, "strerror", None) or exc or type(exc).__name__)
+    codes = {exc.errno} if getattr(exc, "errno", None) else {int(n) for n in re.findall(r"\[Errno (\d+)\]", raw)}   # several addresses: only text
+    if isinstance(exc, socket.gaierror):
+        return AppError(f"I can't find a device called {host} on this network. ({raw})", 502)
+    if isinstance(exc, (ConnectionError, asyncssh.ConnectionLost)) or errno.ECONNREFUSED in codes:
+        return AppError("Something answers at this address, but the login service (SSH) is off or still starting. "
+                        f"Wait a minute and try again. ({raw})", 502)
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or codes & {errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN}:
+        return AppError(f"Nothing answers at this address. Is the board on and on the same network? ({raw})", 504)
+    return AppError(f"I can't reach {host}. ({raw})", 502)
+
+
+async def board_host_key(host: str, port: int):
+    try:
+        key = await asyncio.wait_for(asyncssh.get_server_host_key(host, port), 12)
+    except (OSError, asyncio.TimeoutError, asyncssh.ConnectionLost) as exc:
+        raise connect_error(host, exc)
+    if key is None:
+        raise AppError("Could not read the host key from the board.", 502)
+    return key
 
 
 async def api_connect(request):
@@ -625,34 +659,28 @@ async def api_connect(request):
     async with studio.lock:
         await studio.disconnect()
         if d.get("trust"):
-            key = await asyncio.wait_for(asyncssh.get_server_host_key(host, port), 12)
-            if key is None:
-                raise AppError("Could not read the host key from the board.", 502)
+            key = await board_host_key(host, port)
             line = f"{known_hosts_pattern(host, port)} {key.export_public_key('openssh').decode().strip()}\n"
             with open(KNOWN_HOSTS, "a") as fh:
                 fh.write(line)
         try:
-            conn = await asyncssh.connect(
+            conn = await asyncio.wait_for(asyncssh.connect(          # else a silent address takes minutes
                 host, port, username=user, password=password, known_hosts=str(KNOWN_HOSTS),
-                login_timeout=15, keepalive_interval=15, keepalive_count_max=3)
+                login_timeout=15, keepalive_interval=15, keepalive_count_max=3), 30)
         except asyncssh.HostKeyNotVerifiable:
             if trusted_keys_for(host, port):
                 raise AppError(
                     "The board's identity key CHANGED since you last connected. This is normal after "
                     "re-flashing the board; otherwise someone may be intercepting the connection.",
                     409, host_key_changed=True)
-            key = await asyncio.wait_for(asyncssh.get_server_host_key(host, port), 12)
-            if key is None:
-                raise AppError("Could not read the host key from the board.", 502)
+            key = await board_host_key(host, port)
             raise AppError("First connection to this board: please confirm its fingerprint.", 409,
                            need_trust=True, fingerprint=key.get_fingerprint(), algorithm=key.algorithm.decode())
         except asyncssh.PermissionDenied:
             raise AppError("Wrong user or password." if password else "This board needs a password.", 401,
                            need_password=True)
-        except (asyncio.TimeoutError, TimeoutError):
-            raise AppError("Connection timed out. Is the board powered on and on the same network?", 504)
-        except OSError as exc:
-            raise AppError(f"Cannot reach {host}:{port} - {exc.strerror or exc}", 502)
+        except (OSError, asyncio.TimeoutError, asyncssh.ConnectionLost) as exc:
+            raise connect_error(host, exc)
 
         studio.conn = conn
         studio.sftp = await conn.start_sftp_client()
@@ -1902,11 +1930,9 @@ async def watchdog(app):
 # --------------------------------------------------------------------------
 async def index(request):
     """Serve the page with versioned asset URLs, so an updated app never runs stale cached files."""
-    html = (STATIC / "index.html").read_text()
-    for name in ("app.js", "app.css", "learn.js", "hardware.js", "blocks_defs.js", "blocks_lang.js", "blocks_examples.js", "blocks.js", "blocks.css"):
-        f = STATIC / name
-        if f.exists():
-            html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int(f.stat().st_mtime)}\"")
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for f in [*STATIC.glob("*.js"), *STATIC.glob("*.css")]:
+        html = html.replace(f"/static/{f.name}\"", f"/static/{f.name}?v={int(f.stat().st_mtime)}\"")
     return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 

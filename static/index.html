@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/blocks.css">
+<link rel="stylesheet" href="/static/world.css">
+<link rel="stylesheet" href="/static/setup.css">
 </head>
 <body>
 
@@ -23,7 +25,8 @@
       </div>
     </header>
 
-    <button class="guide-banner practice-banner" id="btnPractice"><div class="gi"><i data-icon="puzzle"></i></div><div><b>Try it now, without a robot</b><span>Snap blocks together and watch a practice robot drive around on the screen.</span></div><i data-icon="chev"></i></button>
+    <div class="home-start"><button class="guide-banner practice-banner" id="btnPractice"><div class="gi"><i data-icon="puzzle"></i></div><div><b>Try it now, without a robot</b><span>Snap blocks together and watch a practice robot drive around on the screen.</span></div><i data-icon="chev"></i></button>
+    <button class="guide-banner practice-banner" id="btnMissions"><div class="gi"><i data-icon="school"></i></div><div><b>Missions</b><span>Eight small challenges that check themselves. No robot needed.</span></div><i data-icon="chev"></i></button></div>
     <div class="home-grid">
       <div class="card">
         <div class="card-head">
@@ -51,13 +54,10 @@
 
         <div class="home-tab" id="tab-manual" hidden>
           <form id="manualForm" autocomplete="off">
-            <div class="grid2">
-              <label class="field"><span>Host or IP address</span><input name="host" placeholder="192.168.1.50 or odroid.local" required></label>
-              <label class="field small-field"><span>SSH port</span><input name="port" value="22" inputmode="numeric"></label>
-            </div>
+            <label class="field"><span>Name or address of the board</span><input name="host" placeholder="odroid.local or 192.168.1.50" required></label>
             <label class="field"><span>User name on the board</span><input name="user" placeholder="odroid" required></label>
             <label class="field"><span>Password <em>(leave empty if you use an SSH key)</em></span><input name="password" type="password" placeholder="••••••••"></label>
-            <label class="field"><span>Nickname <em>(optional)</em></span><input name="name" placeholder="My ODROID N2"></label>
+            <details class="more"><summary>More options</summary><div class="grid2"><label class="field"><span>Nickname <em>(optional)</em></span><input name="name" placeholder="My ODROID N2"></label><label class="field small-field"><span>SSH port</span><input name="port" value="22" inputmode="numeric"></label></div></details>
             <div class="row gap end"><button class="btn primary" type="submit"><i data-icon="plug"></i>Connect</button></div>
           </form>
         </div>
@@ -74,6 +74,7 @@
   <header class="bk-top">
     <div class="bk-l"><img src="/static/icon.svg" alt="" class="bk-logo">
     <button class="btn" id="bkProgram" title="Your programs"><i data-icon="puzzle"></i><span id="bkName">My program</span><i data-icon="chevdown"></i></button>
+    <button class="icon-btn" id="bkUndo" title="Undo (Ctrl Z)" aria-label="Undo" disabled>↶</button><button class="icon-btn" id="bkRedo" title="Do it again (Ctrl Shift Z)" aria-label="Redo" disabled>↷</button>
     <span class="muted small" id="bkSaved"></span></div>
     <div class="bk-c">
     <div class="seg bk-mode" id="bkMode" title="Where the program runs">
@@ -81,7 +82,8 @@
       <button data-mode="robot"><i data-icon="cpu"></i>Robot</button>
     </div>
     <button class="btn success bk-run" id="bkRun" title="Run (F5)"><i data-icon="play"></i><span>Run</span></button>
-    <button class="btn danger bk-run" id="bkStop" title="Stop (Shift F5)" disabled><i data-icon="stop"></i><span>Stop</span></button></div>
+    <button class="btn danger bk-run" id="bkStop" title="Stop (Shift F5)" disabled><i data-icon="stop"></i><span>Stop</span></button>
+    <button class="btn bk-check ok" id="bkCheck" title="What the app noticed in your program" hidden></button></div>
     <div class="bk-r">
     <button class="board-chip" id="bkChip"><span class="dot"></span><span id="bkChipText"></span></button>
     <button class="btn" id="bkAdvanced" title="Files, terminal, ROS tools">Advanced</button></div>
@@ -94,6 +96,7 @@
         <label class="bk-say"><i data-icon="sparkle"></i><input id="bkSay" autocomplete="off" spellcheck="false" placeholder="Say what the robot should do, e.g.  if distance is less than 20 then stop"></label>
       </div>
       <div id="bkTask" class="bk-task" hidden></div>
+      <div id="bkNotes" class="bk-notes" hidden></div>
     </div>
     <aside class="bk-side">
       <div class="seg" id="bkTabs">
@@ -103,6 +106,8 @@
       </div>
       <div class="bk-tab" data-tab="live">
         <div id="bkError" class="bk-error" hidden></div>
+        <div id="bkMission" hidden></div>
+        <div id="bkRooms" hidden></div>
         <canvas id="bkMap" hidden></canvas>
         <img id="bkCam" alt="Camera picture" hidden>
         <div id="bkControls"></div>
@@ -301,8 +306,16 @@
 <script src="/static/learn.js"></script>
 <script src="/static/hardware.js"></script>
 <script src="/static/blocks_defs.js"></script>
+<script src="/static/blocks_phrases.js"></script>
 <script src="/static/blocks_lang.js"></script>
+<script src="/static/blocks_check.js"></script>
 <script src="/static/blocks_examples.js"></script>
+<script src="/static/worlds.js"></script>
+<script src="/static/world.js"></script>
+<script src="/static/missions.js"></script>
+<script src="/static/programs.js"></script>
+<script src="/static/robot.js"></script>
+<script src="/static/setup.js"></script>
 <script src="/static/blocks.js"></script>
 </body>
 </html>

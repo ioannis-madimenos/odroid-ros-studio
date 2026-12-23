@@ -4,33 +4,44 @@ Program a robot on an ODROID N2 (or any Linux board) **with building blocks**. N
 snap blocks together, press **Run**, and watch each block light up while the robot does it.
 
 * **101 blocks** for driving, sensors, camera, pins, servos, sound, remote control, memory, maths and ROS.
-* **Smart blocks**: avoid obstacles, follow a colour, follow a wall, keep a distance, thermostat, smooth a jumpy sensor.
+* **It knows your robot.** Tell it once how the robot drives (**Set up my robot**). It finds out which wheel is which,
+  measures how fast it is, and every program works without any motor settings.
 * **It recognizes what is connected.** I2C chips are asked who they are, USB devices are listened to, and pins, cameras,
   laser scanners, controllers and ROS topics are found. Each one brings its own ready-made blocks under **My robot**.
-* **Say it in words**: type "if distance is less than 20 then stop" and it becomes blocks. Every program can also
-  be read and edited as plain sentences (**In words**).
-* **Practice** without a robot: a simulated robot with sensors and a camera drives around in a room on your screen.
-* **Advanced** keeps everything from version 2: files, code editor, terminals, ROS tools, micro-ROS.
+* **Say it in words**: type "turn around", "don't hit anything" or "stop when you see red" and it becomes blocks. When it
+  is not sure what you mean, it asks instead of guessing.
+* **It checks your program** and repairs the usual mistakes with one click.
+* **Practice** without a robot: rooms you can change with the mouse, pretend sensors, and eight **missions** that check themselves.
+* **Nothing gets lost**: undo, earlier versions, a bin, and programs as files to share.
+* **Advanced** keeps files, code editor, terminals, ROS tools and micro-ROS.
 
 ## Blocks in two minutes
 
-1. Start the app and click **Try it now, without a robot**. Pick an example, press **Run**.
-2. Drag blocks from the left, or type what you want in the box at the bottom. Right-click a block → **Try only this**.
-3. Connect your ODROID, switch from **Practice** to **Robot**, press **Run**. **Stop** halts the
-   wheels right away; closing the app or losing Wi-Fi halts them within a few seconds. A program you set to *start by
-   itself with the robot* keeps running without the app. For the first run, lift the wheels off the ground.
-4. Program menu → **Start by itself with the robot** runs a program at power-on, without the laptop.
+1. Start the app and click **Missions**, or **Try it now, without a robot** and pick an example. Press **Run**.
+2. Drag blocks from the left, or type what you want in the box at the bottom (Ctrl K). Right-click a block → **Try only this**.
+3. The button next to Stop says **Looks good** or shows tips. Click it to see them and let the app fix them.
+4. Connect your ODROID and choose **Set up my robot**. Then switch from **Practice** to **Robot** and press **Run**.
+5. Program menu → **Start by itself with the robot** runs a program at power-on, without the laptop.
+
+### Safety
+
+* **Stop**, Shift F5 or the space bar halts the wheels right away. Closing the app or losing Wi-Fi halts them within a few
+  seconds. A program you set to *start by itself with the robot* keeps running without the app.
+* With a distance sensor in front, simple driving brakes by itself before an obstacle (15 cm, change it under **Devices**,
+  *My robot*). This helps, but it does not see stairs, thin legs or low things. Programs that read the distance themselves
+  decide for themselves.
+* For the first run, lift the wheels off the ground.
 
 **Live** shows every value the program uses, with graphs, the camera picture, and controls (buttons, sliders, joystick)
-that appear by themselves when blocks need them. **Devices** lists what is connected and has a clickable map of the pins.
+that appear by themselves when blocks need them. **Devices** has your robot, what is connected, and a clickable map of the pins.
 
 Recognized by themselves: MPU6050/6500/9250, BNO055, ADXL345, BMP280/BME280, SHT3x, AHT20, LM75, DS18B20, MLX90614, DS3231,
 VL53L0X, BH1750, TCS34725, INA219, ADS1115, HMC5883L/QMC5883L, PCA9685 servo boards, SSD1306 displays, RPLIDAR A1/A2
 class scanners, GPS receivers, USB cameras and game controllers, any Arduino that prints `name:value` lines, and ROS topics
 (also from micro-ROS boards). HC-SR04, buttons, LEDs, buzzers, servos and L298N motor drivers connect to pins you choose.
 
-Wheels: ROS robots are driven through `/cmd_vel`. Without ROS, add the block "my robot's motors…" with the pins of
-your motor driver. Camera, voice and display blocks need small helper packages; the app offers to install them.
+Wheels: a motor driver on pins, or a ROS robot (`/cmd_vel` or another topic, chosen in the set-up). At power-on a program
+waits up to three minutes for the driver of a ROS robot. Camera, voice and display blocks need small helper packages; the app offers to install them.
 
 ## Install on Ubuntu (easiest)
 

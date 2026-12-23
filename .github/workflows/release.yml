@@ -15,12 +15,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Tests (robot runtime, pseudocode)
+      - name: Tests (robot runtime, saved programs, blocks in the page)
         run: |
-          node tests/lang.test.js &
-          L=$!
-          tests/run.sh
-          wait $L
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-aiohttp python3-asyncssh python3-pyqt6.qtwebengine
+          PYTHON=/usr/bin/python3 tests/run.sh | tee tests.log
+          if grep -E '^skip .*test_api' tests.log; then echo "The server tests did not run"; exit 1; fi
       - name: Build the package
         run: |
           VERSION="$(cat VERSION)"

@@ -30,7 +30,8 @@ const CATS = [
   ["sense", "Sensors", "#12a594", "◉"], ["camera", "Camera", "#0d9fcf", "▣"], ["pins", "Pins", "#e5484d", "⏻"], ["show", "Show & sound", "#8b5cf6", "❝"],
   ["remote", "Remote control", "#5b6ee1", "⊹"], ["math", "Math & text", "#3f9b45", "±"], ["vars", "Memory", "#d9622b", "▤"], ["mine", "My blocks", "#d6409f", "✚"], ["ros", "ROS topics", "#5f7186", "⇄"]];
 
-/* id, category, sentence, inputs, python, extras {out, hat, needs, also: other ways to say it, tip, hide} */
+/* id, category, sentence, inputs, python, extras {out, hat, needs, also: other ways to say it, tip, hide}
+   endless: never finishes by itself, keeps: goes on after the block has ended, wheels: sets the wheels */
 const DEFS = [
   // ---------- start
   ["when_start", "start", "when the program starts {DO}", { DO }, "@when_started", { hat: 1, also: ["when program starts {DO}", "at the start {DO}", "start {DO}"] }],
@@ -47,7 +48,7 @@ const DEFS = [
 
   // ---------- control
   ["wait", "control", "wait {N} seconds", { N: N(1) }, "wait({N})", { also: ["pause {N} seconds", "sleep {N} seconds", "wait for {N} seconds"] }],
-  ["forever", "control", "forever {DO}", { DO }, "while forever():", { also: ["repeat forever {DO}", "always {DO}", "keep doing {DO}"] }],
+  ["forever", "control", "forever {DO}", { DO }, "while forever():", { endless: 1, also: ["repeat forever {DO}", "always {DO}", "keep doing {DO}"] }],
   ["repeat", "control", "repeat {N} times {DO}", { N: N(5), DO }, "for _i in range(int(num({N}))):", { also: ["do {N} times {DO}"] }],
   ["if", "control", "if {C} then {DO}", { C: YN, DO }, "if {C}:", { also: ["if {C} {DO}"] }],
   ["ifelse", "control", "if {C} then {DO} else {ELSE}", { C: YN, DO, ELSE: DO }, "if {C}:|else:", {}],
@@ -61,35 +62,35 @@ const DEFS = [
 
   // ---------- smart
   ["explore", "smart", "drive around at {S} % and avoid things closer than {D} cm", { S: N(50), D: N(30) }, "explore({S}, {D})",
-    { needs: ["wheels", "q:distance"], tip: "Drives forward, backs off and turns to the freest side when something is close. Goes on until Stop, “stop driving”, or the end of “for … seconds keep doing”.",
+    { endless: 1, wheels: 1, needs: ["wheels", "q:distance"], tip: "Drives forward, backs off and turns to the freest side when something is close. Goes on until Stop, “stop driving”, or the end of “for … seconds keep doing”.",
       also: ["avoid obstacles", "drive around and avoid obstacles", "explore", "drive around and avoid things closer than {D} cm", "avoid things closer than {D} cm"] }],
   ["follow_color", "smart", "follow the {C} thing at {S} %", { C: O(COLORS), S: N(50) }, "follow_color({C}, {S})",
-    { needs: ["wheels", "camera"], also: ["follow {C}", "follow the {C} ball", "follow something {C}", "follow the {C} thing"], tip: "Uses the camera to find the colour, drives to it and stops when it is close." }],
-  ["keep_distance", "smart", "keep {D} cm away from what is in front at up to {S} %", { D: N(40), S: N(50) }, "keep_distance({D}, {S})", { needs: ["wheels", "q:distance"], also: ["keep {D} cm distance", "keep {D} cm away"] }],
-  ["follow_wall", "smart", "follow the wall on the {W} at {D} cm and {S} %", { W: O(SIDES), D: N(30), S: N(40) }, "follow_wall({W}, {D}, {S})", { needs: ["wheels", "lidar"], also: ["follow the {W} wall", "follow the wall on the {W}"] }],
-  ["pad_drive", "smart", "drive with the controller at up to {S} %", { S: N(60) }, "drive_with_controller({S})", { needs: ["wheels", "pad"], also: ["drive with the controller", "remote control", "drive with the joystick"], tip: "Works with a USB game controller, or the joystick in the Live panel." }],
-  ["regulate", "smart", "keep {Q} near {N} with pin {P} which {A} it", { Q: O(QUANTITIES, "temperature"), N: N(25), P: PIN(11), A: O([["raises", "raises"], ["lowers", "lowers"]], "lowers") },
-    "regulate({Q}, {N}, {P}, {A})", { needs: (f) => ["pins", "q:" + f.Q], tip: "Like a thermostat: a fan lowers temperature, a heater raises it, a lamp raises light." }],
-  ["face", "smart", "turn to compass direction {N}", { N: N(90) }, "go_to_light_or_heading({N})", { needs: ["wheels", "q:heading"] }],
+    { endless: 1, wheels: 1, needs: ["wheels", "camera"], also: ["follow {C}", "follow the {C} ball", "follow something {C}", "follow the {C} thing"], tip: "Uses the camera to find the colour, drives to it and stops when it is close." }],
+  ["keep_distance", "smart", "keep {D} cm away from what is in front at up to {S} %", { D: N(40), S: N(50) }, "keep_distance({D}, {S})", { endless: 1, wheels: 1, needs: ["wheels", "q:distance"], also: ["keep {D} cm distance", "keep {D} cm away"] }],
+  ["follow_wall", "smart", "follow the wall on the {W} at {D} cm and {S} %", { W: O(SIDES), D: N(30), S: N(40) }, "follow_wall({W}, {D}, {S})", { endless: 1, wheels: 1, needs: ["wheels", "lidar"], also: ["follow the {W} wall", "follow the wall on the {W}"] }],
+  ["pad_drive", "smart", "drive with the controller at up to {S} %", { S: N(60) }, "drive_with_controller({S})", { endless: 1, wheels: 1, needs: ["wheels", "pad"], also: ["drive with the controller", "remote control", "drive with the joystick"], tip: "Works with a USB game controller, or the joystick in the Live panel." }],
+  ["regulate", "smart", "keep {Q} near {N} with pin {P} which {A} it", { Q: O(QUANTITIES, "temperature"), N: N(25), P: PIN(18), A: O([["raises", "raises"], ["lowers", "lowers"]], "lowers") },
+    "regulate({Q}, {N}, {P}, {A})", { endless: 1, needs: (f) => ["pins", "q:" + f.Q], tip: "Like a thermostat: a fan lowers temperature, a heater raises it, a lamp raises light." }],
+  ["face", "smart", "turn to compass direction {N}", { N: N(90) }, "go_to_light_or_heading({N})", { wheels: 1, needs: ["wheels", "q:heading"] }],
   ["changed", "smart", "{X} changed by more than {N}", { X: ANY(0), N: N(5) }, "changed_by({KEY}, {X}, {N})", { out: "bool", tip: "Yes, once, each time the value has moved this much." }],
   ["smooth", "smart", "smooth {X} over {N} readings", { X: ANY(0), N: N(5) }, "smooth({KEY}, {X}, {N})", { out: "num", tip: "Averages the last readings, so a jumpy sensor becomes calm." }],
   ["freest", "smart", "direction with the most space", {}, "lidar_freest()", { out: "num", needs: ["lidar"], tip: "Degrees: 0 is straight ahead, positive is left." }],
 
   // ---------- move
-  ["drive", "move", "drive {W} at {S} %", { W: O(WAYS), S: N(50) }, "drive({W}, {S})", { needs: ["wheels"], also: ["drive {W}"], tip: "Keeps driving until another move block or Stop." }],
-  ["drive_for", "move", "drive {W} at {S} % for {N} seconds", { W: O(WAYS), S: N(50), N: N(1) }, "drive_for({W}, {S}, {N})", { needs: ["wheels"], also: ["drive {W} for {N} seconds"] }],
-  ["drive_cm", "move", "drive {W} {D} cm at {S} %", { W: O(WAYS.slice(0, 2)), D: N(30), S: N(50) }, "drive_cm({W}, {D}, {S})", { needs: ["wheels"], also: ["drive {W} {D} cm", "drive {D} cm {W}"] }],
-  ["turn", "move", "turn {W} {D} degrees", { W: O(SIDES), D: N(90) }, "turn_deg({W}, {D})", { needs: ["wheels"], also: ["turn {D} degrees {W}", "turn {W}"], tip: "Uses a motion sensor if you have one, so it turns exactly." }],
-  ["stop", "move", "stop driving", {}, "stop_driving()", { needs: ["wheels"], also: ["stop", "stop the robot", "stop moving", "halt"] }],
-  ["steer", "move", "steer: forward {F} % and right {R} %", { F: N(50), R: N(0) }, "steer({F}, {R})", { needs: ["wheels"], tip: "Negative numbers go backward and left." }],
-  ["motor_pins", "move", "my robot's motors: left pins {A} {B} speed {C} , right pins {D} {E} speed {F}", { A: PIN(11), B: PIN(13), C: PIN(33), D: PIN(16), E: PIN(18), F: PIN(35) },
+  ["drive", "move", "drive {W} at {S} %", { W: O(WAYS), S: N(50) }, "drive({W}, {S})", { keeps: 1, wheels: 1, needs: ["wheels"], also: ["drive {W}"], tip: "Keeps driving until another move block or Stop." }],
+  ["drive_for", "move", "drive {W} at {S} % for {N} seconds", { W: O(WAYS), S: N(50), N: N(1) }, "drive_for({W}, {S}, {N})", { wheels: 1, needs: ["wheels"], also: ["drive {W} for {N} seconds"] }],
+  ["drive_cm", "move", "drive {W} {D} cm at {S} %", { W: O(WAYS.slice(0, 2)), D: N(30), S: N(50) }, "drive_cm({W}, {D}, {S})", { wheels: 1, needs: ["wheels"], also: ["drive {W} {D} cm", "drive {D} cm {W}"], tip: "A real robot counts the distance from its speed. “Set up my robot” under Devices measures that speed for you." }],
+  ["turn", "move", "turn {W} {D} degrees", { W: O(SIDES), D: N(90) }, "turn_deg({W}, {D})", { wheels: 1, needs: ["wheels"], also: ["turn {D} degrees {W}", "turn {W}"], tip: "Uses a motion sensor if you have one, so it turns exactly." }],
+  ["stop", "move", "stop driving", {}, "stop_driving()", { wheels: 1, needs: ["wheels"], also: ["stop", "stop the robot", "stop moving", "halt"] }],
+  ["steer", "move", "steer: forward {F} % and right {R} %", { F: N(50), R: N(0) }, "steer({F}, {R})", { keeps: 1, wheels: 1, needs: ["wheels"], tip: "Negative numbers go backward and left." }],
+  ["motor_pins", "move", "my robot's motors: left pins {A} {B} speed {C} , right pins {D} {E} speed {F}", { A: PIN(29), B: PIN(31), C: PIN(32), D: PIN(35), E: PIN(36), F: PIN(26) },
     "motor_pins({A}, {B}, {C}, {D}, {E}, {F})", { needs: ["pins"], tip: "For a motor driver like the L298N (IN1, IN2, EN for each side). Put it at the start. ROS robots don't need it." }],
-  ["top_speed", "move", "my robot's top speed is {N} cm per second", { N: N(40) }, "top_speed({N})", { tip: "Measure it once: distances then become accurate." }],
+  ["top_speed", "move", "my robot's top speed is {N} cm per second", { N: N(40) }, "top_speed({N})", { tip: "Makes “drive … cm” accurate. “Set up my robot” under Devices measures the speed for you, then you don't need this block." }],
 
   // ---------- sensors
   ["sense", "sense", "{Q} from {SRC}", { Q: O(QUANTITIES), SRC: SMART("sense") }, "sense({Q}, {SRC})", { out: "num", needs: (f) => ["q:" + f.Q], words: (f) => (f.SRC === "auto" ? "{Q}" : "{Q} from {SRC}"), also: ["{Q}"] }],
   ["sense_is", "sense", "{Q} {OP} {N} ?", { Q: O(QUANTITIES), OP: O(OPS), N: N(20) }, "compare(sense({Q}), {OP}, {N})", { out: "bool", needs: (f) => ["q:" + f.Q], hideWords: 1 }],
-  ["ultra", "sense", "ultrasonic distance with trigger pin {T} and echo pin {E}", { T: PIN(16), E: PIN(18) }, "ultrasonic({T}, {E})", { out: "num", needs: ["pins"], tip: "HC-SR04. Its echo wire gives 5 V: use two resistors (1k and 2k) to bring it to 3.3 V before the pin." }],
+  ["ultra", "sense", "ultrasonic distance with trigger pin {T} and echo pin {E}", { T: PIN(13), E: PIN(15) }, "ultrasonic({T}, {E})", { out: "num", needs: ["pins"], tip: "HC-SR04. Its echo wire gives 5 V: use two resistors (1k and 2k) to bring it to 3.3 V before the pin." }],
   ["lidar", "sense", "laser distance on the {D}", { D: O([["front", "front"], ["left", "left"], ["right", "right"], ["back", "back"], ["any side", "any side"]]) }, "lidar({D})", { out: "num", needs: ["lidar"], also: ["laser distance {D}", "distance on the {D}"] }],
   ["color_is", "sense", "colour sensor sees {C}", { C: O([...COLORS, ["black", "black"], ["white", "white"]]) }, "compare(sense(\"color\"), \"=\", {C})", { out: "bool", needs: ["q:color"] }],
   ["analog", "sense", "analog input {A} in %", { A: SMART("analog", "auto") }, "analog({A})", { out: "num", needs: ["analog"] }],
@@ -114,7 +115,7 @@ const DEFS = [
   ["servo_slow", "pins", "move servo {P} slowly to {N} degrees in {S} seconds", { P: SMART("servo", "33"), N: N(180), S: N(2) }, "servo_slowly({P}, {N}, {S})", { needs: ["pins"] }],
   ["pin_button", "pins", "button on pin {P} is pressed", { P: PIN(16) }, "button_pressed({P})", { out: "bool", needs: ["pins"], also: ["the button on pin {P} is pressed"] }],
   ["pin_read", "pins", "pin {P} is on", { P: PIN(16) }, "pin_is_on({P})", { out: "bool", needs: ["pins"] }],
-  ["buzzer", "pins", "buzz pin {P} at {F} Hz for {N} seconds", { P: PIN(11), F: N(880), N: N(0.3) }, "buzzer({P}, {F}, {N})", { needs: ["pins"], also: ["buzz pin {P}"] }],
+  ["buzzer", "pins", "buzz pin {P} at {F} Hz for {N} seconds", { P: PIN(22), F: N(880), N: N(0.3) }, "buzzer({P}, {F}, {N})", { needs: ["pins"], also: ["buzz pin {P}"] }],
 
   // ---------- show & sound
   ["say", "show", "say {X}", { X: ANY("Hello!") }, "say({X})", { tip: "Shows a message in the Live panel." }],
@@ -165,7 +166,7 @@ const DEFS = [
   ["topic_val", "ros", "value {F} of topic {T}", { F: SMART("field", "data"), T: SMART("topic", "/chatter") }, "topic_value({T}, {F})", { out: "num", needs: ["ros"], tip: "The lists show the topics and values that exist right now." }],
   ["topic_send", "ros", "send {X} as {K} to topic {T}", { X: ANY(1), K: O([["number", "number"], ["text", "text"], ["yes/no", "yes/no"]]), T: T("my_topic") }, "topic_send({T}, {K}, {X})", { needs: ["ros"] }],
 ].map(([id, cat, text, args, py, extra]) => ({ id, cat, text, args, py, ...(extra || {}) }));
-const DEF = Object.fromEntries(DEFS.map((d) => [d.id, d]));
+const DEF = Object.assign(Object.create(null), Object.fromEntries(DEFS.map((d) => [d.id, d])));   // no prototype: a file may contain a block called "constructor"
 
 /** "drive {W} at {S} %" -> ["drive", {arg:"W"}, "at", {arg:"S"}, "%"] */
 function segments(text) { return text.split(/\{(\w+)\}/).map((s, i) => (i % 2 ? { arg: s } : s.trim())).filter((s) => s !== ""); }
@@ -174,17 +175,34 @@ function segments(text) { return text.split(/\{(\w+)\}/).map((s, i) => (i % 2 ? 
    A program as a plain tree (the same shape Blockly saves), turned into text and into Python
    ===================================================================== */
 const pyStr = (s) => JSON.stringify(String(s));
-const field = (b, n) => String(b.fields?.[n] ?? DEF[b.type].args[n].d ?? "");
+const plain = (v) => (v !== null && typeof v === "object" ? undefined : v);      // a file from elsewhere may contain anything
+const fits = (a, v) => plain(v) != null && (a.k !== "opt" || a.opts.some((o) => String(o[1]) === String(v))) && (a.src !== "pin" || /^\d{1,2}$/.test(v));
+/** The value chosen in a block. What is not in the block's list (or no pin number) counts as its default, so it can never end up in the Python. */
+const field = (b, n) => { const a = DEF[b.type].args[n], v = b.fields?.[n]; return String(fits(a, v) ? v : a.d ?? ""); };
+const isOff = (b) => !!b.disabledReasons?.length || b.enabled === false;
 const inner = (b, n) => b.inputs?.[n]?.block || b.inputs?.[n]?.shadow || null;
 const ident = (s) => "f_" + [...String(s)].map((c) => (/[a-zA-Z0-9]/.test(c) ? c : "_" + c.codePointAt(0).toString(16))).join("");
 const optLabel = (a, v) => (a.opts.find((o) => o[1] === v) || [v])[0];
 const smartLabel = (src, v, b) => (typeof blocksSmartLabel === "function" ? blocksSmartLabel(src, v, b) : v === "auto" ? "auto" : v);
 
-function toPython(program) {
-  const tops = program.blocks?.blocks || [], out = [], hasHat = tops.some((b) => DEF[b.type]?.hat);
+/** The stacks that really run: those under a start block. Without any start block, all of them (we do what they mean). */
+function runningStacks(program) {
+  const tops = program.blocks?.blocks || [], hasHat = tops.some((b) => DEF[b.type]?.hat);
+  return tops.filter((b) => { const d = DEF[b.type]; return d && !isOff(b) && (d.hat || (!hasHat && !d.out)); });
+}
+
+/** Does the robot have to brake by itself? Only when the program drives and doesn't watch the distance: otherwise its own limit might never be reached. */
+function wantsBrake(program) {
+  const p = { blocks: { blocks: runningStacks(program) } }, { needs, types } = programNeeds(p);      // a block lying around loose doesn't count
+  return needs.has("wheels") && !needs.has("q:distance") && !needs.has("lidar") && !types.has("ultra");
+}
+
+/** brake: cm to keep free in front (0 = the robot doesn't brake by itself). */
+function toPython(program, { brake = 0 } = {}) {
+  const tops = program.blocks?.blocks || [], out = [];
   let n = 0;
   const value = (b, a) => {
-    if (!b) return a?.k === "bool" ? "False" : "None";
+    if (!b || !DEF[b.type]) return a?.k === "bool" ? "False" : "None";
     const d = DEF[b.type];
     return fill(b, d.py);
   };
@@ -193,7 +211,7 @@ function toPython(program) {
     if (k === "ID") return ident(b.id || "x");
     if (k === "KEY") return pyStr(b.id || "x");
     if (k === "OPRAW") return field(b, "OP");
-    if (a.k === "field") return a.text ? pyStr(field(b, k)) : String(Number(field(b, k)) || 0);
+    if (a.k === "field") { const x = Number(field(b, k)); return a.text ? pyStr(field(b, k)) : String(Number.isFinite(x) ? x : 0); }
     if (a.k === "name" && a.group === "func") return ident(field(b, k));
     if (a.raw) return a.src === "pin" ? String(parseInt(field(b, k), 10) || 0) : field(b, k);
     if (["opt", "name", "smart"].includes(a.k)) return pyStr(field(b, k));
@@ -203,7 +221,7 @@ function toPython(program) {
     const lines = [], p = "    ".repeat(ind);
     for (; b; b = b.next?.block) {
       const d = DEF[b.type]; if (!d) continue;
-      if (b.disabledReasons?.length || b.enabled === false) continue;
+      if (isOff(b)) continue;
       lines.push(`${p}at(${pyStr(b.id || "")})`);
       const [head, tail] = d.py.split("|");
       fill(b, head).split("\n").forEach((l) => lines.push(p + l));
@@ -213,17 +231,19 @@ function toPython(program) {
     return lines;
   };
   const calls = new Set(), defs = new Set();
-  const walk = (b) => { for (; b; b = b.next?.block) { if (b.type === "call") calls.add(field(b, "F")); if (b.type === "def") defs.add(field(b, "F")); Object.values(b.inputs || {}).forEach((i) => walk(i.block)); } };
+  const walk = (b) => { for (; b; b = b.next?.block) { if (b.type === "call") calls.add(field(b, "F")); if (b.type === "def" && !isOff(b)) defs.add(field(b, "F")); Object.values(b.inputs || {}).forEach((i) => walk(i.block)); } };
   tops.forEach(walk);
   for (const f of calls) if (!defs.has(f)) out.push(`def my_${ident(f)}():`, `    raise BlockError(${pyStr(`There is no “to ${f} do” block yet. Get it from My blocks.`)})`, "");
-  for (const b of [...tops].sort((x, y) => (y.type === "def") - (x.type === "def"))) {
-    const d = DEF[b.type]; if (!d || b.disabledReasons?.length || b.enabled === false) continue;
+  for (const b of runningStacks(program).sort((x, y) => (y.type === "def") - (x.type === "def"))) {
+    const d = DEF[b.type];
     if (d.hat) {
       if (b.type === "def") out.push(fill(b, d.py));
       else out.push(fill(b, d.py), `def stack_${++n}():`);
       out.push(`    at(${pyStr(b.id || "")})`, ...stack(inner(b, "DO"), 1), "");
-    } else if (!hasHat && !d.out) out.push("@when_started", `def stack_${++n}():`, ...stack(b, 1), "");   // forgot the start block: do what they mean
+    } else out.push("@when_started", `def stack_${++n}():`, ...stack(b, 1), "");   // forgot the start block: do what they mean
   }
+  const cm = Number(brake);
+  if (cm > 0 && Number.isFinite(cm) && wantsBrake(program)) out.push(`brake_before(${cm})`);
   return `#!/usr/bin/env python3\n# Made with blocks in ODROID Studio. Changes here are overwritten by the blocks.\nfrom blocks_runtime import *  # noqa: F403\n\n${out.join("\n")}\nrun()\n`;
 }
 
@@ -266,12 +286,13 @@ function toWords(program) {
   return out.join("\n").trim() + (out.length ? "\n" : "");
 }
 
-/** What a program needs: Set of "wheels", "camera", "lidar", "pins", "pad", "q:distance" ... */
+/** What a program needs: Set of "wheels", "camera", "lidar", "pins", "pad", "q:distance" ... and which blocks it uses (types) */
 function programNeeds(program) {
-  const needs = new Set(), names = { button: new Set(), slider: new Set(), pin: new Set() };
+  const needs = new Set(), names = { button: new Set(), slider: new Set(), pin: new Set() }, types = new Set();
   const walk = (b) => {
     for (; b; b = b.next?.block) {
-      const d = DEF[b.type]; if (!d) continue;
+      const d = DEF[b.type]; if (!d || (isOff(b) && !d.out)) continue;
+      types.add(b.type);
       const f = Object.fromEntries(Object.keys(d.args).map((k) => [k, field(b, k)]));
       (typeof d.needs === "function" ? d.needs(f) : d.needs || []).forEach((x) => needs.add(x));
       for (const [k, a] of Object.entries(d.args)) if (a.k === "name" && names[a.group]) names[a.group].add(f[k]);
@@ -280,7 +301,53 @@ function programNeeds(program) {
     }
   };
   (program.blocks?.blocks || []).forEach(walk);
-  return { needs, buttons: [...names.button], sliders: [...names.slider], pins: [...names.pin] };
+  return { needs, buttons: [...names.button], sliders: [...names.slider], pins: [...names.pin], types };
 }
 
-if (typeof module !== "undefined") module.exports = { DEFS, DEF, CATS, QUANTITIES, BOARD_Q, segments, toPython, toWords, programNeeds, inner, field, optLabel };
+/** Keeps what this version knows. -> {program, unknown: [types that were left out], reset: [{block, type, field}] choices that were set back}
+    An unknown block is taken out of its stack, an unknown value gives way to the number or text behind it. The program that comes in is not changed. */
+function splitKnown(program) {
+  const unknown = new Set(), reset = [], given = program && typeof program === "object" ? program : {};
+  const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x), known = (b) => isObj(b) && typeof b.type === "string" && !!DEF[b.type];
+  const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+  const note = (b) => {      // everything unknown inside a block that is left out counts too
+    for (; isObj(b); b = b.next?.block) { if (!known(b)) unknown.add(String(plain(b.type) ?? "?")); if (isObj(b.inputs)) Object.values(b.inputs).forEach((i) => { note(i?.block); note(i?.shadow); }); }
+  };
+  const clean = (b) => {
+    const { next, ...c } = b, { args } = DEF[b.type];
+    if (c.fields !== undefined) {
+      c.fields = {};
+      for (const [k, v] of Object.entries(isObj(b.fields) ? b.fields : {})) {
+        const a = own(args, k), ok = a && fits(a, v);
+        if (ok) c.fields[k] = v; else { reset.push({ block: b.id, type: b.type, field: k }); if (a?.d !== undefined) c.fields[k] = a.d; }
+      }
+    }
+    if (c.inputs !== undefined) {
+      c.inputs = {};
+      for (const [k, i] of Object.entries(isObj(b.inputs) ? b.inputs : {})) {
+        const a = own(args, k); if (!a || !isObj(i)) { reset.push({ block: b.id, type: b.type, field: k }); note(i?.block); note(i?.shadow); continue; }
+        const n = {}, value = a.k !== "do";
+        for (const w of ["shadow", "block"]) {
+          if (!i[w]) continue;
+          const x = value ? (known(i[w]) ? clean(i[w]) : (note({ ...i[w], next: undefined }), null)) : chain(i[w]);
+          if (x) n[w] = x; else if (w === "shadow" && value && a.k !== "bool") n[w] = typeof a.d === "string" ? { type: "txt", fields: { TEXT: a.d } } : { type: "num", fields: { NUM: a.d ?? 0 } };
+        }
+        if (n.block || n.shadow || !(i.block || i.shadow)) c.inputs[k] = n;
+      }
+    }
+    return c;
+  };
+  const chain = (b) => {
+    let first = null, last = null;
+    for (; b; b = b.next?.block) {
+      if (!known(b)) { note(isObj(b) ? { ...b, next: undefined } : { type: "?" }); if (!isObj(b)) break; continue; }
+      const c = clean(b); if (last) last.next = { block: c }; else first = c; last = c;
+    }
+    return first;
+  };
+  const list = given.blocks?.blocks; if (!Array.isArray(list)) return { program: list === undefined && (given.blocks === undefined || isObj(given.blocks)) ? { ...given } : { ...given, blocks: { languageVersion: 0, blocks: [] } }, unknown: [], reset };
+  const tops = list.map((b) => { const c = chain(b); if (c && !known(b)) for (const k of ["x", "y"]) if (typeof b[k] === "number") c[k] = b[k]; return c; }).filter(Boolean);      // the next block takes the place of the first
+  return { program: { ...given, blocks: { ...given.blocks, blocks: tops } }, unknown: [...unknown], reset };
+}
+
+if (typeof module !== "undefined") module.exports = { DEFS, DEF, CATS, QUANTITIES, BOARD_Q, segments, toPython, toWords, programNeeds, splitKnown, runningStacks, wantsBrake, isOff, inner, field, optLabel };

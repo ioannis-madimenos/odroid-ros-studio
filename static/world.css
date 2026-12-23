@@ -1,0 +1,28 @@
+/* the practice room and the missions */
+#bkMap { max-width: 100%; margin: 0 auto 10px; border-radius: 12px; touch-action: none; user-select: none; }
+.bk-main.big { grid-template-columns: 1fr 1fr; }
+#bkRooms { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; container-type: inline-size; } #bkRooms .btn { min-width: 0; padding: 0 8px; } #bkRooms [data-r="room"] { flex: 0 1 auto; } #bkRooms [data-r="room"]:disabled { opacity: 1; background: none; border-color: transparent; padding-left: 2px; font-weight: 600; }
+#bkRooms .btn > span:not(.ic) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #bkRooms [data-r="start"], #bkRooms [data-r="big"] { flex: none; } #bkRooms .grow { width: 0; }
+@container (max-width: 345px) { #bkRooms [data-r="big"] > span:not(.ic) { display: none; } }
+.bk-bumped > .blocklyPath { stroke: var(--bad) !important; stroke-width: 4px !important; filter: drop-shadow(0 0 8px rgba(248, 113, 113, .8)); }
+.rm-pic { display: block; width: 100%; border-radius: 8px; }
+.rm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+.rm-list button, .ms-list button { padding: 8px; border-radius: 11px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); text-align: left; cursor: pointer; }
+.rm-list button:hover, .rm-list button:focus-visible, .ms-list button:hover, .ms-list button:focus-visible { border-color: var(--accent2); }
+.rm-list button.on { border-color: var(--accent2); box-shadow: 0 0 0 1px var(--accent2); } .rm-list b { display: block; margin: 8px 2px 1px; }
+
+.ms-list { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; } .ms-list button { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 12px; }
+.ms-list button.on { border-color: rgba(34, 211, 238, .55); } .ms-list .rm-pic { width: 96px; } .ms-list b { display: block; } .ms-list div > span { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 2px; }
+@media (max-width: 760px) { .ms-list { grid-template-columns: 1fr; } }
+.ms-stars { white-space: nowrap; } .ms-stars i { width: auto; height: auto; font-size: 16px; line-height: 1; color: var(--line2); } .ms-stars i.on { color: var(--warn); }
+.ms-card { padding: 11px 12px 10px; margin-bottom: 10px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line2); }
+.ms-card.won { border-color: rgba(52, 211, 153, .55); background: linear-gradient(var(--good-soft), var(--good-soft)), var(--bg2); } .ms-card.failed { border-color: rgba(251, 191, 36, .45); }
+.ms-top { display: flex; align-items: center; gap: 9px; } .ms-top b { flex: 1; min-width: 0; font-size: 14px; } .ms-no { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent2); font-weight: 700; font-size: 12px; flex: none; }
+.ms-card .ms-goal, .ms-card .ms-verdict { margin: 7px 0 8px; line-height: 1.5; color: var(--text2); } .ms-verdict, .ms-verdict b { color: var(--text); } .ms-card > .btn { margin: 0 0 9px; }
+.ms-ticks { list-style: none; margin: 0 0 9px; padding: 0; display: flex; flex-wrap: wrap; gap: 5px 14px; font-size: 12.5px; color: var(--muted); }
+.ms-ticks li { position: relative; padding-left: 21px; transition: color .2s; } .ms-ticks li::before { content: ""; position: absolute; left: 0; top: 1px; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid var(--line2); display: grid; place-items: center; font-size: 10px; font-weight: 800; line-height: 1; }
+.ms-ticks li.ok { color: var(--good); } .ms-ticks li.ok::before { content: "✓"; background: var(--good); border-color: var(--good); color: #06281c; } .ms-ticks li.no { color: var(--bad); } .ms-ticks li.no::before { content: "×"; background: var(--bad); border-color: var(--bad); color: #2b0808; }
+.ms-ticks em { margin-left: 6px; font-style: normal; color: var(--accent2); font-variant-numeric: tabular-nums; }
+.ms-hint { margin: 0 0 9px; padding: 8px 10px; border-radius: 8px; background: var(--surface2); color: var(--text2); line-height: 1.5; } .ms-hint .chip-b { display: block; margin-top: 7px; text-align: left; color: var(--text); }
+.ms-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; } .ms-acts .btn { padding: 0 9px; } .ms-acts .grow { width: 0; } .ms-acts [data-m="leave"], .ms-acts [data-m="tools"] { color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) { .ms-card.won .ms-stars i.on { animation: ms-pop .5s cubic-bezier(.3, 1.8, .5, 1) backwards; } .ms-card.won .ms-stars i.on + i.on { animation-delay: .18s; } @keyframes ms-pop { from { transform: scale(0) rotate(-60deg); } } }

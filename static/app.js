@@ -137,6 +137,8 @@ async function api(path, opts = {}) {
 }
 const post = (p, body = {}) => api(p, { method: "POST", body });
 const qs = (o) => new URLSearchParams(o).toString();
+/** The same as code_hash() in blocks_api.py: is the program on the robot still the one in the editor? */
+async function codeHash(text) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((x) => x.toString(16).padStart(2, "0")).join(""); }
 
 const S = {
   cfg: { boards: [], ui: {} }, connected: false, info: {}, board: null,
@@ -246,7 +248,7 @@ function modal({ icon: iconName = "info", iconClass = "", title, subtitle = "", 
     });
     const onKey = (e) => {
       if (e.key === "Escape" && dismissable) { e.preventDefault(); e.stopPropagation(); finish(null); }
-      if (e.key === "Enter" && !e.shiftKey && e.target.tagName !== "TEXTAREA" && back.contains(e.target) && e.target.tagName !== "BUTTON") {
+      if (e.key === "Enter" && !e.shiftKey && e.target.tagName !== "TEXTAREA" && back.contains(e.target) && !["BUTTON", "SUMMARY"].includes(e.target.tagName)) {
         const p = actions.find((a) => a.primary); if (p) { e.preventDefault(); p.el.click(); }
       }
     };
@@ -476,10 +478,11 @@ async function connectFlow(params, password, { trust = false, quiet = false } = 
     if (quiet && (d.need_trust || d.host_key_changed)) throw e;
     if (d.need_trust) {
       const ok = await modal({
-        icon: "lock", title: "Trust this board?", subtitle: "First time connecting to this board",
-        body: `<p>To protect you from impostors, the app remembers each board's identity. Check that this is your own board on your own network, then trust it.</p>
-               <div class="fp">${esc(d.algorithm)}<br>${esc(d.fingerprint)}</div><p class="muted small">You can check it on the board with: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p>`,
-        actions: [{ label: "Cancel", value: false }, { label: "Trust & connect", icon: "check", primary: true, value: true }],
+        icon: "lock", title: "Is this your own board, on your own network?", subtitle: "First time connecting to this board",
+        body: `<p>If yes, connect. The app remembers this board and warns you if another device ever pretends to be it.</p>
+               <details><summary class="muted small" style="cursor:pointer">Details</summary><div class="fp">${esc(d.algorithm)}<br>${esc(d.fingerprint)}</div>
+               <p class="muted small">This is the board's fingerprint. To compare it, run this on the board: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p></details>`,
+        actions: [{ label: "Cancel", value: false }, { label: "Yes, connect", icon: "check", primary: true, value: true }],
       });
       if (!ok) throw new Error("Connection cancelled.");
       return connectFlow(params, password, { trust: true });
@@ -532,24 +535,25 @@ function initHome() {
     } catch (err) { showFormErr(f, err.message); }
     finally { btn.disabled = false; btn.innerHTML = old; }
   };
-  $("#btnScan").onclick = startScan;
+  $("#btnScan").onclick = () => startScan();
 }
 function showFormErr(f, msg) { let e = $(".err", f); if (!e) { e = document.createElement("div"); e.className = "err"; e.style.cssText = "color:var(--bad);margin:0 0 10px;font-size:12.5px"; f.insertBefore(e, f.lastElementChild); } e.textContent = msg; }
 
-let scanning = false;
-async function startScan() {
+let scanning = false, scanAlone = false;
+/** alone: nobody asked for it (no board is saved yet), so it doesn't report trouble in pop-ups. */
+async function startScan(alone = false) {
   const btn = $("#btnScan");
   if (scanning) { await post("/api/scan/stop"); return; }
-  scanning = true; S.scanHosts.clear(); $("#scanResults").innerHTML = "";
+  scanning = true; scanAlone = alone === true; S.scanHosts.clear(); $("#scanResults").innerHTML = "";
   btn.querySelector("span").textContent = "Stop"; $("#scanProg").hidden = false; $("#scanProg div").style.width = "2%";
-  try { await post("/api/scan"); } catch (e) { scanning = false; toastErr(e); }
+  try { await post("/api/scan"); } catch (e) { scanning = false; btn.querySelector("span").textContent = "Scan network"; $("#scanProg").hidden = true; if (!scanAlone) toastErr(e); }
 }
 onEvent("scan_progress", (m) => { $("#scanProg div").style.width = Math.max(2, (100 * m.done) / m.total) + "%"; });
 onEvent("scan_host", (m) => { S.scanHosts.set(m.host.ip, m.host); renderScan(); });
 onEvent("scan_done", (m) => {
   scanning = false; $("#btnScan span").textContent = "Scan again"; $("#scanProg").hidden = true;
-  if (!m.count) $("#scanResults").innerHTML = `<div class="empty-state"><i>${icon("wifi")}</i><b>No SSH devices found</b>Check the cable/Wi-Fi and that the board finished booting (about a minute), then scan again.</div>`;
-  else { const od = [...S.scanHosts.values()].filter((h) => h.odroid).length; toast(`Scan finished`, `${m.count} device(s) with SSH${od ? `, ${od} look like an ODROID` : ""}.`, { type: "success" }); }
+  if (!m.count) $("#scanResults").innerHTML = `<div class="empty-state"><i>${icon("wifi")}</i><b>No boards found</b>Check the cable or Wi-Fi and that the board finished starting (about a minute), then scan again.</div>`;
+  else if (!scanAlone) { const od = [...S.scanHosts.values()].filter((h) => h.odroid).length; toast(`Scan finished`, `${m.count === 1 ? "1 device" : m.count + " devices"} you can connect to${od ? `, ${od} ${od === 1 ? "looks" : "look"} like an ODROID` : ""}.`, { type: "success" }); }
 });
 function renderScan() {
   const box = $("#scanResults"); box.innerHTML = "";
@@ -2158,7 +2162,7 @@ window.studioQuitInfo = () => (typeof BK !== "undefined" && BK.saveTimer && save
   hydrateIcons();
   initHome();
   connectEvents();
-  try { await loadConfig(); } catch (e) { toastErr(e); }
+  let configRead = false; try { await loadConfig(); configRead = true; } catch (e) { toastErr(e); }
   renderBoards();
   if (S.cfg.hint === "xcb_cursor") toast("Running in your web browser", "For the desktop window install one small library, then restart the app:\nsudo apt install libxcb-cursor0", { timeout: 0 });
   if (S.cfg.hint === "old_qt" && !store.get("oldQtHint", false)) {
@@ -2171,5 +2175,8 @@ window.studioQuitInfo = () => (typeof BK !== "undefined" && BK.saveTimer && save
     if (st.connected) { enterIDE(); return; }
   } catch (e) {}
   showScreen("home");
-  if (!S.cfg.boards.length) setTimeout(() => $("#btnScan").focus(), 50);
+  if (configRead && S.cfg.autoscan && !S.cfg.boards.length) {    // nothing saved yet: look for the board right away
+    const look = () => { if (!scanning && !$("#home").hidden) startScan(true); };
+    if (evWs?.readyState === 1) look(); else document.addEventListener("studio:events", look, { once: true });      // else the results get lost
+  }
 })();

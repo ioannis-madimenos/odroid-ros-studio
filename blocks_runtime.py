@@ -11,6 +11,7 @@ file. It runs on the robot's board (or on the laptop, in practice mode) and:
   * reports what it is doing to the app as JSON lines on stdout (prefix 0x1e).
 
     python3 program.py [--sim] [--service]      run a block program
+        --world FILE   the practice room             --robot FILE   the robot's profile (else robot.json next to this file)
     python3 blocks_runtime.py --probe [json]    print what is connected, as JSON
 """
 from __future__ import annotations
@@ -54,7 +55,22 @@ def emit(kind, **data):
             sys.stdout.write(line)
             sys.stdout.flush()
         except (OSError, ValueError):
-            stopping.set()
+            end("closed")
+
+
+def _log_file(message):
+    """A program that started with the robot has no app: its words go into a file. A full disk must never keep it from stopping."""
+    if SERVICE:
+        try:
+            print(message, flush=True)
+        except (OSError, ValueError):
+            pass
+
+
+def note(message, level="warn"):
+    """A line in the app's log and in the log file."""
+    emit("log", text=message, level=level)
+    _log_file(message)
 
 
 class StopProgram(BaseException):
@@ -66,11 +82,21 @@ class BlockError(Exception):
 
 
 stopping = threading.Event()
+_why = []                        # why the program ends; the first reason counts
+
+
+def end(reason):
+    """done, stop (the Stop button), block ("stop the program"), error, killed, closed (the app is gone) or link (it went quiet)."""
+    _why.append(reason)
+    stopping.set()
+
+
 _here = threading.local()        # block currently executed by this thread
 _active = {}                     # thread id -> block id (for highlighting)
 _live = {}                       # values shown in the app: label -> (value, unit)
 _changed_live = set()
 START = time.monotonic()
+_began = [START]                 # when the program really started, set by run()
 
 
 def at(block_id):
@@ -321,11 +347,12 @@ class _Stack:
 
 def report_error(exc, message):
     emit("error", block=getattr(_here, "block", None), message=message)
+    end("error")
+    _log_file(message)
     if not isinstance(exc, BlockError):
         import traceback
         sys.stderr.write(traceback.format_exc())
         sys.stderr.flush()
-    stopping.set()
 
 
 def when_started(fn):
@@ -381,16 +408,20 @@ def when_true(condition):
     return deco
 
 
+def _message_key(name):
+    return text(name).strip().lower()                            # "Go" and "go" are the same message
+
+
 def when_message(name):
     def deco(fn):
-        _messages[name].append(_Stack(fn))
+        _messages[_message_key(name)].append(_Stack(fn))
         return fn
     return deco
 
 
 def send_message(name):
     emit("log", text=f"message: {name}", level="msg")
-    for s in _messages[text(name)]:
+    for s in _messages[_message_key(name)]:
         s.fire()
 
 
@@ -398,9 +429,7 @@ def send_message(name):
 # Showing things
 # --------------------------------------------------------------------------
 def say(x):
-    emit("log", text=text(x), level="say")
-    if SERVICE:
-        print(text(x), flush=True)
+    note(text(x), "say")
 
 
 def show_value(name, x):
@@ -443,6 +472,9 @@ def data_dir():
     return d
 
 
+_told_file = set()
+
+
 def save_data(name, x):
     safe = re.sub(r"[^\w-]+", "_", text(name)) or "data"
     path = os.path.join(data_dir(), safe + ".csv")
@@ -452,6 +484,9 @@ def save_data(name, x):
         if new:
             w.writerow(["time", "value"])
         w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), text(x)])
+    if path not in _told_file:
+        _told_file.add(path)
+        note(f"Saving to blocks_data/{safe}.csv in your home folder on {'this computer' if SIM else 'the robot'}.", "msg")
 
 
 # controls on the app's screen -------------------------------------------------
@@ -469,60 +504,113 @@ def screen_slider(name):
 
 
 # --------------------------------------------------------------------------
-# Practice world: a robot in a 4 x 3 m room
+# Practice world: a robot in a room (cm and degrees; y points down, 0 degrees is to the right, turning left counts up)
 # --------------------------------------------------------------------------
+LIVING = {"v": 1, "id": "living", "name": "Living room", "w": 400, "h": 300, "start": [60, 135, 0],      # = WORLDS.living in static/worlds.js
+          "boxes": [[130, 45, 42, 38], [270, 150, 40, 70], [90, 200, 60, 35]],
+          "balls": {"red": [345, 60], "green": [40, 270], "blue": [215, 205], "yellow": [105, 30], "orange": [245, 105], "purple": [150, 190]},
+          "zones": []}
+
+
+def _finite(values, n):
+    """n plain numbers, or ValueError."""
+    out = [float(x) for x in values if not isinstance(x, (bool, str))]
+    if len(out) != n or not all(math.isfinite(x) for x in out):
+        raise ValueError(f"{n} numbers expected")
+    return out
+
+
 class SimWorld:
-    W, H, R = 400.0, 300.0, 11.0
-    BOXES = [(130, 45, 42, 38), (270, 150, 40, 70), (90, 200, 60, 35)]     # x, y, w, h (cm)
-    BALLS = {"red": (345, 60), "green": (40, 270), "blue": (215, 255), "yellow": (200, 30), "orange": (330, 265)}
+    R = 11.0
 
-    def __init__(self):
-        self.x, self.y, self.th = 60.0, 135.0, 0.0
-        self.bumped = False
+    def __init__(self, data=None):
+        try:
+            self._load(LIVING if data is None else data)
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            note("The practice room could not be read, so this is the living room.")
+            self._load(LIVING)
+        self.bumped, self.hits = False, []           # hits: bumps that still have to be reported
 
-    def _blocked(self, x, y):
+    def _load(self, d):
+        self.W, self.H = _finite((d["w"], d["h"]), 2)
+        if not (100 <= self.W <= 1000 and 100 <= self.H <= 1000):
+            raise ValueError("size")
+        self.id, self.name = str(d.get("id") or ""), str(d.get("name") or "")
+        self.boxes = [_finite(b, 4) for b in d.get("boxes") or []]
+        self.balls = {str(c): _finite(p, 2) for c, p in (d.get("balls") or {}).items()}
+        self.zones = [dict(z) for z in d.get("zones") or []]              # painted on the floor: nothing to bump into
+        self.fakes = {str(q): x for q, x in (d.get("fakes") or {}).items() if isinstance(x, (int, float, str))}
+        real = d.get("real") or {}                   # imitates a robot that is faster or slower than it thinks
+        self.k_lin, self.k_ang = _finite((real.get("lin", 1), real.get("ang", 1)), 2)
+        x, y, deg = _finite((list(d["start"]) + [0])[:3], 3)
+        self.x, self.y = self._free_near(x, y)
+        self.th = math.radians(deg) % (2 * math.pi)
+        self.start = [self.x, self.y, deg]
+
+    def _free_near(self, x, y):
+        x, y = self._inside(x, y)
+        if not self._blocked(x, y):
+            return x, y
+        spots = [(i, j) for i in range(15, int(self.W - 14), 5) for j in range(15, int(self.H - 14), 5) if not self._blocked(i, j)]
+        return min(spots, key=lambda p: math.hypot(p[0] - x, p[1] - y), default=(x, y))
+
+    def _inside(self, x, y, margin=R):
+        return min(max(x, margin), self.W - margin), min(max(y, margin), self.H - margin)
+
+    def _blocked(self, x, y, boxes=None):
         r = self.R
         if not (r <= x <= self.W - r and r <= y <= self.H - r):
             return True
-        return any(bx - r < x < bx + w + r and by - r < y < by + h + r for bx, by, w, h in self.BOXES)
+        return any(bx - r < x < bx + w + r and by - r < y < by + h + r for bx, by, w, h in (self.boxes if boxes is None else boxes))
 
     def step(self, lin, ang, dt):
+        """Move for dt seconds. Returns the cm driven."""
         self.th = (self.th + ang * dt) % (2 * math.pi)
         d = lin * 100 * dt
-        nx, ny = self.x + math.cos(self.th) * d, self.y - math.sin(self.th) * d
-        hit = d != 0 and self._blocked(nx, ny)
+        hit = d != 0 and abs(d) > self._way(0 if d > 0 else 180, self.R) + 1e-7       # just touching is not a bump
         if hit and not self.bumped:
-            emit("log", text="Bump! The practice robot hit something.", level="warn")
+            self.hits.append({"x": round(self.x, 1), "y": round(self.y, 1), "blocks": sorted(set(_active.values()))})
         self.bumped = hit
-        if not hit:
-            self.x, self.y = nx, ny
+        if hit:
+            return 0.0
+        self.x, self.y = self.x + math.cos(self.th) * d, self.y - math.sin(self.th) * d
+        return abs(d)
 
-    def ray(self, deg):
-        """Distance in cm from the robot's edge in a direction (0 = front, 90 = left)."""
+    def _way(self, deg, grow=0.0):
+        """How far a thin line from the robot's middle gets. With grow = R: how far the robot itself can drive that way."""
         a = self.th + math.radians(deg)
         dx, dy = math.cos(a), -math.sin(a)
         best = 1e9
-        for edge, p, d in ((0, self.x, dx), (self.W, self.x, dx), (0, self.y, dy), (self.H, self.y, dy)):
-            if d and (edge - p) / d > 0:
-                best = min(best, (edge - p) / d)
-        for bx, by, w, h in self.BOXES:
+        for p, d, size in ((self.x, dx, self.W), (self.y, dy, self.H)):
+            if abs(d) > 1e-9:
+                best = min(best, max(0.0, ((size - grow if d > 0 else grow) - p) / d))
+        for bx, by, w, h in self.boxes:
             t0, t1 = -1e9, 1e9
-            for p, d, lo, hi in ((self.x, dx, bx, bx + w), (self.y, dy, by, by + h)):
+            for p, d, lo, hi in ((self.x, dx, bx - grow, bx + w + grow), (self.y, dy, by - grow, by + h + grow)):
                 if abs(d) < 1e-9:
-                    if not lo <= p <= hi:
+                    if not lo < p < hi:
                         t0 = 1e9
                 else:
                     a0, a1 = sorted(((lo - p) / d, (hi - p) / d))
                     t0, t1 = max(t0, a0), min(t1, a1)
-            if 0 < t0 <= t1:
-                best = min(best, t0)
-        return max(0.0, best - self.R)
+            if t0 <= t1 and t1 > 1e-6:               # touching it and driving away is free
+                best = min(best, max(0.0, t0))
+        return best
+
+    def ray(self, deg):
+        """Distance in cm from the robot's edge in a direction (0 = front, 90 = left)."""
+        return max(0.0, self._way(deg) - self.R)
+
+    def front(self, back=False):
+        """What a distance sensor sees: the nearest thing in a cone, and never more than the way the robot can really drive."""
+        mid = 180 if back else 0
+        return min(self._way(mid, self.R), *(self.ray(mid + a) for a in range(-16, 17, 4)))
 
     def ball(self, color):
         """(position -100..100, size %) of a coloured ball in the practice camera, or None."""
-        if color not in self.BALLS:
+        if color not in self.balls:
             return None
-        bx, by = self.BALLS[color]
+        bx, by = self.balls[color]
         dist = math.hypot(bx - self.x, by - self.y)
         ang = math.degrees(math.atan2(-(by - self.y), bx - self.x) - self.th)
         ang = (ang + 180) % 360 - 180
@@ -530,8 +618,45 @@ class SimWorld:
             return None
         return -ang / 32 * 100, min(100.0, 900 / max(dist, 9))
 
+    def place(self, what, x, y, deg=None):
+        """Put the robot, "ball:red" or "box:0" somewhere else, as far as that is possible."""
+        x, y = _finite((x, y), 2)
+        kind, _, which = str(what).partition(":")
+        if kind == "robot":
+            x, y = self._inside(x, y)
+            if not self._blocked(x, y):
+                self.th = self.th if deg is None else math.radians(_finite((deg,), 1)[0]) % (2 * math.pi)
+                self.x, self.y, self.bumped = x, y, False
+        elif kind == "ball" and which in self.balls:
+            self.balls = {**self.balls, which: list(self._inside(x, y, 0))}
+        elif kind == "box" and which.isdigit() and int(which) < len(self.boxes):
+            _x, _y, w, h = self.boxes[int(which)]
+            box = [max(0.0, min(x, self.W - w)), max(0.0, min(y, self.H - h)), w, h]
+            if not self._blocked(self.x, self.y, [box]):         # never on top of the robot: it could not get out
+                self.boxes = [box if i == int(which) else b for i, b in enumerate(self.boxes)]
 
-world = SimWorld() if SIM else None
+
+def _file_arg(flag):
+    """The JSON file named after a flag on the command line, or None without that flag. ValueError when it can't be read."""
+    if flag not in sys.argv:
+        return None
+    try:
+        with open(sys.argv[sys.argv.index(flag) + 1], encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, IndexError) as e:
+        raise ValueError(str(e)) from None
+
+
+def _practice_world():
+    try:
+        return SimWorld(_file_arg("--world"))
+    except ValueError:
+        return SimWorld({"w": 0})                    # says so and takes the living room
+
+
+world = _practice_world() if SIM else None
+if SIM:
+    _fake.update(world.fakes)
 
 
 # --------------------------------------------------------------------------
@@ -561,8 +686,9 @@ def find_pins():
             for i in range(lines):
                 li = bytearray(struct.pack("II32s32s", i, 0, b"", b""))
                 fcntl.ioctl(fd, _LINEINFO, li)
-                _o, flags, name, _c = struct.unpack("II32s32s", bytes(li))
-                names[i] = (name.split(b"\0")[0].decode(), bool(flags & 1))
+                _o, flags, name, who = struct.unpack("II32s32s", bytes(li))
+                ours = who.split(b"\0")[0] in (b"blocks", b"echo")      # the program that started by itself: it ends before another one runs
+                names[i] = (name.split(b"\0")[0].decode(), bool(flags & 1) and not ours)
             for i, (name, used) in names.items():
                 m = re.fullmatch(r"(?:PIN_?|GPIO)(\d+)", name)
                 if m:
@@ -788,48 +914,96 @@ def servo_slowly(target, angle, seconds):
         wait(num(seconds) / steps)
 
 
+_echo_rose = {}                  # echo pin -> when an echo began that did not end yet
+_ping_lock = threading.Lock()
+
+
+def _echo_line(echo):
+    """(pin, file) that reports when the echo pin changes, with the kernel's exact time stamps."""
+    pin, where = pins._where(echo)
+    if pin in pins.open:
+        os.close(pins.open.pop(pin)[1])
+    chip = os.open(where["chip"], os.O_RDWR | os.O_CLOEXEC)
+    req = bytearray(struct.pack("III32si", where["line"], 1, 3, b"echo", 0))
+    try:
+        fcntl.ioctl(chip, _LINEEVENT, req)
+    except OSError as e:
+        raise BlockError(f"Pin {pin} is in use by something else ({e.strerror}).") from None
+    finally:
+        os.close(chip)
+    return pin, struct.unpack_from("i", req, 44)[0]
+
+
+def _line_high(fd):
+    data = bytearray(64)
+    fcntl.ioctl(fd, _GETVAL, data)
+    return bool(data[0])
+
+
+def ping(trig, echo):
+    """One measurement of an HC-SR04 style sensor: ("ok", cm), ("far", None) = open space, or ("dead", None) = it doesn't answer."""
+    with _ping_lock:                                 # one at a time: they would hear each other
+        with pins.lock:                              # not while waiting for the echo: the motors use the pins too
+            pins.write(trig, False)
+            pin, fd = _echo_line(echo)
+        try:
+            time.sleep(0.002)
+            if _line_high(fd):                       # cheap sensors hold the line for up to 0.2 s when nothing came back
+                return ("far" if time.monotonic() - _echo_rose.get(pin, -1e9) < 0.3 else "dead"), None
+            _echo_rose.pop(pin, None)
+            with pins.lock:
+                tp = int(num(trig))
+                pins._raw(tp, 1)
+                stop = time.perf_counter() + 0.00001
+                while time.perf_counter() < stop:
+                    pass
+                pins._raw(tp, 0)
+            rise, until = None, time.monotonic() + 0.06
+            while time.monotonic() < until:
+                if select.select([fd], [], [], 0.05)[0]:
+                    stamp, kind = struct.unpack_from("QI", os.read(fd, 16))
+                    if kind == 1:
+                        rise = stamp
+                        _echo_rose[pin] = time.monotonic()
+                    elif rise is not None:
+                        _echo_rose.pop(pin, None)
+                        cm = (stamp - rise) / 1e9 * 34300 / 2
+                        if cm < 1.5:                             # a spark from the motors, not an echo: keep listening
+                            rise = None
+                            continue
+                        return ("ok", cm) if cm < 450 else ("far", None)
+            return ("dead" if rise is None else "far"), None
+        finally:
+            os.close(fd)
+
+
 def ultrasonic(trig, echo):
     """HC-SR04 style sensor. Uses the kernel's edge timestamps, so it is accurate even in Python."""
     if SIM:
         d = _sim_value("distance")
     else:
-        with pins.lock:
-            pins.write(trig, False)
-            pin, where = pins._where(echo)
-            if pin in pins.open:
-                os.close(pins.open.pop(pin)[1])
-            chip = os.open(where["chip"], os.O_RDWR | os.O_CLOEXEC)
-            req = bytearray(struct.pack("III32si", where["line"], 1, 3, b"echo", 0))
-            try:
-                fcntl.ioctl(chip, _LINEEVENT, req)
-            finally:
-                os.close(chip)
-            fd = struct.unpack_from("i", req, 44)[0]
-            try:
-                time.sleep(0.002)
-                tp = int(num(trig))
-                pins._raw(tp, 1)
-                end = time.perf_counter() + 0.00001
-                while time.perf_counter() < end:
-                    pass
-                pins._raw(tp, 0)
-                rise = d = None
-                until = time.monotonic() + 0.06
-                while time.monotonic() < until and d is None:
-                    if select.select([fd], [], [], 0.05)[0]:
-                        raw = os.read(fd, 16)
-                        stamp, kind = struct.unpack_from("QI", raw)
-                        if kind == 1:
-                            rise = stamp
-                        elif rise:
-                            d = (stamp - rise) / 1e9 * 34300 / 2
-            finally:
-                os.close(fd)
-            if d is not None and not 1.5 < d < 450:
-                d = None
+        d = ping(trig, echo)[1]
         time.sleep(0.02)
     show_live("distance", d, "cm")
     return d
+
+
+_ultra, _ultra_read, _ultra_missed, _ultra_lock = {}, {}, {}, threading.Lock()      # by source id; _ultra: when it last answered
+
+
+def _ultra_distance(source):
+    """The robot's own ultrasonic sensor: a new measurement at most every 60 ms, whoever asks."""
+    with _ultra_lock:
+        t, d = _ultra_read.get(source, (-1e9, None))
+        if time.monotonic() - t > 0.06:
+            state, d = ping(*source.split(":")[1:3])
+            t = time.monotonic()
+            _ultra_read[source] = t, d
+            if state == "dead":
+                _ultra_missed[source] = _ultra_missed.get(source, 0) + 1
+            else:
+                _ultra[source], _ultra_missed[source] = t, 0
+        return d
 
 
 def analog(source):
@@ -1292,6 +1466,8 @@ class Ros:
         self.lock = threading.RLock()
         self.latest, self.subs, self.pubs = {}, {}, {}
         self.stamped = None
+        self.topic = "/cmd_vel"              # the profile of the robot can name another one
+        self.heard, self.looked, self.alone = False, 0.0, None       # does a driver listen there?
 
     def start(self):
         with self.lock:
@@ -1368,21 +1544,43 @@ class Ros:
             m.data = text(value) if kind is str else bool(num(value)) if kind is bool else kind(num(value))
         self.pubs[topic].publish(m)
 
+    def wait_for_driver(self, seconds):
+        """A program that starts with the robot can be quicker than the robot's driver: wait here, before anything is timed."""
+        end_, told = time.monotonic() + seconds, False
+        while not self.node.get_subscriptions_info_by_topic(self.topic) and time.monotonic() < end_:
+            if not told:
+                told = True
+                note(f"Waiting for the robot's driver on {self.topic}.")
+            wait(0.5)
+
+    def drive_topics(self):
+        """The topics on which somebody waits for drive commands."""
+        return [name for name, types in sorted(self.node.get_topic_names_and_types())
+                if any(t.endswith(("/Twist", "/TwistStamped")) for t in types) and self.node.get_subscriptions_info_by_topic(name)]
+
     def twist(self, lin, ang):
         if not self.start():
             return
         from geometry_msgs.msg import Twist, TwistStamped
         with self.lock:
-            if self.stamped is None:                             # newer robots want the version with a time stamp
-                listeners = self.node.get_subscriptions_info_by_topic("/cmd_vel")
-                if listeners:
+            now = time.monotonic()
+            if self.stamped is None or now - self.looked > 0.5:
+                listeners, self.looked = self.node.get_subscriptions_info_by_topic(self.topic), now
+                self.heard = bool(listeners)
+                if listeners and self.stamped is None:           # newer robots want the version with a time stamp
                     self.stamped = any(x.topic_type.endswith("/TwistStamped") for x in listeners)
-                else:
-                    return                                       # nobody listens yet: Robot.loop calls again in 50 ms
+            if self.heard or not (lin or ang):
+                self.alone = None
+            elif self.alone is None:
+                self.alone = now
+            elif now - self.alone > 4:                           # a driver that starts later must not make the robot jump off
+                raise BlockError(f"Nothing listens for drive commands on {self.topic}. Start the robot's driver first (Advanced, Packages).")
+            if self.stamped is None:
+                return                                           # nobody listens yet: Robot.loop calls again in 50 ms
             kind = TwistStamped if self.stamped else Twist
-            key = "/cmd_vel " + kind.__name__
+            key = f"{self.topic} {kind.__name__}"
             if key not in self.pubs:
-                self.pubs[key] = self.node.create_publisher(kind, "/cmd_vel", 10)
+                self.pubs[key] = self.node.create_publisher(kind, self.topic, 10)
         m = kind()
         t = m
         if self.stamped:
@@ -1647,10 +1845,13 @@ def lidar_scan(source="auto"):
 LIDAR_DIRS = {"front": (0, 25), "left": (90, 30), "right": (270, 30), "back": (180, 30), "any side": (0, 180)}
 
 
-def lidar(direction, source="auto"):
+def _lidar_near(direction, source="auto"):
     mid, half = LIDAR_DIRS[direction]
-    near = [d for a, d in lidar_scan(source).items() if abs((a - mid + 180) % 360 - 180) <= half]
-    d = min(near) if near else None
+    return min((d for a, d in lidar_scan(source).items() if abs((a - mid + 180) % 360 - 180) <= half), default=None)
+
+
+def lidar(direction, source="auto"):
+    d = _lidar_near(direction, source)
     show_live(f"laser {direction}", d, "cm")
     return d
 
@@ -1716,7 +1917,7 @@ def _sim_value(q):
         return _fake[q]
     t = time.monotonic() - START
     if q == "distance":
-        return round(world.ray(0), 1)
+        return round(world.front(), 1)
     if q == "heading":
         return round((90 - math.degrees(world.th)) % 360, 1)
     if q == "turn_rate":
@@ -1760,7 +1961,29 @@ def _read_source(q, source):
         return num(raw) / 1000 if raw else None
     if kind == "lidar":
         return lidar("front", source.replace("lidar:", "", 1))
+    if kind == "ultra":
+        return _ultra_distance(source)
     return None
+
+
+def _chosen_front():
+    p = profile() or {}
+    front = p.get("front", "auto")
+    return "ultra:{trig}:{echo}".format(**p["ultra"]) if front.startswith("ultra:") and p.get("ultra") else front
+
+
+def front_source():
+    """The sensor that looks ahead, as an id from sources.distance ("lidar:…" for a laser), or None when there is none.
+    Everything that drives by distance asks here, so it can never watch one sensor and trust another."""
+    inv, chosen = inventory(), _chosen_front()
+    lasers, others = [s["id"] for s in inv["lidars"]], [s["id"] for s in inv["sources"].get("distance") or []]
+    if chosen == "auto":
+        return "lidar:" + lasers[0] if lasers else others[0] if others else None
+    if chosen in lasers:
+        return "lidar:" + chosen
+    if chosen in others:
+        return chosen
+    raise BlockError("The front distance sensor you chose for this robot isn't connected. Plug it in, or choose another one under Devices, My robot.")
 
 
 def sense(q, source="auto"):
@@ -1774,7 +1997,7 @@ def sense(q, source="auto"):
             options = inventory()["sources"].get(q)
             if not options:
                 raise BlockError(f"No sensor for {label} is connected. Plug one in, or switch to Practice to try the program without it.")
-            source = options[0]["id"]
+            source = front_source() if q == "distance" and _chosen_front() != "auto" else options[0]["id"]
         x = _read_source(q, source)
     if isinstance(x, float) and not math.isfinite(x):            # ROS says "not measured" with NaN
         x = None
@@ -2035,43 +2258,126 @@ def _stale():
     return mine is not None and mine != _cancel[0]
 
 
+class Brake:
+    """Watches what is in front and holds the robot back in time. It only ever takes forward speed away; it never moves the robot
+    and never changes what the program asked for."""
+
+    def __init__(self):
+        self.cm, self.ready = 0.0, threading.Event()
+        self.seen, self.heard, self.patience = (None, -1e9), -1e9, 1.0      # (distance, when), last living answer, how long to wait for one
+        self.held, self.times = (-1e9, "", None), 0                         # last time it held the robot back: (when, why, distance)
+
+    def allows(self, lin):
+        """The forward speed that is safe now. Until the sensor answered for the first time that is none."""
+        if lin <= 0 or not self.cm:
+            return lin
+        t, (d, when) = time.monotonic(), self.seen
+        if t - self.heard > self.patience:
+            why = "blind"
+        elif d is not None and d < self.cm + lin * 100 * max(0.35, 0.2 + t - when):      # further ahead when the picture is old
+            why = "near"
+        else:
+            return lin
+        self.held, self.times = (t, why, d), self.times + 1
+        return 0.0
+
+    def watch(self):
+        """Its own thread. It also does the talking, because printing can hang when the connection is gone: Robot.loop must not wait for that."""
+        try:
+            source = None if SIM else front_source()
+        except BlockError as e:
+            return report_error(e, str(e))
+        except Exception as e:                                   # noqa: BLE001
+            return report_error(e, f"I can't look for the front sensor: {e}")
+        if not SIM and not source:                               # nothing that could look ahead
+            self.cm = 0.0
+            return self.ready.set()
+        self.patience = 1.0 if SIM else max(1.0, _patience(source))
+        on, said, moved, before = False, None, 0.0, time.monotonic()
+        while not stopping.is_set():
+            try:
+                d, heard = _front_now(source), time.monotonic() if SIM else _answered(source)
+                if heard > self.heard:
+                    self.seen, self.heard = (d, heard), heard
+            except Exception:                                    # noqa: BLE001   no answer: allows() counts the time
+                pass
+            self.ready.set()
+            t, (when, why, d) = time.monotonic(), self.held
+            if (t - when < 0.3) != on:
+                on = not on
+                emit("brake", on=on, d=round(d, 1) if on and why == "near" else None, why=why if on else "")
+            if on:
+                moved = 0.0
+                if said != why:
+                    said = why
+                    note(f"I braked: something is {round(d)} cm in front of me." if why == "near" else
+                         "The front sensor doesn't answer, so I don't drive forward. You can switch braking off under My robot.")
+            elif robot.now != (0.0, 0.0):
+                moved += t - before
+                if moved > 0.5:                                  # it got away from there: the next stop is news again
+                    said = None
+            before = t
+            stopping.wait(0.08)
+
+
+brake = Brake()
+
+
+def brake_before(cm):
+    """Written by the app in front of run() for programs that drive without looking at the distance themselves."""
+    brake.cm = max(0.0, float(num(cm)))
+
+
 class Robot:
-    """Wheels. Sends /cmd_vel for ROS robots and/or switches motor-driver pins directly."""
+    """Wheels. Sends drive commands to a ROS robot and/or switches motor-driver pins directly."""
 
     def __init__(self):
         self.top_lin, self.top_ang = 0.4, 1.8       # m/s and rad/s at 100 %
         self.goal, self.now = (0.0, 0.0), (0.0, 0.0)
         self.motors, self.used, self.dist = None, False, 0.0
+        self.kind, self.told_speed = "", False      # how the profile says it moves; a "top speed" block was used
+        self.wires = threading.RLock()              # the motors can't be exchanged while they are being switched
+        self.jogging, self.jog, self.direct = False, (0, 1, -1e9, -1e9), None       # wheel test: (motor, direction, pressed, last heard)
+        self.at, self.due, self.mark = time.monotonic(), None, None                 # practice: see advance() and timed()
 
     def loop(self):
         last, sent_stop, n = time.monotonic(), False, 0
         if SIM:
-            emit("world", w=world.W, h=world.H, r=world.R, boxes=world.BOXES, balls=world.BALLS)
+            self.at = last
+            tell_world()
         while not stopping.is_set():
             stopping.wait(0.05)
             t = time.monotonic()
             dt, last = min(0.2, t - last), t
-            self.now = (0.0, 0.0) if link_quiet(2) else self.goal          # connection hiccup: stand still
-            lin, ang = self.now
-            self.dist += abs(lin) * dt * 100
             if SIM:
-                world.step(lin, ang, dt)
+                with _goal_lock:
+                    self.advance()
                 n += 1
-                if n % 2 == 0:
-                    emit("robot", x=round(world.x, 1), y=round(world.y, 1), th=round(world.th, 3), d=round(world.ray(0), 1))
-            elif self.used and (lin or ang or not sent_stop):
-                try:
-                    self.output(lin, ang)
-                except Exception as e:                           # noqa: BLE001
-                    self.goal = (0.0, 0.0)
-                    return report_error(e, str(e) if isinstance(e, BlockError) else f"The motors can't be controlled: {e}")
-                sent_stop = not (lin or ang)
+                tell_robot(pose=n % 2 == 0)
+                continue
+            lin, ang = self.goal
+            self.now = lin, ang = (0.0, 0.0) if link_quiet(2) else (brake.allows(lin), ang)     # connection hiccup: stand still
+            self.dist += abs(lin) * dt * 100
+            with self.wires:
+                self.direct = self.jogged() if self.jogging else None
+                moving = lin or ang or any(self.direct or ())
+                if self.used and (moving or not sent_stop):
+                    try:
+                        self.output(lin, ang)
+                    except Exception as e:                       # noqa: BLE001
+                        self.goal = (0.0, 0.0)
+                        return report_error(e, str(e) if isinstance(e, BlockError) else f"The motors can't be controlled: {e}")
+                    sent_stop = not moving
 
     def output(self, lin, ang):
         if self.motors:
             fwd, turn = lin / self.top_lin, ang / self.top_ang
             big = max(1.0, abs(fwd) + abs(turn))
-            for (a, b, en), s in zip(self.motors, ((fwd - turn) / big, (fwd + turn) / big)):
+            sides, direct = ((fwd - turn) / big, (fwd + turn) / big), None if stopping.is_set() else self.direct
+            for (a, b, en), s in zip(self.motors, direct or sides):
+                if not en and not stopping.is_set():             # no speed pin: pulse the direction pins instead
+                    pins.pulse(a, max(0.0, s) * 0.01, 0.01), pins.pulse(b, max(0.0, -s) * 0.01, 0.01)
+                    continue
                 pins.write(a, s > 0), pins.write(b, s < 0)
                 if en:
                     pins.pulse(en, abs(s) * 0.01, 0.01)
@@ -2081,19 +2387,111 @@ class Robot:
     def ready(self):
         if self.used or SIM:
             return
+        begun = time.monotonic()
+        if not self.motors and self.kind == "none":
+            raise BlockError("You told me this robot has no wheels. Change it under Devices, My robot.")
         if not self.motors and not ros.start():
-            raise BlockError("I don't know how to drive yet: add the block “my robot's motors are on pins …”, or install ROS 2 for a ROS robot.")
-        for m in self.motors or []:                              # a wrong pin is reported before anything moves
-            for p in m:
-                if p:
-                    pins.write(p, False)
-        self.used = True
+            raise BlockError("I don't know how to drive yet: tell me about the wheels under Devices, My robot, or add the block "
+                             "“my robot's motors are on pins …”. A ROS robot needs ROS 2.")
+        if SERVICE and not self.motors:
+            ros.wait_for_driver(180)
+        limits = _here.__dict__.get("limits") or []              # "for 20 seconds" begins when the robot can drive
+        limits[:] = [x + time.monotonic() - begun for x in limits]
+        with self.wires:
+            for m in self.motors or []:                          # a wrong pin is reported before anything moves
+                for p in m:
+                    if p:
+                        pins.write(p, False)
+            self.used = True
+
+    def rewire(self, motors):
+        """The motors are on these pins from now on. Those that were used until now stop first."""
+        with self.wires:
+            if self.used and motors != self.motors and not SIM:
+                with _goal_lock:
+                    self.goal = (0.0, 0.0)
+                self.output(0.0, 0.0)
+                for p in {p for m in self.motors or [] for p in m if p}:
+                    set_pin(p, False)                            # also ends its pulses
+                self.used = False
+            self.motors = motors
+
+    # The wheel test: one wheel turns slowly while a button on the screen is held -----------------------
+    def press(self, motor, way):
+        t = time.monotonic()
+        m, w, since, last = self.jog
+        self.jog = (motor, way, since if (m, w) == (motor, way) and t - last < 0.35 else t, t)
+
+    def jogged(self):
+        """(left, right) from -1 to 1. Let go, silence, or 3 s of holding: off."""
+        motor, way, since, last = self.jog
+        t = time.monotonic()
+        s = 0.0 if link_quiet(2) or t - last > 0.35 or t - since > 3 else 0.4 * way
+        return (0.0, s) if motor else (s, 0.0)
+
+    def end_jog(self):
+        with self.wires:
+            self.jogging, self.direct = False, None
+            if self.used:
+                for a, b, en in self.motors or []:
+                    for p in (a, b) if not en else ():
+                        set_pin(p, False)                        # also ends its pulses
+                self.output(0.0, 0.0)
+
+    # Practice: the pretend robot is moved to where it is now before its speed changes, so every move is exact ----
+    def advance(self):
+        """Needs _goal_lock."""
+        t = time.monotonic()
+        dt = min(0.2, max(0.0, (t if self.due is None else min(t, self.due)) - self.at))
+        self.at = t
+        (lin, ang), wanted = self.goal, self.goal[0]
+        lin = brake.allows(lin)
+        self.now = (lin, ang)
+        if world.k_lin != 1 or world.k_ang != 1:                 # percent of what this pretend robot can really do
+            lin, ang = lin / self.top_lin * 0.4 * world.k_lin, ang / self.top_ang * 1.8 * world.k_ang
+        self.dist += world.step(lin, ang, dt)
+        if world.bumped or self.now[0] != wanted:                # not where it was meant to be: timed() must not put it there
+            self.mark = None
+
+    def changing(self, mark=None):
+        """Practice, with _goal_lock: something else moves the robot from here on."""
+        self.advance()
+        self.due, self.mark = None, mark
+
+    def timed(self, seconds):
+        """Practice: the move that set() just began ends after exactly this time, however busy the computer is."""
+        with _goal_lock:
+            mark = _here.mark
+            if self.mark is not mark or _here.wheels != _cancel[0]:                 # another stack was quicker
+                return None
+            self.due = mark[0] + seconds
+            return mark
+
+    def arrive(self, mark, seconds):
+        """Practice: the time is over. If nothing came between, the robot stands exactly where it should."""
+        with _goal_lock:
+            self.advance()
+            if not mark or self.mark is not mark or getattr(_here, "wheels", None) != _cancel[0] or (world.k_lin, world.k_ang) != (1, 1):
+                return
+            (lin, ang), (_t, x, y, th, dist) = self.goal, mark
+            cm, turn = lin * 100 * seconds, ang * seconds
+            if cm and turn:
+                return
+            x, y, th = x + math.cos(th) * cm, y - math.sin(th) * cm, (th + turn) % (2 * math.pi)
+            off = abs((world.th - th + math.pi) % (2 * math.pi) - math.pi)
+            if (math.hypot(world.x - x, world.y - y) < max(6.0, abs(lin) * 30) and off < max(math.radians(9), abs(ang) * 0.3)
+                    and not world._blocked(x, y)):
+                world.x, world.y, world.th, self.dist = x, y, th, dist + abs(cm)
+            self.goal = (0.0, 0.0)
 
     def set(self, lin, ang):
         self.ready()
         with _goal_lock:
             if _stale():
                 raise _Cancelled
+            if SIM:
+                self.changing()
+                self.mark = _here.mark = (self.at, world.x, world.y, world.th, self.dist)
             self.goal, _here.wheels = (float(lin), float(ang)), _cancel[0]
         _here.drove = bool(lin or ang)
         if _here.drove and getattr(_here, "since", None) is None:     # first move inside this "for"
@@ -2106,6 +2504,8 @@ class Robot:
         with _goal_lock:
             if _stale():                                         # another stack took over the wheels
                 return
+            if SIM:
+                self.changing()
             self.goal = (0.0, 0.0)
         if self.used or SIM:
             show_live("driving", "stopped", "")
@@ -2119,6 +2519,30 @@ class Robot:
                 _here.drove = False
 
 
+def tell_world():
+    emit("world", w=world.W, h=world.H, r=world.R, id=world.id, name=world.name, start=world.start, boxes=world.boxes, balls=world.balls,
+         zones=world.zones)
+
+
+def tell_robot(pose=True):
+    """Practice: where the robot is, and what it hit."""
+    while world.hits:
+        emit("log", text="Bump! The practice robot hit something.", level="warn")
+        emit("bump", **world.hits.pop(0))
+    if pose:
+        with _goal_lock:
+            x, y, th, d = world.x, world.y, world.th, world.front()
+        emit("robot", x=round(x, 1), y=round(y, 1), th=round(th, 3), d=round(d, 1), s=round(time.monotonic() - _began[0], 2))
+
+
+def _place(what):
+    """The user moved something in the practice room."""
+    with _goal_lock:
+        robot.changing()
+        world.place(*what)
+    tell_world()
+
+
 robot = Robot()
 DIRS = {"forward": (1, 0), "backward": (-1, 0), "left": (0, 1), "right": (0, -1), "forward-left": (1, 0.5), "forward-right": (1, -0.5)}
 
@@ -2130,18 +2554,26 @@ def drive(direction, speed):
 
 def drive_for(direction, speed, seconds):
     drive(direction, speed)
+    seconds = max(0.0, num(seconds))
+    mark = robot.timed(seconds) if SIM else None
     try:
         wait(seconds)
+        if SIM:
+            robot.arrive(mark, seconds)
     finally:
         robot.release()
 
 
 def drive_cm(direction, cm, speed):
-    """Uses the time a wheel turn takes; exact in practice mode, close enough on a real robot."""
+    """Counts the time the way takes: exact in practice mode, and on a real robot as good as its measured top speed."""
     s, cm = max(10, limit(speed, 0, 100)), num(cm)
     if cm < 0:                                                   # "forward -5 cm" is 5 cm backward
         direction = "backward" if direction == "forward" else "forward"
+    before, held = robot.dist, brake.times
     drive_for(direction, s, abs(cm) / (robot.top_lin * s))
+    got = robot.dist - before
+    if brake.times != held and got < abs(cm) - 1:
+        note(f"I got {round(got)} of {round(abs(cm))} cm.")
 
 
 def turn_deg(direction, degrees):
@@ -2149,7 +2581,9 @@ def turn_deg(direction, degrees):
     degrees = num(degrees)
     if degrees < 0:
         direction, degrees = ("right" if direction == "left" else "left"), -degrees
-    source = None if SIM else next((s["id"] for s in inventory()["sources"].get("turn_rate", [])), None)
+    if SIM:
+        return drive_for(direction, 45, math.radians(degrees) / (robot.top_ang * 0.45))
+    source = next((s["id"] for s in inventory()["sources"].get("turn_rate", [])), None)
     drive(direction, 45)
     try:
         if source:
@@ -2167,6 +2601,8 @@ def turn_deg(direction, degrees):
 
 def stop_driving():
     with _goal_lock:
+        if SIM:
+            robot.changing()
         _here.own = getattr(_here, "own", 0) + 1
         _cancel[0] += 1                  # also ends smart driving started by another stack
         robot.goal = (0.0, 0.0)
@@ -2178,11 +2614,26 @@ def steer(forward, turn):
 
 
 def motor_pins(l1, l2, le, r1, r2, re_):
-    robot.motors = [tuple(int(num(p)) for p in m) for m in ((l1, l2, le), (r1, r2, re_))]
+    robot.rewire([tuple(int(num(p)) for p in m) for m in ((l1, l2, le), (r1, r2, re_))])
 
 
 def top_speed(cm_s):
-    robot.top_lin = max(0.02, num(cm_s) / 100)
+    robot.top_lin, robot.told_speed = max(0.02, num(cm_s) / 100), True
+
+
+def wheel_test():
+    """For “Set up my robot”: a wheel turns while its button is held ({"jog": [motor, direction]} again and again). Ends 2 minutes after the last press."""
+    if not SIM and not robot.motors:
+        raise BlockError("The wheel test is for motors on pins. Choose the pins first.")
+    robot.ready()
+    robot.jog, robot.jogging, begun = (0, 1, -1e9, -1e9), True, time.monotonic()
+    try:
+        while time.monotonic() - max(begun, robot.jog[3]) < 120:
+            on = any(robot.jogged())
+            show_live("wheel test", f"motor {robot.jog[0] + 1} on" if on else "off", "")
+            wait(0.05)
+    finally:
+        robot.end_jog()
 
 
 def doing_for(seconds):
@@ -2217,9 +2668,11 @@ def doing_for(seconds):
 
 def _behave(step, pause=0.05, at_end=None, wheels=True):
     """Smart behaviours go on until the program stops, the time is over, or "stop driving" is used."""
-    mine, end = _cancel[0], min(_here.__dict__.get("limits") or [math.inf])
+    mine = _cancel[0]
     if wheels:
+        robot.ready()                                            # may wait for the driver: no clock runs yet
         _here.token = mine
+    end = min(_here.__dict__.get("limits") or [math.inf])
     try:
         while (not wheels or _cancel[0] == mine) and time.monotonic() < end:
             step()
@@ -2235,29 +2688,38 @@ def _behave(step, pause=0.05, at_end=None, wheels=True):
                 _here.cancelled = _cancel[0] != mine
 
 
-def _blind():
+def _patience(source):
+    """After how many seconds without an answer a distance sensor counts as gone."""
+    return {"serial": 1.5, "ultra": 0.5}.get(source.partition(":")[0], 1.0)
+
+
+def _answered(source):
+    """When this distance sensor last answered (it was just asked). "Nothing in range" is an answer too."""
+    kind, _, rest = source.partition(":")
+    if kind == "lidar":                                          # "no echo anywhere" is open space
+        return ros.latest.get(rest[6:], (-1e9, None))[0] if rest.startswith("topic:") else _lidar[rest].stamp
+    if kind == "topic":
+        return ros.latest.get(rest, (-1e9, None))[0]
+    if kind == "serial":
+        path, _, name = rest.rpartition("#")
+        return serial_port(path).values.get(name, (None, -1e9))[1]
+    if kind == "ultra":                                          # one lost echo says nothing: ask up to three times
+        while time.monotonic() - _ultra.get(source, -1e9) > 0.5 and _ultra_missed.get(source, 0) < 3 and not stopping.wait(0.061):
+            _ultra_distance(source)
+        return _ultra.get(source, -1e9)
+    return -1e9 if kind == "i2c" and _cache.get(source, (0, None))[1] == {} else time.monotonic()
+
+
+def _blind(source=None):
     """The distance sensor stopped answering (not the same as "nothing in range"): never drive on an old picture."""
     if SIM:
         return False
-    inv = inventory()
-    if inv["lidars"]:
-        src = inv["lidars"][0]["id"]
-        lidar_scan()                                             # opens it when needed
-        stamp = ros.latest.get(src[6:], (0, None))[0] if src.startswith("topic:") else _lidar[src].stamp
-        blind = time.monotonic() - stamp > 1                     # no message; "no echo anywhere" is open space
-    else:
-        src = (inv["sources"].get("distance") or [{"id": ""}])[0]["id"]
-        kind, _, rest = src.partition(":")
-        now = time.monotonic()
-        if kind == "i2c":
-            blind = _cache.get(src, (0, None))[1] == {}
-        elif kind == "topic":
-            blind = now - ros.latest.get(rest, (0, None))[0] > 1
-        elif kind == "serial":
-            path, _, name = rest.rpartition("#")
-            blind = now - serial_port(path).values.get(name, (None, 0))[1] > 1.5
-        else:
-            blind = False
+    source = source or front_source()
+    if not source:
+        return False
+    if source.startswith("lidar:"):
+        lidar_scan(source[6:])                                   # opens it when needed
+    blind = time.monotonic() - _answered(source) > _patience(source)
     if blind:
         robot.stop()
         show_live("smart driving", "no reading from the sensor: waiting", "")
@@ -2265,12 +2727,19 @@ def _blind():
 
 
 def front_distance():
+    source = None if SIM else front_source()
+    if source and source.startswith("lidar:"):
+        return lidar("front", source[6:])
+    return sense("distance", source or "auto")
+
+
+def _front_now(source):
+    """The same for the brake: nothing is shown."""
     if SIM:
-        return sense("distance")
-    inv = inventory()
-    if inv["lidars"]:
-        return lidar("front")
-    return sense("distance")
+        x = _sim_value("distance")
+    else:
+        x = _lidar_near("front", source[6:]) if source.startswith("lidar:") else _read_source("distance", source)
+    return None if x is None or isinstance(x, float) and not math.isfinite(x) else num(x)
 
 
 def _has_lidar():
@@ -2285,7 +2754,9 @@ def explore(speed, cm):
         if d is not None and d < num(cm):
             robot.stop()
             show_live("smart driving", "obstacle: turning away", "")
-            drive_for("backward", speed, 0.35)
+            behind = world.front(back=True) if SIM else lidar("back") if _has_lidar() else None
+            if behind is None or behind >= max(12, limit(speed, 0, 100) * robot.top_lin * 0.35 + 3):       # room to back up
+                drive_for("backward", speed, 0.35)
             a = lidar_freest() if _has_lidar() else random.choice((-1, 1)) * random.randint(60, 130)
             turn_deg("left" if a >= 0 else "right", max(35, abs(a)))
         else:
@@ -2295,9 +2766,22 @@ def explore(speed, cm):
 
 
 def follow_color(color, speed):
+    turned, last, gave_up = 0.0, None, False                     # degrees turned while looking for it
+
     def step():
-        hit = world.ball(color) if SIM else camera().blob(color)
+        nonlocal turned, last, gave_up
+        hit, t = world.ball(color) if SIM else camera().blob(color), time.monotonic()
+        if hit:
+            turned, last, gave_up = 0.0, None, False
         if not hit:
+            turned, last = turned + (0 if last is None else math.degrees(0.25 * robot.top_ang) * (t - last)), t
+            if turned > 400:                                     # stand still and keep looking, in case it comes into view
+                robot.stop()
+                if not gave_up:
+                    gave_up = True
+                    note(f"I turned all the way round and can't see anything {color}.")
+                show_live("smart driving", f"waiting for something {color}", "")
+                return
             show_live("smart driving", f"looking for {color}", "")
             steer(0, 25)
         elif hit[1] > 24:
@@ -2324,7 +2808,7 @@ def follow_wall(side, cm, speed):
 
     def step():
         front, d = lidar("front"), lidar(side)
-        if _blind():
+        if not SIM and _blind("lidar:" + inventory()["lidars"][0]["id"]):       # the sensor that was just used, whatever looks ahead otherwise
             return
         if front is not None and front < num(cm) + 12:
             steer(0, 45 * sign)
@@ -2340,8 +2824,9 @@ def drive_with_controller(speed):
 
 def go_to_light_or_heading(degrees, seconds=8):
     """Turn until the compass shows the wanted direction."""
-    end = time.monotonic() + num(seconds)
-    _here.token = _cancel[0]
+    mine = _cancel[0]
+    robot.ready()                                                # may wait for the driver: no clock runs yet
+    end, _here.token = time.monotonic() + num(seconds), mine
     try:
         while time.monotonic() < end and not _stale():
             h = sense("heading")
@@ -2395,7 +2880,7 @@ def now_and_then(key, seconds):
 
 
 def stop_program():
-    stopping.set()
+    end("block")
     raise StopProgram
 
 
@@ -2409,6 +2894,97 @@ def display_text(line, x, source="auto"):
             raise BlockError("No small display (SSD1306) was found on the I2C pins.")
     _t, bus, addr = source.split(":")
     device("ssd1306", int(bus), int(addr, 16)).show(line, text(x))
+
+
+# --------------------------------------------------------------------------
+# "My robot": what the user told the app about it (robot.json next to this file)
+# --------------------------------------------------------------------------
+_profile = {}                        # after the first look: {"robot": the profile or None, "problem": a sentence or ""}
+
+
+def check_profile(d):
+    """The profile when every part of it makes sense, otherwise ValueError: never drive from a half-valid one."""
+    if not isinstance(d, dict) or not isinstance(d.get("drive"), dict):
+        raise ValueError("no drive")
+    taken = set()
+
+    def pin(n, none_ok=False):
+        if none_ok and n in (0, None) and not isinstance(n, bool):
+            return 0
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= 40 or n in taken:
+            raise ValueError(f"pin {n}")
+        taken.add(n)
+        return n
+
+    def number(x, lo, hi):
+        x = _finite((x,), 1)[0]
+        if not lo <= x <= hi:
+            raise ValueError(f"number {x}")
+        return x
+    drive_, kind = dict(d["drive"]), d["drive"].get("kind")
+    if kind not in ("pins", "ros", "none"):
+        raise ValueError("kind")
+    if kind == "pins":
+        for side in ("left", "right"):
+            a, b, en = drive_[side]
+            drive_[side] = [pin(a), pin(b), pin(en, True)]
+    drive_["topic"] = drive_.get("topic") or "/cmd_vel"
+    if not isinstance(drive_["topic"], str) or not re.fullmatch(r"/?[A-Za-z_~][\w/]*", drive_["topic"]):
+        raise ValueError("topic")
+    drive_["top_cm_s"], drive_["top_deg_s"] = number(drive_.get("top_cm_s", 40), 2, 1000), number(drive_.get("top_deg_s", 103), 2, 3600)
+    ultra, front = d.get("ultra") or None, d.get("front") or "auto"
+    if ultra is not None:
+        ultra = {"trig": pin(ultra["trig"]), "echo": pin(ultra["echo"])}
+    if not isinstance(front, str):
+        raise ValueError("front")
+    for p in d.get("parts") or []:
+        pin(p["pin"])
+    return {**d, "drive": drive_, "ultra": ultra, "front": front}
+
+
+def profile():
+    """The robot's profile, or None. Practice has its own robot, unless --robot names a file."""
+    if not _profile:
+        _profile.update(robot=None, problem="")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "robot.json")
+        try:
+            d = _file_arg("--robot")
+            if d is None and "--robot" not in sys.argv and not SIM and os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+            if d is not None:
+                _profile["robot"] = check_profile(d)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            _profile["problem"] = "The settings of this robot are damaged, so I don't use them. Please check them under Devices, My robot."
+    return _profile["robot"]
+
+
+def use_profile():
+    """The motor and speed blocks of a program win over the profile."""
+    p = profile()
+    if _profile["problem"]:
+        note(_profile["problem"])
+    if not p:
+        return
+    d = p["drive"]
+    robot.kind, robot.top_ang, ros.topic = d["kind"], math.radians(d["top_deg_s"]), d["topic"]
+    if not robot.told_speed:
+        robot.top_lin = d["top_cm_s"] / 100
+    if d["kind"] == "pins" and robot.motors is None:
+        robot.motors = [tuple(d["left"]), tuple(d["right"])]
+
+
+def merge_profile(inv):
+    """The ultrasonic sensor can't be found by looking: the profile knows about it."""
+    p, sources = profile(), inv.setdefault("sources", {})
+    distance = [s for s in sources.get("distance") or [] if not str(s["id"]).startswith("ultra:")]
+    if p and p["ultra"]:
+        distance.insert(0, {"id": "ultra:{trig}:{echo}".format(**p["ultra"]), "label": "ultrasonic sensor"})
+    sources["distance"] = distance
+    if not distance:
+        del sources["distance"]
+    inv["robot"] = p
+    return inv
 
 
 # --------------------------------------------------------------------------
@@ -2471,12 +3047,13 @@ def inventory(hint=None, with_topics=False):
         if hint is None and "--inv" in sys.argv:                 # the app already looked: start right away
             try:
                 with open(sys.argv[sys.argv.index("--inv") + 1]) as f:
-                    _inventory = json.load(f)
+                    _inventory = merge_profile(json.load(f))
                 return _inventory
-            except (OSError, ValueError, IndexError):
+            except (OSError, ValueError, IndexError, TypeError, KeyError, AttributeError):
                 pass
         inv = {"model": _read("/proc/device-tree/model"), "arch": os.uname().machine, "sources": {}, "pins": [], "i2c": [], "servos": [],
-               "displays": [], "analog": [], "cameras": [], "lidars": [], "pads": [], "serial": [], "topics": [], "ros": False, "missing": []}
+               "displays": [], "analog": [], "cameras": [], "lidars": [], "pads": [], "serial": [], "topics": [], "drive_topics": [], "ros": False,
+               "missing": []}
 
         def add(q, sid, label):
             inv["sources"].setdefault(q, []).append({"id": sid, "label": label})
@@ -2546,10 +3123,12 @@ def inventory(hint=None, with_topics=False):
                     add(q, "topic:" + name, name)
                 if typ == "sensor_msgs/msg/LaserScan":
                     inv["lidars"].append({"id": "topic:" + name, "label": f"laser scanner ({name})"})
+            if with_topics and ros.node:                         # where a driver waits for drive commands
+                inv["drive_topics"] = ros.drive_topics()
         for sc in inv["lidars"]:
             add("distance", "lidar:" + sc["id"], sc["label"] + ", front")
-        _inventory = inv
-        return inv
+        _inventory = merge_profile(inv)
+        return _inventory
 
 
 # --------------------------------------------------------------------------
@@ -2566,35 +3145,48 @@ def link_quiet(seconds):
 def _watch_link():
     while not stopping.wait(0.25):
         if link_quiet(5):
-            stopping.set()
+            end("link")
     time.sleep(4)                    # printing may hang on the dead connection: never stay behind
     os._exit(0)
 
 
+def _command(m):
+    if "button" in m:
+        _buttons[m["button"]] = bool(m.get("on"))
+    if "slider" in m:
+        _sliders[m["slider"]] = num(m.get("value"))
+    if "axis" in m:
+        _pad["axes"][m["axis"]] = num(m.get("value"))
+    if "pad" in m:
+        _pad["buttons"][m["pad"]] = bool(m.get("on"))
+    if "fake" in m:
+        if m.get("value") is None:
+            _fake.pop(m["fake"], None)
+        else:
+            _fake[m["fake"]] = m["value"]
+    if "jog" in m:
+        motor, way = m["jog"]
+        if motor in (0, 1) and way in (1, -1):
+            robot.press(int(motor), int(way))
+    if "place" in m and SIM:
+        _place(m["place"])
+
+
 def _commands():
     """Buttons, sliders and Stop come from the app on stdin. If the app goes away, stop safely."""
-    for line in sys.stdin:
-        _heard[0] = time.monotonic()
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        if "stop" in m:
-            break
-        if "button" in m:
-            _buttons[m["button"]] = bool(m.get("on"))
-        if "slider" in m:
-            _sliders[m["slider"]] = num(m.get("value"))
-        if "axis" in m:
-            _pad["axes"][m["axis"]] = num(m.get("value"))
-        if "pad" in m:
-            _pad["buttons"][m["pad"]] = bool(m.get("on"))
-        if "fake" in m:
-            if m.get("value") is None:
-                _fake.pop(m["fake"], None)
-            else:
-                _fake[m["fake"]] = m["value"]
-    stopping.set()
+    try:
+        for line in sys.stdin:
+            _heard[0] = time.monotonic()
+            try:
+                m = json.loads(line)
+                if isinstance(m, dict):
+                    if "stop" in m:
+                        return end("stop")
+                    _command(m)
+            except (ValueError, TypeError, KeyError, IndexError, OverflowError):      # nonsense must not make us deaf for Stop
+                continue
+    finally:
+        end("closed")
 
 
 def _telemetry():
@@ -2610,10 +3202,17 @@ def _telemetry():
             emit("live", values={n: _live[n] for n in names})
 
 
+ENDINGS = {"done": "Finished: all steps are done", "stop": "Stopped by you", "block": "Stopped by the block “stop the program”",
+           "error": "Stopped because of the problem above", "killed": "Stopped from outside: the robot switches off, or another program starts",
+           "closed": "The connection was lost. The robot stops its wheels by itself", "link": "The connection was lost. The robot stops its wheels by itself"}
+
+
 def run():
     import signal
     for sig in (signal.SIGTERM, signal.SIGHUP):                  # always end through the safe stop below
-        signal.signal(sig, lambda *_: threading.Thread(target=stopping.set, daemon=True).start())
+        signal.signal(sig, lambda *_: threading.Thread(target=end, args=("killed",), daemon=True).start())
+    _began[0] = time.monotonic()
+    use_profile()                                                # before anything can drive
     if not SERVICE:
         if "--inv" in sys.argv:                                  # started by the app: expect its first sign of life soon
             _heard[0] = time.monotonic() + 5
@@ -2622,6 +3221,10 @@ def run():
     drive_thread = threading.Thread(target=robot.loop, daemon=True)
     drive_thread.start()
     emit("started", sim=SIM)
+    if brake.cm:                                                 # look first, then drive
+        threading.Thread(target=brake.watch, daemon=True).start()
+        while not brake.ready.wait(0.05) and not stopping.is_set() and time.monotonic() - _began[0] < 6:
+            pass
     for loop in _watchers:
         threading.Thread(target=loop, daemon=True).start()
     for s in _starters:
@@ -2635,8 +3238,10 @@ def run():
                 if not any(p[0] for p in pins.pwm.values()) and not any(k[0] == "pca9685" for k in list(_devices)):
                     break
     except KeyboardInterrupt:
-        pass
-    finished = not stopping.is_set()
+        end("killed")
+    if not stopping.is_set():
+        _why.append("done")
+    finished = _why[:1] == ["done"]
     time.sleep(0.15 if finished else 0)
     stopping.set()
     robot.stop()
@@ -2659,10 +3264,20 @@ def run():
     last = threading.Timer(3, os._exit, (0,))                    # the messages below may hang on a dead connection
     last.daemon = True
     last.start()
+    if robot.used and not robot.motors and ros.node and ros.stamped is None:     # nobody ever listened, so it never moved
+        robot.dist = 0.0
+        if _why[:1] in (["done"], ["stop"], ["block"]):
+            finished, _why[:] = False, ["error"]
+            report_error(BlockError(), f"Nothing listened for drive commands on {ros.topic}, so the robot did not move. "
+                                       "Start the robot's driver first (Advanced, Packages).")
     names, _changed = list(_changed_live), _changed_live.clear()
     if names:
         emit("live", values={n: _live[n] for n in names})
-    emit("stopped", finished=finished)
+    if SIM:
+        tell_robot()
+    reason, seconds, cm = (_why or ["stop"])[0], round(time.monotonic() - _began[0], 1), round(robot.dist)
+    emit("stopped", finished=finished, reason=reason, seconds=seconds, cm=cm)
+    _log_file(f"{ENDINGS[reason]} ({seconds:.0f} s{f', {cm} cm driven' if cm else ''}).")
     os._exit(0)
 
 

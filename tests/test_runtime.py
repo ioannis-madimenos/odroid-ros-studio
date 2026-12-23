@@ -1,7 +1,10 @@
 """Tests for blocks_runtime.py: no hardware needed.   python3 -m unittest discover tests"""
+import contextlib
+import io
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -703,6 +706,993 @@ class Hardware(unittest.TestCase):
 
     def test_count_down(self):
         self.assertEqual([list(rt.count_range(*x)) for x in ((3, 1), (1, 3), (1, 0), (2, 2))], [[3, 2, 1], [1, 2, 3], [], [2]])
+
+
+# ==========================================================================
+# 3.1: practice rooms, the robot's profile, the brake, why a program ended
+# ==========================================================================
+NODE = shutil.which("node")
+
+
+def js_worlds():
+    out = subprocess.run([NODE, "-e", "const w=require(process.argv[1]);console.log(JSON.stringify([w.WORLDS,w.WORLD_ORDER]))",
+                          os.path.join(ROOT, "static", "worlds.js")], capture_output=True, text=True, timeout=20, check=True)
+    return json.loads(out.stdout)
+
+
+class Play:
+    """A block program in a practice room, running in the background. send: [(seconds after the start, message)]"""
+
+    def __init__(self, body, world=None, send=(), limit=40, args=("--sim",)):
+        self.dir = tempfile.mkdtemp()
+        prog, room = os.path.join(self.dir, "program.py"), os.path.join(self.dir, "world.json")
+        with open(prog, "w") as f:
+            f.write("import sys\nsys.path.insert(0, %r)\nfrom blocks_runtime import *\n" % ROOT + textwrap.dedent(body) + "\nrun()\n")
+        args = list(args)
+        if world is not None:
+            with open(room, "w") as f:
+                f.write(world if isinstance(world, str) else json.dumps(world))
+            args += ["--world", room]
+        self.p = subprocess.Popen([sys.executable, "-u", prog, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, env={**os.environ, "HOME": self.dir})
+        self.events, self.plain, self.err, self.began = [], [], "", threading.Event()
+        self.threads = [threading.Thread(target=f, daemon=True) for f in (self._read, self._errors)]
+        for t in self.threads:
+            t.start()
+        self.feeder = threading.Thread(target=self._feed, args=(sorted([*send, (limit, {"stop": 1})], key=lambda x: x[0]),), daemon=True)
+        self.feeder.start()
+        self.limit = limit
+
+    def _read(self):
+        for line in self.p.stdout:
+            if line.startswith("\x1e"):
+                e = json.loads(line[1:])
+                self.events.append(e)
+                if e["t"] == "started":
+                    self.began.set()
+            else:
+                self.plain.append(line.rstrip("\n"))
+
+    def _errors(self):
+        self.err = self.p.stderr.read()
+
+    def _feed(self, plan):
+        self.began.wait(20)
+        t0 = time.monotonic()
+        for t, m in plan:
+            while time.monotonic() - t0 < t:
+                if self.p.poll() is not None:
+                    return
+                time.sleep(0.02)
+            try:
+                self.p.stdin.write(json.dumps(m) + "\n"), self.p.stdin.flush()
+            except (OSError, ValueError):
+                return
+
+    def done(self):
+        self.p.wait(self.limit + 25)
+        for t in self.threads + [self.feeder]:
+            t.join(5)
+        for h in (self.p.stdin, self.p.stdout, self.p.stderr):
+            try:
+                h.close()
+            except OSError:
+                pass
+        shutil.rmtree(self.dir, ignore_errors=True)
+        return self
+
+    def all(self, kind):
+        return [e for e in self.events if e["t"] == kind]
+
+    @property
+    def last(self):
+        return self.all("robot")[-1]
+
+    @property
+    def texts(self):
+        return [e["text"] for e in self.all("log")]
+
+    def path(self):
+        p = [(e["x"], e["y"]) for e in self.all("robot")]
+        return sum(math.dist(a, b) for a, b in zip(p, p[1:]))
+
+
+def start(body):
+    return "@when_started\ndef a():\n" + textwrap.indent(textwrap.dedent(body).strip("\n"), "    ")
+
+
+AVOID2 = start('''
+    while forever():
+        if compare(sense("distance"), "<", 30):
+            drive_for("backward", 40, 0.5)
+            turn_deg("right", 70)
+        else:
+            drive("forward", 50)
+''')
+
+
+@unittest.skipUnless(NODE, "needs node to read static/worlds.js")
+class Rooms(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.worlds, cls.order = js_worlds()
+
+    def test_long_drives_through_every_room(self):
+        """One test on purpose: all these programs run at the same time."""
+        runs = {}
+        for name, w in self.worlds.items():
+            for speed, cm in ((60, 30), (50, 20)):
+                runs["explore", name, speed] = Play(start(f"explore({speed}, {cm})"), w, limit=40)
+            runs["avoid2", name, 0] = Play(AVOID2, w, limit=40)
+            for speed in (30, 60, 100):
+                runs["brake", name, speed] = Play("brake_before(15)\n" + start(f'''
+                    drive("forward", {speed}); wait({31 if speed == 30 else 16})
+                    say("back"); drive_cm("backward", 12, 50); wait(0.3)
+                    say("turn"); turn_deg("left", 90); wait(0.3)
+                    say("again")
+                    for _ in range(4):
+                        drive_for("forward", {speed}, 3); turn_deg("left", 100)
+                '''), w, limit=42)
+        for color in rt.LIVING["balls"]:
+            runs["follow", color, 0] = Play(start(f'follow_color("{color}", 60)'), limit=25)
+        for r in runs.values():
+            r.done()
+        for key, r in runs.items():
+            with self.subTest(key):
+                self.assertEqual((r.err, r.all("bump")), ("", []))
+                getattr(self, "check_" + key[0])(r, key[1])
+
+    def check_explore(self, r, _room):                            # it does not get stuck
+        late = [e for e in r.all("robot") if e["s"] > 20]
+        self.assertGreater(sum(max(e[k] for e in late) - min(e[k] for e in late) for k in "xy"), 60)
+
+    check_avoid2 = check_explore
+
+    def check_brake(self, r, _room):                              # it stops, and can still back up and turn
+        braked = [t for t in r.texts if t.startswith("I braked: something is ")]
+        self.assertTrue(0 < len(braked) < 7, braked)              # once per stop, not all the time
+        self.assertTrue([e for e in r.all("brake") if e["on"]])
+        marks = {e["text"]: i for i, e in enumerate(r.events) if e["t"] == "log"}
+        wall, back, turned = ([e for e in r.events[:marks[m]] if e["t"] == "robot"][-1] for m in ("back", "turn", "again"))
+        self.assertGreater(wall["d"], 12)
+        self.assertAlmostEqual(math.dist((back["x"], back["y"]), (wall["x"], wall["y"])), 12, delta=0.3)
+        self.assertAlmostEqual((turned["th"] - back["th"]) % (2 * math.pi), math.pi / 2, delta=0.01)
+
+    def check_follow(self, r, color):
+        self.assertLess(math.dist((r.last["x"], r.last["y"]), rt.LIVING["balls"][color]), 45)
+
+    def test_the_same_living_room_in_the_page(self):
+        self.assertEqual(self.worlds["living"], rt.LIVING)
+        self.assertEqual(sorted(self.worlds), sorted(self.order))
+
+    def test_rooms_are_valid(self):
+        for name, w in self.worlds.items():
+            with self.subTest(name):
+                self.assertEqual((w["v"], w["id"]), (1, name))
+                self.assertTrue(100 <= w["w"] <= 1000 and 100 <= w["h"] <= 1000)
+                self.assertLessEqual(len(w["boxes"]), 80)
+                self.assertLessEqual(len(w["zones"]), 12)
+                self.assertLessEqual(set(w["balls"]), {"red", "green", "blue", "yellow", "orange", "purple"})
+                for x, y, bw, bh in w["boxes"]:
+                    self.assertTrue(bw > 0 and bh > 0 and x >= 0 and y >= 0 and x + bw <= w["w"] and y + bh <= w["h"])
+                for z in w["zones"]:
+                    self.assertTrue(z["x"] >= 0 and z["y"] >= 0 and z["x"] + z["w"] <= w["w"] and z["y"] + z["h"] <= w["h"])
+
+    def test_every_ball_and_zone_can_be_reached(self):
+        for name, w in self.worlds.items():
+            s = rt.SimWorld(w)
+            self.assertEqual([s.x, s.y], [float(x) for x in w["start"][:2]], name)       # not moved away: the start is free
+            seen, todo = {(s.x, s.y)}, [(s.x, s.y)]
+            while todo:
+                x, y = todo.pop()
+                for p in ((x + 5, y), (x - 5, y), (x, y + 5), (x, y - 5)):
+                    if p not in seen and not s._blocked(*p):
+                        seen.add(p), todo.append(p)
+            for color, (bx, by) in w["balls"].items():
+                ok = False
+                for x, y in seen:
+                    if math.dist((x, y), (bx, by)) < 35:
+                        s.x, s.y, s.th = x, y, math.atan2(y - by, bx - x)
+                        ok = ok or s.ball(color) is not None
+                self.assertTrue(ok, (name, color))
+            for z in w["zones"]:
+                self.assertTrue(any(z["x"] < x < z["x"] + z["w"] and z["y"] < y < z["y"] + z["h"] for x, y in seen), (name, z["id"]))
+
+
+class Practice(unittest.TestCase):
+    def play(self, *a, **k):
+        return Play(*a, **k).done()
+
+    def test_a_square_closes(self):
+        runs = [Play(start('''
+            for _ in range(4):
+                drive_cm("forward", 45, 60); turn_deg("left", 90)
+        '''), limit=30) for _ in range(3)]
+        for r in runs:
+            r.done()
+            self.assertLess(math.dist((r.last["x"], r.last["y"]), (60, 135)), 1)
+            self.assertLess(abs((r.last["th"] + math.pi) % (2 * math.pi) - math.pi), math.radians(1))
+            e = r.all("stopped")[-1]
+            self.assertEqual((e["finished"], e["reason"], e["cm"]), (True, "done", 180))
+            self.assertGreater(e["seconds"], 10)
+
+    def test_stop_driving_is_not_followed_by_a_jump(self):
+        r = self.play('''
+            @when_started
+            def a():
+                drive_cm("forward", 48, 100)
+            @when_started
+            def b():
+                wait(1.12); stop_driving(); show_value("off", 1); wait(0.5)
+        ''', limit=10)                                            # 3 cm before the end: near enough to be tempted
+        self.assertLess(r.last["x"], 60 + 47)
+        self.assertGreater(r.last["x"], 60 + 40)
+
+    def test_another_driver_or_a_bump_is_not_corrected(self):
+        r = self.play(start('drive_cm("forward", 60, 60)') + '\n@when_started\ndef b():\n    wait(0.3); steer(0, 100); wait(0.2); drive("forward", 60)', limit=10)
+        self.assertGreater(abs(r.last["y"] - 135), 5)
+        r = self.play(start('at("b7"); drive_cm("forward", 300, 100)'), {**rt.LIVING, "boxes": [[150, 100, 20, 80]]}, limit=12)
+        self.assertLess(r.last["x"], 150 - 10.9)
+        e = r.all("bump")
+        self.assertEqual((len(e), e[0]["blocks"]), (1, ["b7"]))
+        self.assertLess(abs(e[0]["x"] - 139), 4)
+        self.assertTrue([t for t in r.texts if t.startswith("Bump!")])
+
+    def test_blue_is_not_there(self):
+        w = {**rt.LIVING, "balls": {"red": [345, 60]}}
+        r = self.play(start('follow_color("blue", 60)'), w, limit=21)
+        self.assertEqual(r.texts, ["I turned all the way round and can't see anything blue."])
+        late = [e["th"] for e in r.all("robot") if e["s"] > 17]
+        self.assertGreater(len(late), 20)
+        self.assertEqual(len(set(late)), 1)
+
+    def test_a_ball_that_comes_later_is_still_followed(self):
+        w = {**rt.LIVING, "boxes": [], "balls": {"red": [20, 20]}}
+        keep = rt.SIM, rt.world, rt.robot
+        rt.SIM, rt.world, rt.robot = True, rt.SimWorld({**w, "balls": {}}), rt.Robot()
+        rt.stopping.clear(), rt._here.__dict__.clear()
+        rt.robot.top_ang = 60.0                                   # a full turn takes half a second
+        rt.robot.changing = lambda *a: None
+        said, keep_emit, rt.emit = [], rt.emit, lambda k, **d: said.append(k)
+        try:
+            t = threading.Thread(target=lambda: rt.follow_color("red", 60), daemon=True)
+            t.start(), time.sleep(1.2)
+            self.assertEqual((rt.robot.goal, said), ((0.0, 0.0), ["log"]))
+            rt.world.balls = {"red": [200, 135]}
+            time.sleep(0.3)
+            self.assertGreater(rt.robot.goal[0], 0)
+            rt.stop_driving(), t.join(2)
+        finally:
+            rt.emit = keep_emit
+            rt.SIM, rt.world, rt.robot = keep
+
+    def test_moving_things_by_hand(self):
+        r = self.play(start("wait(3)"), send=[(0.3, {"place": ["robot", 200, 100, 90]}), (0.6, {"place": ["robot", 290, 180, 0]}),
+                                              (0.7, {"place": ["ball:red", 999, -5]}), (0.8, {"place": ["box:1", 300, 20]}),
+                                              (0.9, {"place": ["box:0", 190, 90]}), (1.0, {"place": ["ball:pink", 10, 10]}),
+                                              (1.1, {"place": ["box:9", 1, 1]}), (1.2, {"place": 5}), (1.3, {"place": ["robot", "x", None]}),
+                                              (1.4, {"place": ["robot", 5, float("nan")]}), (1.5, 7)], limit=9)
+        self.assertEqual((r.last["x"], r.last["y"], r.last["th"]), (200, 100, round(math.pi / 2, 3)))
+        w = r.all("world")[-1]
+        self.assertEqual((w["balls"]["red"], w["boxes"][1], w["boxes"][0]), ([400, 0], [300, 20, 40, 70], [130, 45, 42, 38]))
+        self.assertTrue(r.all("stopped")[-1]["finished"], r.err)      # nonsense did not hurt
+
+    def test_place_without_practice_changes_nothing(self):
+        rt._command({"place": ["robot", 200, 100, 90]})
+        self.assertIsNone(rt.world)
+
+    def test_place_ends_the_exactness_of_a_move(self):
+        r = self.play(start('drive_cm("forward", 50, 60)'), {**rt.LIVING, "boxes": []}, [(1.0, {"place": ["robot", 86, 140, 0]})], limit=8)
+        self.assertAlmostEqual(r.last["y"], 140, delta=0.2)
+
+    def test_pretend_values_from_the_start(self):
+        r = self.play('@when_started\ndef a():\n    say(sense("temperature"))', {**rt.LIVING, "fakes": {"temperature": 50, "motion": True, "bad": [1]}})
+        self.assertEqual(r.texts, ["50"])
+
+    def test_zones_and_name_reach_the_page(self):
+        z = [{"id": "star", "name": "Star", "x": 250, "y": 100, "w": 60, "h": 60, "color": "#fff"}]
+        r = self.play(start('drive_cm("forward", 200, 100)'), {**rt.LIVING, "boxes": [], "zones": z, "start": [60, 135]})
+        self.assertEqual((r.all("world")[0]["zones"], r.all("world")[0]["start"]), (z, [60, 135, 0]))
+        self.assertAlmostEqual(r.last["x"], 260, delta=1)         # an area on the floor is not solid
+
+    def test_a_damaged_room_becomes_the_living_room(self):
+        for bad in ("{", "[]", "3", '{"w": 1e999, "h": 300}', '{"w":400,"h":300,"start":[1,2,3],"boxes":[[1,2]]}'):
+            r = self.play(start("wait(0.1)"), bad)
+            self.assertEqual((r.err, r.all("world")[0]["boxes"], len(r.texts)), ("", rt.LIVING["boxes"], 1), bad)
+
+    def test_start_inside_a_box(self):
+        w = rt.SimWorld({**rt.LIVING, "start": [150, 60, 0]})
+        self.assertFalse(w._blocked(w.x, w.y))
+        self.assertLess(math.dist((w.x, w.y), (150, 60)), 40)
+
+    def test_front_is_never_more_than_the_free_way(self):
+        w = rt.SimWorld({**rt.LIVING, "boxes": [[200, 100, 6, 6]]})
+        w.x, w.y, w.th = 100, 116, 0.0                            # the leg is beside the middle line, but the robot is wide
+        self.assertAlmostEqual(w._way(0, w.R), 200 - 11 - 100)
+        self.assertLessEqual(w.front(), 89)
+        self.assertEqual(w.front(back=True), 100 - 11)
+        self.assertEqual(w.step(2.0, 0, 0.6), 0.0)                # a big step doesn't jump over it
+        self.assertTrue(w.hits)
+
+    def test_a_program_with_its_own_limit_reaches_it(self):
+        r = self.play(start('''
+            while not compare(sense("distance"), "<", 10):
+                drive("forward", 40); wait(0.02)
+            stop_driving(); wait(0.2)
+        '''), {**rt.LIVING, "boxes": [[160, 100, 40, 70]]}, limit=12)
+        self.assertEqual((r.all("bump"), r.all("brake"), r.all("stopped")[-1]["reason"]), ([], [], "done"))
+        self.assertTrue(5 < r.last["d"] < 10, r.last)
+
+    def test_the_fixed_brief_program_really_moves(self):
+        r = self.play(start('drive_for("forward", 50, 1); turn_deg("left", 90)'), limit=8)
+        self.assertGreater(math.dist((r.last["x"], r.last["y"]), (60, 135)), 15)
+
+    def test_the_end_of_a_move_does_not_touch_the_next_driver(self):
+        keep = rt.SIM, rt.world, rt.robot
+        rt.SIM, rt.world, rt.robot = True, rt.SimWorld(), rt.Robot()
+        rt.stopping.clear(), rt._here.__dict__.clear()
+        try:
+            for others in ((rt.stop_driving, lambda: rt.drive("forward", 50)), (lambda: rt.drive("forward", 50),)):
+                rt.drive("forward", 50)
+                mark = rt.robot.timed(0.1)
+                t = threading.Thread(target=lambda others=others: [f() for f in others])
+                t.start(), t.join(2)
+                x = rt.world.x
+                rt.robot.arrive(mark, 0.1)
+                self.assertLess(rt.world.x - x, 1)                # not put where the first move would have ended
+                self.assertGreater(rt.robot.goal[0], 0)           # and the other one still drives
+        finally:
+            rt.stop_driving()
+            rt.SIM, rt.world, rt.robot = keep
+
+    def test_a_busy_computer_does_not_make_moves_longer(self):
+        keep = rt.SIM, rt.world, rt.robot
+        rt.SIM, rt.world, rt.robot = True, rt.SimWorld(), rt.Robot()
+        rt.stopping.clear(), rt._here.__dict__.clear()
+        try:
+            rt.drive("forward", 100)
+            rt.robot.timed(0.05), time.sleep(0.15)                # wakes up much too late
+            rt.robot.advance()
+            self.assertAlmostEqual(rt.world.x, 60 + 40 * 0.05, delta=1e-6)
+        finally:
+            rt.stop_driving()
+            rt.SIM, rt.world, rt.robot = keep
+
+    def test_driving_exactly_to_the_wall_is_not_a_bump(self):
+        r = self.play(start('drive_cm("forward", 89, 100); drive_cm("backward", 89, 100)'), {**rt.LIVING, "boxes": [[160, 100, 40, 70]]}, limit=9)
+        self.assertEqual((r.all("bump"), round(r.last["x"], 1)), ([], 60))
+
+    def test_measuring_a_robot_that_is_faster_than_it_thinks(self):
+        w = {**rt.LIVING, "boxes": [], "real": {"lin": 1.4, "ang": 0.7}}
+        a, b = Play(start('drive_for("forward", 50, 2)'), w), Play(start('drive_for("left", 45, 3)'), w)
+        a.done(), b.done()
+        cm_s, deg_s = (a.last["x"] - 60) / (2 * 0.5), math.degrees(b.last["th"]) / (3 * 0.45)
+        self.assertAlmostEqual(cm_s, 56, delta=2)
+        r = self.play(f"top_speed({cm_s})\nrobot.top_ang = math.radians({deg_s})\n".replace("math", "__import__('math')")
+                      + start('drive_cm("forward", 40, 50); wait(0.3); say("x"); turn_deg("left", 90)'), w)
+        self.assertAlmostEqual(r.last["x"], 100, delta=2)
+        self.assertAlmostEqual(math.degrees(r.last["th"]), 90, delta=5)
+        untold = self.play(start('drive_cm("forward", 40, 50)'), w)
+        self.assertGreater(untold.last["x"], 110)                 # without measuring it really is wrong
+
+    def test_no_reversing_into_a_wall(self):
+        r = self.play(start("explore(60, 60)"), {**rt.LIVING, "start": [14, 135, 0], "boxes": [[60, 80, 30, 110]]}, limit=8)
+        self.assertEqual(r.all("bump"), [])
+        self.assertGreater(r.path(), 20)
+
+    def test_message_names_ignore_capitals(self):
+        r = self.play('@when_message("Go Now")\ndef a():\n    say("heard"); stop_program()\n@when_started\ndef b():\n    send_message(" go now")', limit=4)
+        self.assertIn("heard", r.texts)
+
+    def test_save_data_says_once_where(self):
+        r = self.play(start('save_data("temp 1", 1); save_data("temp 1", 2); save_data("other", 3)'))
+        self.assertEqual(r.texts, ["Saving to blocks_data/temp_1.csv in your home folder on this computer.",
+                                   "Saving to blocks_data/other.csv in your home folder on this computer."])
+
+
+class Endings(unittest.TestCase):
+    def reason(self, body, send=(), limit=5, **k):
+        r = Play(body, send=send, limit=limit, **k).done()
+        return r, r.all("stopped")[-1]
+
+    def test_each_reason(self):
+        loop = start("while forever(): wait(0.1)")
+        self.assertEqual(self.reason(start("wait(0.1)"))[1]["reason"], "done")
+        e = self.reason(loop, [(0.3, {"stop": 1})])[1]
+        self.assertEqual((e["reason"], e["finished"]), ("stop", False))
+        self.assertEqual(self.reason(start("stop_program()"))[1]["reason"], "block")
+        self.assertEqual(self.reason(start("raise BlockError('x')"))[1]["reason"], "error")
+        for how, why in ((lambda p: p.p.terminate(), "killed"), (lambda p: p.p.stdin.close(), "closed")):
+            p = Play(loop, limit=30)
+            p.began.wait(10), time.sleep(0.3), how(p), p.done()
+            self.assertEqual(p.all("stopped")[-1]["reason"], why)
+
+    def test_the_first_reason_wins(self):
+        self.assertEqual(self.reason(start("try:\n    end('error')\nfinally:\n    end('stop'); end('done')"))[1]["reason"], "error")
+
+    def test_the_log_of_a_program_that_starts_with_the_robot(self):
+        r, e = self.reason(start('say("hello"); drive_cm("forward", 20, 100); wait(0.6)'), args=("--sim", "--service"))
+        self.assertEqual(r.plain, ["hello", f"Finished: all steps are done ({e['seconds']:.0f} s, 20 cm driven)."])
+        r, e = self.reason(start('raise BlockError("no wheels")'), args=("--sim", "--service"))
+        self.assertEqual(r.plain[0], "no wheels")
+        self.assertIn("problem above", r.plain[1])
+
+
+class FullDisk(unittest.TestCase):
+    def test_an_error_still_ends_the_program(self):
+        keep = rt.SERVICE, rt.emit
+        rt.SERVICE, rt.emit = True, lambda *a, **k: None
+        rt.stopping.clear(), rt._why.clear()
+        try:
+            with open("/dev/full", "w") as full, contextlib.redirect_stdout(full):
+                rt.report_error(rt.BlockError("x"), "x")
+                self.assertTrue(rt.stopping.is_set())
+        except OSError:                                           # closing the pretend full disk
+            self.assertTrue(rt.stopping.is_set())
+        finally:
+            rt.SERVICE, rt.emit = keep
+            rt.stopping.clear(), rt._why.clear()
+
+
+class PwmOut(FakeOut):
+    def __init__(self, bad=()):
+        super().__init__(bad)
+        self.pwm, self.peak = {}, 0
+
+    def pulse(self, pin, on_time, period):
+        super().pulse(pin, on_time, period)
+        self.peak = max(self.peak, on_time / period)
+
+
+PROFILE = {"v": 1, "name": "Robbie", "drive": {"kind": "pins", "left": [29, 31, 32], "right": [35, 36, 26], "topic": "/cmd_vel", "top_cm_s": 50,
+           "top_deg_s": 90}, "front": "auto", "ultra": {"trig": 13, "echo": 15}, "parts": [{"name": "lamp", "pin": 11}], "brake_cm": 15}
+EMPTY = {"lidars": [], "sources": {}}
+
+
+class Real(unittest.TestCase):
+    """The robot side, with pretend pins and sensors in this process."""
+
+    def setUp(self):
+        self.keep = {n: getattr(rt, n) for n in ("robot", "pins", "inventory", "report_error", "ping", "brake", "emit", "_inventory", "lidar_scan", "_lidar")}
+        self.argv = list(sys.argv)
+        rt.robot, rt.pins, rt.brake = rt.Robot(), PwmOut(), rt.Brake()
+        self.errors, self.said = [], []
+        rt.report_error = lambda e, m: (self.errors.append(m), rt.end("error"))
+        rt.emit = lambda k, **d: self.said.append((k, d))
+        for d in (rt._profile, rt._ultra, rt._ultra_read, rt._ultra_missed, rt._echo_rose, rt._cache, rt.ros.latest):
+            d.clear()
+        rt.stopping.clear(), rt._why.clear(), rt._here.__dict__.clear()
+        self.threads = []
+
+    def tearDown(self):
+        rt.stopping.set()
+        for t in self.threads:
+            t.join(3)
+        for n, x in self.keep.items():
+            setattr(rt, n, x)
+        sys.argv[:] = self.argv
+        rt._profile.clear(), rt._why.clear(), rt._here.__dict__.clear()
+        rt.ros.topic = "/cmd_vel"
+        rt._heard[0] = 0.0
+        rt.stopping.clear()
+
+    def go(self, fn):
+        t = threading.Thread(target=lambda: self.quietly(fn), daemon=True)
+        t.start(), self.threads.append(t)
+        return t
+
+    def quietly(self, fn):
+        try:
+            fn()
+        except rt.StopProgram:
+            pass
+        except rt.BlockError as e:
+            self.errors.append(str(e))
+
+    def told(self, d):
+        """The program has this profile."""
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write(d if isinstance(d, str) else json.dumps(d))
+        self.addCleanup(os.unlink, f.name)
+        sys.argv[:] = [*self.argv, "--robot", f.name]
+        rt._profile.clear()
+        rt.use_profile()
+
+    def texts(self):
+        return [d["text"] for k, d in self.said if k == "log"]
+
+    # --- found in review
+    def test_no_speed_wire_still_has_a_speed(self):
+        self.told({**PROFILE, "drive": {**PROFILE["drive"], "left": [29, 31, 0], "right": [35, 36, 0]}})
+        self.go(rt.robot.loop)
+        for percent in (20, 100):
+            rt.drive("forward", percent), time.sleep(0.15)
+            self.assertAlmostEqual(rt.pins.log[29], percent * 0.0001, places=5)
+            self.assertFalse(rt.pins.log[31])
+        rt.steer(50, 30), time.sleep(0.15)
+        self.assertGreater(rt.pins.log[29], rt.pins.log[35])       # it can steer
+
+    def test_waiting_for_the_driver_is_not_driving_time(self):
+        keep = rt.SERVICE, rt.ros.start, rt.ros.wait_for_driver
+        rt.SERVICE, rt.ros.start, rt.ros.wait_for_driver = True, lambda: True, lambda s: time.sleep(0.6)
+        rounds = []
+
+        def drive():
+            for _ in rt.doing_for(0.5):
+                rt.drive("forward", 50), rounds.append(1)
+        try:
+            self.go(drive).join(4)
+        finally:
+            rt.SERVICE, rt.ros.start, rt.ros.wait_for_driver = keep
+        self.assertGreater(len(rounds), 5)
+
+    # --- profile
+    def test_wheels_from_the_profile(self):
+        self.told(PROFILE)
+        self.assertEqual((rt.robot.top_lin, round(rt.robot.top_ang, 3)), (0.5, round(math.radians(90), 3)))
+        self.go(rt.robot.loop)
+        rt.drive("forward", 50), time.sleep(0.15)
+        self.assertEqual({p: rt.pins.log[p] for p in (29, 31, 35, 36)}, {29: True, 31: False, 35: True, 36: False})
+        self.assertAlmostEqual(rt.pins.log[32], 0.005)
+
+    def test_blocks_win_over_the_profile(self):
+        rt.motor_pins(3, 5, 7, 8, 10, 12), rt.top_speed(80)
+        self.told(PROFILE)
+        self.assertEqual((rt.robot.motors[0], rt.robot.top_lin), ((3, 5, 7), 0.8))
+
+    def test_a_motor_block_while_driving_switches_the_old_pins_off(self):
+        self.told(PROFILE)
+        self.go(rt.robot.loop)
+        rt.drive("forward", 50), time.sleep(0.12)
+        self.assertTrue(rt.pins.log[29])
+        rt.motor_pins(3, 5, 7, 8, 10, 12), time.sleep(0.12)
+        self.assertFalse(any(rt.pins.log.values()), rt.pins.log)
+        rt.drive("forward", 50), time.sleep(0.12)
+        self.assertEqual((rt.pins.log[3], rt.pins.log[29]), (True, False))
+
+    def test_a_damaged_profile_is_not_used(self):
+        d = PROFILE["drive"]
+        bad = ["{", "[]", {**PROFILE, "drive": {**d, "left": [29, 31, 35]}}, {**PROFILE, "ultra": {"trig": 29, "echo": 15}}, {**PROFILE, "parts": [{"pin": 13}]},
+               {**PROFILE, "drive": {**d, "left": ["29", 31, 32]}}, {**PROFILE, "drive": {**d, "top_cm_s": 0}}, {**PROFILE, "drive": {**d, "top_deg_s": "fast"}},
+               {**PROFILE, "drive": {**d, "left": [29, 0, 32]}}, {**PROFILE, "drive": {**d, "left": [True, 31, 32]}}, {**PROFILE, "drive": {"kind": "wings"}},
+               {**PROFILE, "drive": {"kind": "pins"}}, {**PROFILE, "ultra": {"trig": 13}}, {**PROFILE, "drive": {**d, "topic": "/a b"}}]
+        keep = rt.ros.start
+        rt.ros.start = lambda: None
+        try:
+            for x in bad:
+                self.said.clear()
+                self.told(x)
+                self.assertIsNone(rt.profile(), x)
+                self.assertEqual(len(self.texts()), 1)
+                with self.assertRaises(rt.BlockError):
+                    rt.drive("forward", 50)
+                self.assertEqual((rt.robot.goal, rt.pins.log), ((0.0, 0.0), {}))
+        finally:
+            rt.ros.start = keep
+        self.told({**PROFILE, "drive": {**d, "left": [29, 31, 0], "right": [35, 36, None]}})      # no speed pin is fine
+        self.assertEqual(rt.robot.motors, [(29, 31, 0), (35, 36, 0)])
+
+    def test_no_wheels(self):
+        self.told({**PROFILE, "drive": {"kind": "none"}})
+        with self.assertRaisesRegex(rt.BlockError, "no wheels"):
+            rt.drive("forward", 50)
+        rt.motor_pins(3, 5, 7, 8, 10, 12), rt.drive("forward", 50)      # the block wins
+
+    def test_profile_next_to_the_runtime(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        shutil.copy(os.path.join(ROOT, "blocks_runtime.py"), d)
+        with open(os.path.join(d, "robot.json"), "w") as f:
+            json.dump(PROFILE, f)
+        code = "import blocks_runtime as rt; print(rt.profile() and rt.profile()['name'])"
+        for flags, name in (([], "Robbie"), (["--sim"], "None")):
+            out = subprocess.run([sys.executable, "-c", code, *flags], cwd=d, capture_output=True, text=True, timeout=20)
+            self.assertEqual(out.stdout.strip(), name, out.stderr)
+
+    def test_merging_twice_leaves_one_ultra(self):
+        self.told(PROFILE)
+        inv = {"lidars": [], "sources": {"distance": [{"id": "ultra:1:2", "label": "old"}, {"id": "topic:/x", "label": "x"}]}}
+        rt.merge_profile(rt.merge_profile(inv))
+        self.assertEqual([s["id"] for s in inv["sources"]["distance"]], ["ultra:13:15", "topic:/x"])
+        self.assertEqual(inv["robot"]["name"], "Robbie")
+        self.told({**PROFILE, "ultra": None})
+        self.assertEqual([s["id"] for s in rt.merge_profile(inv)["sources"]["distance"]], ["topic:/x"])
+
+    def test_the_inventory_file_gets_the_profile(self):
+        self.told(PROFILE)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"lidars": [], "sources": {}}, f)
+        self.addCleanup(os.unlink, f.name)
+        sys.argv += ["--inv", f.name]
+        rt._inventory = None
+        self.assertEqual(rt.front_source(), "ultra:13:15")
+
+    # --- front sensor
+    def test_only_the_chosen_front_sensor_is_read(self):
+        inv = {"lidars": [], "sources": {"distance": [{"id": "topic:/back_sonar"}, {"id": "topic:/front_sonar"}]}}
+        rt.inventory = lambda *a, **k: inv
+        asked = []
+        keep, rt._read_source = rt._read_source, lambda q, s: (asked.append(s), 50)[1]
+        try:
+            self.told({**PROFILE, "ultra": None, "front": "topic:/front_sonar"})
+            rt.front_distance(), rt.sense("distance"), rt._front_now(rt.front_source())
+            self.assertEqual(set(asked), {"topic:/front_sonar"})
+            rt.ros.latest["/front_sonar"] = (time.monotonic() - 5, "old")
+            rt.ros.latest["/back_sonar"] = (time.monotonic(), "new")
+            self.assertTrue(rt._blind())
+            inv["sources"]["distance"].pop()
+            for f in (rt.front_distance, rt._blind, lambda: rt.sense("distance"), lambda: rt.explore(50, 20)):
+                with self.assertRaisesRegex(rt.BlockError, "isn't connected"):
+                    f()
+        finally:
+            rt._read_source = keep
+
+    def test_a_laser_can_be_the_chosen_one_by_either_name(self):
+        rt.inventory = lambda *a, **k: {"lidars": [{"id": "topic:/a"}, {"id": "topic:/b"}], "sources": {"distance": [{"id": "lidar:topic:/a"}, {"id": "lidar:topic:/b"}]}}
+        for front, want in (("auto", "a"), ("topic:/b", "b"), ("lidar:topic:/b", "b")):
+            self.told({**PROFILE, "front": front, "ultra": None})
+            self.assertEqual(rt.front_source(), "lidar:topic:/" + want)
+
+    def test_explore_with_an_ultrasonic_sensor(self):
+        self.told(PROFILE)
+        inv = rt.merge_profile({"lidars": [], "sources": {}})
+        rt.inventory = lambda *a, **k: inv
+        answer = ["far", None]
+        rt.ping = lambda t, e: (time.sleep(0.01), tuple(answer))[1]
+        self.go(lambda: rt.explore(50, 30))
+        time.sleep(0.5)
+        self.assertGreater(rt.robot.goal[0], 0)                   # open space: drive on
+        answer[:] = ["dead", None]
+        time.sleep(0.85)
+        self.assertEqual(rt.robot.goal, (0.0, 0.0))
+        self.assertTrue(rt._blind())
+        time.sleep(0.4)
+        self.assertEqual(rt.robot.goal, (0.0, 0.0))
+        answer[:] = ["far", None]
+        time.sleep(0.4)
+        self.assertGreater(rt.robot.goal[0], 0)                   # and it goes on by itself
+        answer[:] = ["ok", 20.0]
+        time.sleep(0.3)
+        self.assertLess(rt.robot.goal[0], 0)                      # backs up ...
+        time.sleep(0.4)
+        self.assertNotEqual(rt.robot.goal[1], 0)                  # ... and turns away
+
+    def test_first_verdict_after_three_pings(self):
+        self.told(PROFILE)
+        n = []
+        rt.ping = lambda t, e: (n.append(1), ("dead", None) if len(n) < 3 else ("far", None))[1]
+        self.assertFalse(rt._blind("ultra:13:15"))
+        rt._ultra.clear(), rt._ultra_missed.clear(), n.clear()
+        rt.ping = lambda t, e: (n.append(1), ("dead", None))[1]
+        self.assertTrue(rt._blind("ultra:13:15"))
+        self.assertEqual(len(n), 3)
+
+    def edge(self, rise=None, fall=None, high=False):
+        """A pretend echo pin: rise and fall in seconds after the trigger."""
+        r, w = os.pipe()
+
+        class P(PwmOut):
+            def _raw(s, pin, on):
+                if not on and rise is not None:
+                    os.write(w, struct.pack("QII", int(1e9), 1, 0)[:16].ljust(16, b"\0"))
+                    if fall is not None:
+                        os.write(w, struct.pack("QII", int(1e9 + fall * 1e9), 2, 0)[:16].ljust(16, b"\0"))
+        rt.pins = P()
+        rt.pins.lock = threading.RLock()
+        keep = rt._echo_line, rt._line_high
+        rt._echo_line, rt._line_high = lambda e: (e, r), lambda fd: high
+        try:
+            return self.keep["ping"](13, 15)
+        finally:
+            rt._echo_line, rt._line_high = keep
+            os.close(w)
+
+    def test_ping_states(self):
+        state, cm = self.edge(0, 0.002)
+        self.assertEqual((state, round(cm, 1)), ("ok", 34.3))
+        self.assertEqual(self.edge(), ("dead", None))             # never rose
+        self.assertEqual(self.edge(high=True), ("dead", None))    # high although nobody asked: wrong wiring
+        self.assertEqual(self.edge(0, 0.038), ("far", None))      # 6.5 m: more than it can measure
+        self.assertEqual(self.edge(0), ("far", None))             # rose and did not end
+        self.assertEqual(self.edge(high=True), ("far", None))     # still holding from the last one
+        time.sleep(0.3)
+        self.assertEqual(self.edge(high=True), ("dead", None))    # but not that long
+        self.assertEqual(self.edge(0, 0.002)[0], "ok")
+
+    # --- brake
+    def braking(self, cm=15):
+        rt.brake_before(cm)
+        self.go(rt.brake.watch)
+        self.assertTrue(rt.brake.ready.wait(3))
+
+    def test_brake_with_a_real_sensor(self):
+        self.told(PROFILE)
+        inv = rt.merge_profile({"lidars": [], "sources": {}})
+        rt.inventory = lambda *a, **k: inv
+        answer = ["ok", 200.0]
+        rt.ping = lambda t, e: (time.sleep(0.01), tuple(answer))[1]
+        self.braking()
+        self.go(rt.robot.loop)
+        rt.drive("forward", 60), time.sleep(0.3)
+        self.assertEqual(rt.robot.now, rt.robot.goal)
+        answer[:] = ["far", None]                                 # None from a living sensor: open space
+        time.sleep(1.5)
+        self.assertGreater(rt.robot.now[0], 0)
+        answer[:] = ["ok", 14.0]
+        time.sleep(0.4)
+        goal = rt.robot.goal
+        self.assertEqual((rt.robot.now, goal[0] > 0), ((0.0, 0.0), True))
+        self.assertFalse(any(rt.pins.log.values()), rt.pins.log)
+        self.assertEqual(self.texts(), ["I braked: something is 14 cm in front of me."])
+        rt.drive("left", 50), time.sleep(0.15)
+        self.assertEqual(rt.robot.now, rt.robot.goal)
+        rt.drive("backward", 50), time.sleep(0.15)
+        self.assertEqual(rt.robot.now, rt.robot.goal)
+        rt.drive("forward-left", 50), time.sleep(0.15)
+        self.assertEqual(rt.robot.now, (0.0, rt.robot.goal[1]))
+        self.assertEqual([d["on"] for k, d in self.said if k == "brake"][0], True)
+
+    def test_brake_when_the_sensor_dies(self):
+        self.told(PROFILE)
+        inv = rt.merge_profile({"lidars": [], "sources": {}})
+        rt.inventory = lambda *a, **k: inv
+        answer = ["ok", 200.0]
+        rt.ping = lambda t, e: tuple(answer)
+        self.braking()
+        self.go(rt.robot.loop)
+        rt.drive("forward", 60), time.sleep(0.3)
+        answer[:] = ["dead", None]
+        t = time.monotonic()
+        while rt.robot.now[0] and time.monotonic() - t < 3:
+            time.sleep(0.01)
+        self.assertLess(time.monotonic() - t, 1.2)
+        time.sleep(0.4)
+        self.assertEqual(len([x for x in self.texts() if "doesn't answer" in x]), 1)
+        rt.drive("backward", 60), time.sleep(0.12)
+        self.assertLess(rt.robot.now[0], 0)
+
+    def test_brake_when_reading_hangs_or_fails(self):
+        for trouble in (lambda: rt.stopping.wait(9), lambda: (_ for _ in ()).throw(OSError(5, "gone"))):
+            rt.brake, self.n = rt.Brake(), 0
+            rt._ultra.clear(), rt._ultra_read.clear(), rt._ultra_missed.clear()
+            self.told(PROFILE)
+            inv = rt.merge_profile({"lidars": [], "sources": {}})
+            rt.inventory = lambda *a, **k: inv
+
+            def ping(t, e, trouble=trouble):
+                self.n += 1
+                if self.n > 3:
+                    trouble()
+                return "ok", 200.0
+            rt.ping = ping
+            rt.brake_before(15)
+            watching = self.go(rt.brake.watch)
+            rt.brake.ready.wait(2)
+            self.assertGreater(rt.brake.allows(0.2), 0)
+            time.sleep(1.5)
+            self.assertEqual(rt.brake.allows(0.2), 0.0)
+            rt.stopping.set(), watching.join(2), rt.stopping.clear()
+
+    def test_brake_only_takes_speed_away(self):
+        b = rt.Brake()
+        b.cm = 15.0
+        for seen in (None, 0.0, 5.0, 20.0, 500.0):
+            for heard in (0, 5):
+                b.seen, b.heard = (seen, time.monotonic() - heard), time.monotonic() - heard
+                for lin in (-1.0, -0.1, 0.0, 0.05, 0.4, 2.0):
+                    out = b.allows(lin)
+                    self.assertIn(out, (0.0, lin))
+                    if lin <= 0:
+                        self.assertEqual(out, lin)
+        b.cm = 0.0
+        self.assertEqual(b.allows(0.4), 0.4)
+        b.cm, b.seen, b.heard = 15.0, (None, -1e9), -1e9
+        self.assertEqual(b.allows(0.4), 0.0)                      # not a single look yet
+
+    def test_brake_without_a_front_sensor_does_nothing(self):
+        self.told({**PROFILE, "ultra": None})
+        rt.inventory = lambda *a, **k: EMPTY
+        self.braking()
+        self.assertEqual(rt.brake.allows(0.4), 0.4)
+
+    def test_brake_with_the_chosen_sensor_missing_ends_the_program(self):
+        self.told({**PROFILE, "ultra": None, "front": "topic:/front"})
+        rt.inventory = lambda *a, **k: EMPTY
+        rt.brake_before(15), rt.brake.watch()
+        self.assertIn("isn't connected", self.errors[0])
+        self.assertEqual((rt.brake.allows(0.4), rt._why), (0.0, ["error"]))
+
+    # --- wheel test
+    def jog(self, motors=((29, 31, 32), (35, 36, 26))):
+        rt.motor_pins(*motors[0], *motors[1])
+        self.go(rt.robot.loop), self.go(rt.wheel_test)
+        time.sleep(0.15)
+        self.assertFalse(any(rt.pins.log.values()))
+
+    def hold(self, motor, way, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            rt._command({"jog": [motor, way]})
+            time.sleep(0.1)
+
+    def test_one_wheel_at_a_time(self):
+        self.jog()
+        self.hold(1, -1, 0.35)
+        self.assertEqual({p for p, x in rt.pins.log.items() if x}, {36, 26})
+        self.assertAlmostEqual(rt.pins.log[26], 0.004)
+        self.hold(0, 1, 0.3)
+        self.assertEqual({p for p, x in rt.pins.log.items() if x}, {29, 32})
+        rt._command({"jog": [0, 1]})
+        time.sleep(0.45)
+        self.assertFalse(any(rt.pins.log.values()), rt.pins.log)
+        for bad in ([2, 1], [0, 5], [0, 0]):
+            rt._command({"jog": bad})
+        time.sleep(0.1)
+        self.assertFalse(any(rt.pins.log.values()))
+        self.assertLessEqual(rt.pins.peak, 0.4001)
+
+    def test_holding_too_long(self):
+        self.jog()
+        self.hold(0, 1, 2.7)
+        self.assertTrue(rt.pins.log[29])
+        self.hold(0, 1, 0.6)
+        self.assertFalse(any(rt.pins.log.values()))
+        time.sleep(0.4)
+        self.hold(0, 1, 0.2)                                      # let go and pressed again
+        self.assertTrue(rt.pins.log[29])
+
+    def test_quiet_link_ends_the_wheel_test_movement(self):
+        self.jog()
+        rt._heard[0] = time.monotonic() - 3
+        rt.robot.press(0, 1), time.sleep(0.12)
+        self.assertFalse(any(rt.pins.log.values()))
+
+    def test_wheel_test_without_a_speed_pin_is_slow_too(self):
+        self.jog(((29, 31, 0), (35, 36, 0)))
+        self.hold(0, 1, 0.3)
+        self.assertEqual({p: x for p, x in rt.pins.log.items() if x}, {29: 0.004})
+        time.sleep(0.45)
+        self.assertFalse(any(rt.pins.log.values()))
+
+    def test_wheel_test_ends_everything(self):
+        self.jog()
+        self.hold(0, 1, 0.2)
+        rt.end("stop")
+        for t in self.threads:
+            t.join(2)
+        self.assertIsNone(rt.robot.direct)
+        rt.robot.output(0.0, 0.0)
+        self.assertFalse(any(rt.pins.log.values()))
+
+    def test_wheel_test_needs_motors(self):
+        with self.assertRaises(rt.BlockError):
+            rt.wheel_test()
+
+    # --- ROS
+    def fake_ros(self, listeners, published):
+        import types
+        twist = lambda: types.SimpleNamespace(linear=types.SimpleNamespace(), angular=types.SimpleNamespace())  # noqa: E731
+        msg = types.ModuleType("geometry_msgs.msg")
+        msg.Twist = type("Twist", (), {"__init__": lambda s: s.__dict__.update(vars(twist()))})
+        msg.TwistStamped = msg.Twist
+        ros = rt.Ros()
+        ros.start = lambda: True
+        self.topics = []
+        ros.node = types.SimpleNamespace(get_subscriptions_info_by_topic=lambda t: (self.topics.append(t), listeners)[1],
+                                         create_publisher=lambda k, t, q: types.SimpleNamespace(publish=published.append))
+        keep = rt.ros
+        rt.ros = ros
+
+        def undo():
+            rt.ros = keep
+            del sys.modules["geometry_msgs"], sys.modules["geometry_msgs.msg"]
+        self.addCleanup(undo)
+        sys.modules["geometry_msgs"], sys.modules["geometry_msgs.msg"] = types.ModuleType("geometry_msgs"), msg
+        return types.SimpleNamespace(topic_type="geometry_msgs/msg/Twist")
+
+    def test_nobody_listens(self):
+        sent = []
+        self.fake_ros([], sent)
+        self.told({**PROFILE, "drive": {"kind": "ros", "topic": "/base/cmd"}})
+        self.go(rt.robot.loop)
+        t = time.monotonic()
+        rt.drive("forward", 50)
+        while not self.errors and time.monotonic() - t < 7:
+            time.sleep(0.02)
+        self.assertTrue(3.8 < time.monotonic() - t < 5, time.monotonic() - t)
+        self.assertIn("Nothing listens for drive commands on /base/cmd", self.errors[0])
+        self.assertEqual((rt.robot.goal, sent, set(self.topics)), ((0.0, 0.0), [], {"/base/cmd"}))
+
+    def test_topics_with_a_driver(self):
+        import types
+        ros, listens = rt.Ros(), {"/base/cmd", "/cmd_vel", "/text"}
+        ros.node = types.SimpleNamespace(
+            get_topic_names_and_types=lambda: [("/text", ["std_msgs/msg/String"]), ("/cmd_vel", ["geometry_msgs/msg/TwistStamped"]),
+                                               ("/base/cmd", ["geometry_msgs/msg/Twist"]), ("/joy_vel", ["geometry_msgs/msg/Twist"])],
+            get_subscriptions_info_by_topic=lambda t: [1] if t in listens else [])
+        self.assertEqual(ros.drive_topics(), ["/base/cmd", "/cmd_vel"])
+
+    def test_a_program_that_starts_with_the_robot_waits_for_the_driver(self):
+        sent, listeners = [], []
+        one = self.fake_ros(listeners, sent)
+        keep, rt.SERVICE = rt.SERVICE, True
+        self.addCleanup(setattr, rt, "SERVICE", keep)
+        self.go(rt.robot.loop)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            t = self.go(lambda: rt.drive_for("forward", 50, 0.5))
+            time.sleep(5)                                         # longer than the 4 s after which driving to nobody is an error
+            self.assertEqual((t.is_alive(), rt.robot.goal, self.errors), (True, (0.0, 0.0), []))
+            listeners.append(one)
+            t.join(3)
+        self.assertGreater(len(sent), 6)                          # the whole move, not what was left of it
+        self.assertEqual(out.getvalue().count("Waiting for"), 1)
+
+    def test_listener_comes_and_goes(self):
+        sent, listeners = [], []
+        one = self.fake_ros(listeners, sent)
+        self.go(rt.robot.loop)
+        rt.drive("forward", 50), time.sleep(1)
+        listeners.append(one)
+        time.sleep(3.6)
+        self.assertEqual(self.errors, [])
+        self.assertGreater(len(sent), 20)
+        listeners.clear()                                         # the driver crashed
+        time.sleep(5)
+        self.assertEqual(len(self.errors), 1)
+
+
+class RealPrograms(Safety):
+    """Whole programs in robot mode (uses the pretend pins of Safety.real)."""
+
+    def test_stop_during_a_wheel_test(self):
+        p = self.real('''
+            rt.pins.pwm = {}
+            @when_started
+            def a():
+                wheel_test()
+        ''')
+        while "PIN 33 0" not in p.stdout.readline():               # it is ready
+            pass
+        for _ in range(8):
+            p.stdin.write('{"jog": [0, 1]}\n'), p.stdin.flush()
+            time.sleep(0.1)
+        out = p.communicate('{"stop": 1}\n', timeout=6)[0].split("\n")
+        self.assertIn("PIN 11 1", out)
+        last = {x.split()[1]: float(x.split()[2]) for x in out[:out.index("ALLOFF")] if x.startswith(("PIN", "PWM"))}
+        self.assertFalse(any(last.values()), last)
+        self.assertEqual(json.loads(out[-2][1:])["reason"], "stop")
+
+    def test_the_lost_link_is_the_reason(self):
+        p = self.real(self.FOREVER)
+        out = p.stdout.read()
+        p.wait(12), p.stdout.close(), p.stdin.close()
+        self.assertEqual(json.loads(out.strip().split("\n")[-1][1:])["reason"], "link")
+
+    def test_no_driving_before_the_first_look(self):
+        """brake_before in a whole program: the front sensor needs 0.7 s for its first answer."""
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(PROFILE, f)
+        self.addCleanup(os.unlink, f.name)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as g:
+            json.dump(EMPTY, g)
+        self.addCleanup(os.unlink, g.name)
+        p = self.real('''
+            rt.ping = lambda t, e: (time.sleep(0.7 if not rt._ultra else 0.01), print("PING", flush=True), ("ok", 10.0))[2]
+            @when_started
+            def a():
+                drive_cm("forward", 20, 50)
+            brake_before(15)
+        ''', ("--inv", g.name, "--robot", f.name))
+        out = p.stdout.read()                         # stdin stays open: the app is there
+        p.wait(9), p.stdout.close(), p.stdin.close()
+        self.assertIn("PING", out)
+        self.assertNotIn("PIN 11 1", out)
+        self.assertIn("I got 0 of 20 cm.", out)
+
+
+# only the new tests of RealPrograms: the inherited ones already run in Safety
+for _name in [n for n in dir(Safety) if n.startswith("test_")]:
+    setattr(RealPrograms, _name, None)
 
 
 if __name__ == "__main__":

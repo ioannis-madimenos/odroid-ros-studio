@@ -3,10 +3,16 @@
 "use strict";
 
 const BK = { ws: null, name: "", mode: "practice", running: false, runMode: "", inv: null, loading: false, saveTimer: 0, tab: "live", hist: new Map(), values: new Map(),
-  world: null, robot: null, trail: [], active: new Set(), wordsEdited: false, pulse: null, seen: new Set() };
+  world: null, robot: null, trail: [], active: new Set(), wordsEdited: false, pulse: null, seen: new Set(), meta: {}, readOnly: false, notes: [] };
 const blocksActive = () => !$("#blocks").hidden;
 const bkSend = (m) => { if (BK.running) post("/api/blocks/send", m).catch(() => {}); };
-const bkSave = () => Blockly.serialization.workspaces.save(BK.ws);
+const APP = () => S.cfg?.version || "3.1.0";
+const bkSave = () => ({ ...Blockly.serialization.workspaces.save(BK.ws), studio: { ...BK.meta, format: 1, app: APP() } });
+const robotOf = () => (BK.mode === "robot" || S.connected ? BK.inv?.robot || null : null);
+/** How close "drive forward" may get to an obstacle before the robot brakes by itself (0 = off). */
+const brakeFor = (mode = BK.mode) => (mode === "robot" ? BK.inv?.robot?.brake_cm ?? 15 : missionActive() ? 0 : 15);
+const pythonOf = (p, mode = BK.mode) => toPython(p, { brake: brakeFor(mode) });
+const langOpts = () => ({ vars: usedNames("var"), funcs: usedNames("func"), smart: smartValue, parts: { ...Object.fromEntries(Object.entries(pinNotes(robotOf())).map(([n, t]) => [t.toLowerCase(), +n])), ...partNames(robotOf()) } });
 const N2_PINS = [7, 11, 12, 13, 15, 16, 18, 19, 21, 22, 23, 24, 26, 29, 31, 32, 33, 35, 36];
 const HEADER = { 1: "3.3V", 2: "5V", 4: "5V", 6: "GND", 9: "GND", 14: "GND", 17: "3.3V", 20: "GND", 25: "GND", 30: "GND", 34: "GND", 37: "AIN", 38: "1.8V", 39: "GND", 40: "AIN" };
 const qInfo = (q) => QUANTITIES.find((x) => x[1] === q) || [q, q, ""];
@@ -25,7 +31,7 @@ function smartOptions(src, block) {
   if (src === "serial") return [["the USB device", "auto"], ...(inv.serial || []).filter((s) => ["values", "serial"].includes(s.kind)).map((s) => [s.label, s.path])];
   if (src === "serialname") { const p = block?.getFieldValue("P"); return [...new Set((inv.serial || []).filter((s) => !p || p === "auto" || s.path === p).flatMap((s) => s.names || []))].map((n) => [n, n]).concat([["another name…", "__new"]]); }
   if (src === "analog") return [["automatic", "auto"], ...list(inv.analog)];
-  if (src === "pin") { const pins = (inv.pins || []).filter((p) => !p.used); return (pins.length ? pins : N2_PINS.map((n) => ({ n, note: "" }))).map((p) => [p.note ? `${p.n} (${p.note})` : String(p.n), String(p.n)]); }
+  if (src === "pin") { const pins = (inv.pins || []).filter((p) => !p.used); const parts = pinNotes(robotOf()); return (pins.length ? pins : N2_PINS.map((n) => ({ n, note: "" }))).map((p) => ({ ...p, note: parts[p.n] || p.note })).map((p) => [p.note ? `${p.n} (${p.note})` : String(p.n), String(p.n)]); }
   if (src === "servo") return [...list(inv.servos), ...smartOptions("pin").map(([l, v]) => ["pin " + l, v])];
   if (src === "topic") return [...(inv.topics || []).map((t) => [t.name, t.name]), ["another topic…", "__new"]];
   if (src === "field") { const t = (inv.topics || []).find((x) => x.name === block?.getFieldValue("T")); return [...(t?.fields?.length ? t.fields.map(([f]) => [f.replace(/\./g, " › "), f]) : [["data", "data"]]), ["another value…", "__new"]]; }
@@ -101,7 +107,18 @@ function defineBlocks() {
   } };
 }
 const shadowOf = (a) => (typeof a.d === "string" ? { type: "txt", fields: { TEXT: a.d } } : { type: "num", fields: { NUM: a.d ?? 0 } });
+const MOTOR_PINS = new Set(["motor_pins"]);
+/** Default pins that are already used for something else are replaced by a free one. */
+function freshPins(id, fields) {
+  if (MOTOR_PINS.has(id) || !BK.ws) return fields;
+  const pins = Object.entries(DEF[id].args).filter(([k, a]) => a.src === "pin" && !(k in fields)); if (!pins.length) return fields;
+  const taken = new Set(Object.keys(pinNotes(robotOf())).map(Number)); for (const r of pinRolesOf(bkSave())) if (DEF[r.block?.type || BK.ws.getBlockById(r.block)?.type]?.id !== id) taken.add(+r.pin);
+  const out = { ...fields };
+  for (const [k, a] of pins) if (taken.has(+a.d)) { const f = freePins(BK.inv, taken)[0]; if (f) { out[k] = String(f); taken.add(f); } }
+  return out;
+}
 function newBlock(id, fields = {}, inputs = {}) {
+  fields = freshPins(id, fields);
   const d = DEF[id], b = { type: id, fields: { ...fields }, inputs: { ...inputs } };
   for (const [k, a] of Object.entries(d.args)) if (["num", "any", "txt"].includes(a.k)) b.inputs[k] = { shadow: shadowOf(a), ...(b.inputs[k] || {}) };
   return b;
@@ -117,17 +134,21 @@ function item(id, fields = {}, inputs = {}) {
 const label = (text) => ({ kind: "label", text });
 
 /* ---------- toolbox ---------- */
+let toolCats = null;
+/** Show only some block groups (missions); null shows all. */
+function setToolboxCats(cats) { const k = JSON.stringify(cats); if (k === JSON.stringify(toolCats) || !BK.ws) return; toolCats = cats; BK.ws.getToolbox()?.clearSelection?.(); BK.ws.updateToolbox(toolbox()); }
 function toolbox() {
-  const cat = ([id, name, color, icon]) => ({ kind: "category", name: `${icon}  ${name}`, colour: color, ...(["sense", "vars", "mine", "ros"].includes(id) ? { custom: "BK_" + id } : { contents: DEFS.filter((d) => d.cat === id).map((d) => item(d.id)) }) });
-  return { kind: "categoryToolbox", contents: [{ kind: "category", name: "★  My robot", colour: "#22d3ee", custom: "BK_robot" }, ...CATS.map(cat)] };
+  const cat = ([id, name, color, icon]) => ({ kind: "category", name: `${icon}  ${name}`, colour: color, custom: "BK_" + id });
+  return { kind: "categoryToolbox", contents: [...(toolCats && !toolCats.includes("robot") ? [] : [{ kind: "category", name: "★  My robot", colour: "#22d3ee", custom: "BK_robot" }]), ...CATS.filter((c) => !toolCats || toolCats.includes(c[0])).map(cat)] };
 }
 function connectedQuantities() { return Object.keys(BK.inv?.sources || {}).filter((q) => QUANTITIES.some((x) => x[1] === q)); }
 function flyouts() {
   const reg = (n, fn) => BK.ws.registerToolboxCategoryCallback("BK_" + n, fn);
+  for (const [id] of CATS) reg(id, () => DEFS.filter((d) => d.cat === id).map((d) => item(d.id)));      // built when opened: default pins depend on what is used by then
   reg("robot", () => {
     const inv = BK.inv, out = [];
     if (!inv) return [label(S.connected ? "Looking at what is connected…" : "Connect a robot and its sensors appear here."), label("Until then, Practice pretends you have everything:"), ...["explore", "drive_for", "turn"].map((x) => item(x)), item("sense"), item("cam_sees")];
-    for (const q of connectedQuantities()) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), item("sense", { Q: q })); if (q !== "color") out.push(item("when_sensor", { Q: q })); else out.push(item("color_is")); }
+    for (const q of connectedQuantities()) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), ...(q === "color" ? [item("color_is")] : [item("sense", { Q: q }), item("when_sensor", { Q: q })])); }
     if (inv.cameras.length) out.push(label("Camera: " + inv.cameras[0].label), ...["cam_sees", "cam_pos", "cam_move", "cam_faces", "follow_color"].map((x) => item(x)));
     if (inv.lidars.length) out.push(label("Laser scanner"), ...["lidar", "explore", "follow_wall"].map((x) => item(x)));
     if (inv.pads.length) out.push(label("Controller: " + inv.pads[0].label), ...["pad_drive", "pad_axis", "when_pad"].map((x) => item(x)));
@@ -163,11 +184,13 @@ function initBlocks() {
   flyouts();
   Blockly.ContextMenuRegistry.registry.register({ id: "bk_try", weight: 0, scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK, displayText: () => "▶ Try only this", preconditionFn: (s) => (s.block.isInFlyout || s.block.isShadow() ? "hidden" : "enabled"), callback: (s) => tryBlock(s.block) });
   BK.ws.addChangeListener((e) => {
+    undoButtons();
     if (e.isUiEvent || BK.loading) return;
     if (e.type === Blockly.Events.BLOCK_CHANGE && e.element === "field") refreshDependent(e.blockId, e.name);
     changed();
   });
-  $("#bkRun").onclick = () => runProgram(); $("#bkStop").onclick = stopProgram;
+  $("#bkRun").onclick = () => runProgram(); $("#bkStop").onclick = stopProgram; $("#bkCheck").onclick = toggleCheck;
+  $("#bkUndo").onclick = () => BK.ws.undo(false); $("#bkRedo").onclick = () => BK.ws.undo(true);
   $("#bkProgram").onclick = (e) => programMenu(e.currentTarget);
   $("#bkAdvanced").onclick = () => { if (!S.connected) return toast("Connect a robot first", "The advanced tools (files, terminal, ROS) work on the robot itself.", { actions: [{ label: "Connect", run: goHome }] }); S.ui.advanced = true; post("/api/ui", { advanced: true }).catch(() => {}); goAdvanced(); };
   $("#bkChip").onclick = (e) => chipMenu(e.currentTarget);
@@ -175,10 +198,11 @@ function initBlocks() {
   $$("#bkTabs button").forEach((b) => b.onclick = () => blocksTab(b.dataset.tab));
   $("#bkWords").oninput = () => { BK.wordsEdited = !!$("#bkWords").value.trim(); $("#bkToBlocks").disabled = !BK.wordsEdited; checkWords(); };
   $("#bkToBlocks").onclick = wordsToBlocks; $("#bkPython").onclick = showPython;
-  initQuick();
+  initQuick(); initWorld(); initProgramFiles();
   new ResizeObserver(() => { Blockly.svgResize(BK.ws); drawMap(); }).observe($(".bk-work"));
   blocksTab("live");
 }
+function undoButtons() { $("#bkUndo").disabled = !BK.ws.getUndoStack().length; $("#bkRedo").disabled = !BK.ws.getRedoStack().length; }
 async function enterBlocks() {
   showScreen("blocks");
   if (!BK.ws) { initBlocks(); await openLast(); } else Blockly.svgResize(BK.ws);
@@ -192,9 +216,9 @@ async function syncRunning() {
 }
 document.addEventListener("studio:events", syncRunning);
 window.addEventListener("pagehide", () => {      // don't lose the last change when the window closes
-  if (!BK.saveTimer) return;
+  if (!BK.saveTimer || BK.readOnly) return;
   clearTimeout(BK.saveTimer); BK.saveTimer = 0;
-  const body = JSON.stringify({ name: BK.name, data: bkSave() });
+  const body = JSON.stringify({ name: BK.name, data: bkSave(), reason: BK.reason || undefined });
   fetch("/api/blocks/program", { method: "POST", keepalive: body.length < 60000, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
 });
 function goAdvanced() { showScreen("ide"); setTimeout(() => { fitAll(); terms.forEach((t) => t.closed && t.reconnect()); }, 30); }
@@ -204,14 +228,18 @@ function setMode(m, byUser) {
   if (byUser) BK.wantMode = m;       // someone who chose Practice stays in Practice, also after a reconnect
   if (m === "robot" && !S.connected) { if (byUser) toast("No robot connected", "Connect to your ODROID to run the program on the real robot.", { type: "warn", actions: [{ label: "Connect", run: goHome }] }); m = "practice"; }
   if (byUser && m !== BK.mode) stopProgram();      // also cancels a program that is just starting
-  BK.mode = m;
+  BK.mode = m; refreshAll(); missionShow();
   $$("#bkMode button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", b.dataset.mode === m); });
   renderLive();
 }
 function updateBkChip() { const c = $("#bkChip"); $(".dot", c).className = "dot " + (S.connected ? "on" : S.board ? "off" : ""); $("#bkChipText").textContent = S.connected ? S.board?.name || S.info.host : S.board ? "Reconnecting…" : "No robot"; }
 function chipMenu(btn) {
-  menuFor(btn, S.connected ? [{ label: "Devices", icon: "usb", action: () => blocksTab("devices") }, { label: "Robot settings…", icon: "gear", action: openSettings }, { label: "Check the setup", icon: "wrench", action: () => runBoardCheck({ popup: true, force: true }) }, "-", { label: "Disconnect", icon: "logout", action: () => disconnect() }]
-    : [{ label: "Connect a robot…", icon: "plug", action: goHome }]);
+  menuFor(btn, S.connected ? [{ label: "Devices", icon: "usb", action: () => blocksTab("devices") }, { label: "Set up my robot…", icon: "wrench", action: () => robotWizard() }, { label: "ROS settings…", icon: "gear", action: openSettings }, { label: "Check the setup", icon: "doctor", action: () => runBoardCheck({ popup: true, force: true }) }, "-", { label: "Keys and version…", icon: "info", action: showAbout }, { label: "Disconnect", icon: "logout", action: () => disconnect() }]
+    : [{ label: "Connect a robot…", icon: "plug", action: goHome }, { label: "Keys and version…", icon: "info", action: showAbout }]);
+}
+function showAbout() {
+  const k = (a, b) => `<tr><td><kbd>${a}</kbd></td><td>${b}</td></tr>`;
+  modal({ icon: "info", title: `ODROID ROS Studio ${APP()}`, subtitle: "What is new: github.com/ioannis-madimenos/odroid-ros-studio/releases", body: `<table class="bk-keys">${k("F5", "Run")}${k("Shift F5", "Stop")}${k("Space", "Stop, while the real robot is running")}${k("Ctrl Z", "Undo")}${k("Ctrl Shift Z", "Do it again")}${k("Ctrl K", "Tell the robot what to do")}${k("Ctrl C / Ctrl V", "Copy and paste blocks")}${k("Delete", "Remove the selected block")}</table>` });
 }
 function blocksTab(t) {
   BK.tab = t; $$("#bkTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t)); $$(".bk-tab").forEach((x) => x.hidden = x.dataset.tab !== t);
@@ -224,32 +252,59 @@ function blocksTab(t) {
 async function openLast() {
   let list = []; try { list = (await api("/api/blocks/programs")).programs; } catch (e) { toastErr(e); }
   const last = store.get("bkLast", "");
-  if (list.length) return openProgram(list.some((p) => p.name === last) ? last : list[0].name);
-  loadProgram("My program", LangProgram(`when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); gallery(true);
+  if (list.length) {
+    await openProgram(list.some((p) => p.name === last) ? last : list[0].name); if (BK.name) return;
+    loadProgram(await freeName("My program"), LangProgram("when the program starts")); return changed();      // damaged: never leave the user without a program that can be saved
+  }
+  loadProgram("My program", LangProgram(`when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); if (!BK.noGallery) gallery(true);
 }
 const LangProgram = (text) => Lang.program(text, { smart: smartValue }).program;
 function loadProgram(name, data, tidyUp = true) {
-  BK.loading = true; BK.wordsEdited = false;
-  try { BK.ws.clear(); Blockly.serialization.workspaces.load(data, BK.ws); if (tidyUp) layout(); }
-  catch (e) { toast("This program could not be opened completely", e.message, { type: "error" }); }
-  finally { setTimeout(() => { BK.loading = false; BK.ws.clearUndo(); refreshAll(); }, 30); }
-  BK.name = name; $("#bkName").textContent = name; store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); $("#bkLog").innerHTML = ""; hideError();
+  BK.loading = true; BK.wordsEdited = false; clearTimeout(BK.saveTimer); BK.saveTimer = 0; BK.reason = "";
+  const { studio, ...tree } = splitKnown(data).program; let broken = null;
+  try { BK.ws.clear(); Blockly.serialization.workspaces.load(tree, BK.ws); if (tidyUp) layout(); }
+  catch (e) { broken = e; }
+  BK.readOnly = !!broken; BK.meta = { ...(studio || {}) };      // a program that did not open completely is never saved over
+  finishLoad(name);
+  if (broken) showError(`“${name}” could not be opened completely. Your file is safe: nothing is saved while it looks like this.`, null, broken.message, { title: "This program is damaged", copy: true });
+}
+function finishLoad(name) {
+  setTimeout(() => { BK.loading = false; BK.ws.clearUndo(); undoButtons(); refreshAll(); checkAutostartCopy().catch(() => {}); }, 30);
+  BK.unsaved = false; BK.name = name; $("#bkName").textContent = name; if (!BK.readOnly) store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); BK.ending = BK.hitBlock = null; $("#bkLog").innerHTML = ""; $("#bkSaved").textContent = ""; hideError(); hideCheck();
+  resetWorld(); missionLoaded(); controlsKey = ""; renderLive();
 }
 function layout() { let y = 24; for (const b of BK.ws.getTopBlocks(true)) { const p = b.getRelativeToSurfaceXY(); b.moveBy(28 - p.x, y - p.y); y += b.getHeightWidth().height + 40; } BK.ws.scroll(8, 8); }
 async function openProgram(name) {
-  if (BK.saveTimer) await saveProgram();
+  if (!(await mayLeave())) return;
   if (BK.running || BK.launching) await stopProgram();
-  try { loadProgram(name, await api("/api/blocks/program?" + qs({ name })), false); $("#bkSaved").textContent = ""; } catch (e) { toastErr(e, "Could not open it"); }
+  try {
+    const data = await api("/api/blocks/program?" + qs({ name })), { unknown, reset } = splitKnown(data);
+    if (!unknown.length && !reset?.length) return loadProgram(name, data, false);
+    const copy = await freeName([...name].slice(0, 50).join("") + " (copy)"); loadProgram(copy, data, false); await saveProgram();
+    toast("Made with a newer version", `This program uses ${unknown.length ? (unknown.length === 1 ? "a block" : unknown.length + " blocks") : "a choice in a block"} this version doesn't know. I opened a copy without ${unknown.length > 1 ? "them" : "it"}. Your original is untouched.`, { type: "warn", timeout: 12000 });
+  } catch (e) {
+    if (e.data?.last_good) return toast("This program file is damaged", "An earlier version is still fine.", { type: "error", timeout: 0, actions: [{ label: "Open the last good version", run: async () => { try { const d = await api("/api/blocks/version?" + qs({ name, id: e.data.last_good })); await settleProgram(); loadProgram(await freeName([...name].slice(0, 50).join("") + " (repaired)"), d, false); await saveProgram(); } catch (x) { toastErr(x); } } }] });
+    toastErr(e, "Could not open it");
+  }
 }
-function changed() {
+function changed(reason) {
+  if (BK.readOnly) return;
+  if (reason) BK.reason = reason;
   clearTimeout(BK.saveTimer); $("#bkSaved").textContent = "saving…"; BK.saveTimer = setTimeout(saveProgram, 700); refreshAll();
 }
-async function saveProgram() {
-  clearTimeout(BK.saveTimer); BK.saveTimer = 0;
-  try { await post("/api/blocks/program", { name: BK.name, data: bkSave() }); $("#bkSaved").textContent = "saved"; } catch (e) { $("#bkSaved").textContent = ""; toastErr(e, "Could not save"); }
+async function saveProgram(reason) {
+  clearTimeout(BK.saveTimer); BK.saveTimer = 0; if (BK.readOnly) return;
+  reason = reason || BK.reason || undefined; BK.reason = ""; const name = BK.name;
+  try { await post("/api/blocks/program", { name, data: bkSave(), reason }); $("#bkSaved").textContent = "saved"; if (BK.name === name) BK.unsaved = false; } catch (e) { $("#bkSaved").textContent = ""; if (BK.name === name) BK.unsaved = true; toastErr(e, "Could not save"); }
+}
+/** Before another program comes on the screen. false: the last changes could not be saved, and the user wants to keep them. */
+async function mayLeave() {
+  if (BK.saveTimer || BK.unsaved) await saveProgram();
+  if (BK.unsaved && !(await confirmModal("This program could not be saved", "If you go on, your last changes are lost.", { okLabel: "Go on", danger: true }))) return false;
+  BK.unsaved = false; return true;
 }
 let refreshT = 0;
-function refreshAll() { clearTimeout(refreshT); refreshT = setTimeout(() => { markLoose(); if (BK.tab === "words" && !BK.wordsEdited) refreshWords(); if (BK.tab === "live") renderControls(); }, 120); }
+function refreshAll() { clearTimeout(refreshT); refreshT = setTimeout(() => { markLoose(); refreshCheck(); if (BK.tab === "words" && !BK.wordsEdited) refreshWords(); if (BK.tab === "live") renderControls(); }, 120); }
 function refreshDependent(id, name) { const b = BK.ws.getBlockById(id); if (b?.type === "topic_val" && name === "T") { const o = smartOptions("field", b); if (!o.some((x) => x[1] === b.getFieldValue("F"))) b.setFieldValue(o[0][1], "F"); } if (b?.type === "sense" && name === "Q") b.setFieldValue("auto", "SRC"); }
 function markLoose() {   // stacks that are not under a "when" block don't run: show that
   const tops = BK.ws.getTopBlocks(false), hats = tops.some((b) => DEF[b.type]?.hat);
@@ -258,10 +313,11 @@ function markLoose() {   // stacks that are not under a "when" block don't run: 
 async function freeName(base) { const have = new Set((await api("/api/blocks/programs")).programs.map((p) => p.name)); let n = base, i = 2; while (have.has(n)) n = `${base} ${i++}`; return n; }
 async function programMenu(btn) {
   const { programs } = await api("/api/blocks/programs");
-  menuFor(btn, [{ label: "New program…", icon: "plus", action: () => gallery(false) }, { label: "Rename…", icon: "edit", action: renameProgram }, { label: "Make a copy", icon: "copy", action: copyProgram },
+  menuFor(btn, [{ label: "New program…", icon: "plus", action: () => gallery(false) }, { label: "Missions…", icon: "school", action: missionsDialog }, "-", { label: "Rename…", icon: "edit", action: renameProgram }, { label: "Make a copy", icon: "copy", action: copyProgram },
     S.connected && { label: BK.inv?.autostart === BK.name ? "Don't start with the robot" : "Start by itself with the robot", icon: "power", action: toggleAutostart },
     S.connected && BK.inv?.autostart && BK.inv.autostart !== BK.name && { label: `Stop starting “${BK.inv.autostart}” with the robot`, icon: "power", action: autostartOff },
-    { label: "Tidy up the blocks", icon: "broom", action: layout }, "-", { header: "My programs" },
+    S.connected && BK.inv?.autostart && { label: "What it said when it started by itself…", icon: "list", action: autostartLog },
+    { label: "Tidy up the blocks", icon: "broom", action: layout }, "-", ...programMenuItems(), "-", { header: "My programs" },
     ...programs.map((p) => ({ label: p.name + (p.name === BK.inv?.autostart ? "  (starts with the robot)" : ""), icon: p.name === BK.name ? "check" : "puzzle", action: () => p.name !== BK.name && openProgram(p.name) })), "-",
     { label: "Delete this program…", icon: "trash", danger: true, action: deleteProgram }]);
 }
@@ -274,23 +330,34 @@ async function copyProgram() {
   catch (e) { toastErr(e, "Could not copy it"); }
 }
 async function deleteProgram() {
-  if (!(await confirmModal(`Delete “${BK.name}”?`, "A copy is kept in the folder “deleted” next to your programs.", { okLabel: "Delete", danger: true }))) return;
-  clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); if (S.connected && BK.inv?.autostart === BK.name) await autostartOff(); await post("/api/blocks/op", { op: "delete", name: BK.name }); await openLast();
+  if (!(await confirmModal(`Delete “${BK.name}”?`, "You can get it back: program menu, Deleted programs.", { okLabel: "Delete", danger: true }))) return;
+  if (BK.running || BK.launching) await stopProgram();
+  clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); if (S.connected && BK.inv?.autostart === BK.name) await autostartOff(); await post("/api/blocks/op", { op: "delete", name: BK.name }); BK.name = ""; BK.unsaved = false; await openLast();
 }
 async function autostartOff() {
   try { await post("/api/blocks/autostart", { on: false }); if (BK.inv) BK.inv.autostart = ""; toast("Switched off", "The robot waits for you again.", { type: "success" }); } catch (e) { toastErr(e, "That didn't work"); }
 }
 async function toggleAutostart() {
   const on = BK.inv?.autostart !== BK.name;
-  try { const r = await post("/api/blocks/autostart", { name: BK.name, code: toPython(bkSave()), on }); if (BK.inv) BK.inv.autostart = r.name; toast(on ? "It starts by itself now" : "Switched off", on ? `“${BK.name}” runs whenever the robot is switched on, even without this computer. After changing it, choose this again.` : "The robot waits for you again.", { type: "success" }); }
+  try { const r = await post("/api/blocks/autostart", { name: BK.name, code: pythonOf(bkSave(), "robot"), on }); if (BK.inv) { BK.inv.autostart = r.name; BK.inv.autostart_hash = r.hash || ""; } toast(on ? "It starts by itself now" : "Switched off", on ? `“${BK.name}” runs whenever the robot is switched on, even without this computer.` : "The robot waits for you again.", { type: "success" }); }
   catch (e) { toastErr(e, "That didn't work"); }
+}
+async function autostartLog() {
+  try { const r = await api("/api/blocks/autostart_log"); modal({ icon: "list", title: "The program that starts by itself", subtitle: "The last lines it wrote.", wide: true, body: `<pre class="bk-pre">${esc(r.text || "It has not run by itself yet.")}</pre>` }); } catch (e) { toastErr(e); }
+}
+/** The robot runs its own copy at power-on: say so when it is older than the open program. */
+async function checkAutostartCopy() {
+  const inv = BK.inv; if (!S.connected || !inv?.autostart_hash || inv.autostart !== BK.name || BK.readOnly) return;
+  const name = BK.name, code = pythonOf(bkSave(), "robot");
+  if ((await codeHash(code)) === inv.autostart_hash || BK.toldOld === inv.autostart_hash) return; BK.toldOld = inv.autostart_hash;      // once for every copy on the robot
+  toast("The robot still has the older version", `“${name}” starts by itself as it was before your changes.`, { timeout: 15000, actions: [{ label: "Send the new one", run: async () => { if (BK.inv?.autostart !== name) return; try { const r = await post("/api/blocks/autostart", { name, code: BK.name === name ? pythonOf(bkSave(), "robot") : code, on: true }); if (BK.inv) BK.inv.autostart_hash = r.hash || ""; toast("The robot has the new version now", "", { type: "success" }); } catch (e) { toastErr(e); } } }] });
 }
 async function gallery(first) {
   const body = document.createElement("div"); body.className = "bk-gallery";
-  body.innerHTML = `<button data-ex=""><i class="gx">＋</i><b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}"><i class="gx">${e.icon}</i><b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
+  body.innerHTML = `<button data-ex="__missions" class="wide"><i class="gx">★</i><b>Missions</b><span>Eight small challenges that check themselves. The best way to start.</span></button><button data-ex=""><i class="gx">＋</i><b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}"><i class="gx">${e.icon}</i><b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
   const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: true, body, actions: [{ label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
-  const id = await done; if (id === null) return;
-  if (BK.saveTimer) await saveProgram(); if (BK.running || BK.launching) await stopProgram();
+  const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog();
+  if (!(await mayLeave())) return; if (BK.running || BK.launching) await stopProgram();
   const e = BLOCK_EXAMPLES.find((x) => x.id === id);
   loadProgram(await freeName(e ? e.title : "My program"), LangProgram(e ? e.text : "when the program starts")); setTimeout(saveProgram, 80);
 }
@@ -313,61 +380,106 @@ async function runProgram(program = null) {
       if (BK.mode !== "robot" || BK.name !== name || BK.stops !== stops) return;     // connection lost, Stop pressed, or another mode or program meanwhile
       if (!program) p = bkSave();          // the blocks may have been edited meanwhile
     }
-    const { needs } = programNeeds(p), inv = BK.inv, own = new Set((p.blocks.blocks || []).length ? BK.ws.getAllBlocks(false).map((b) => b.type) : []);
+    const { needs } = programNeeds(p), inv = BK.inv;
     if (inv) {
       const pkgs = [...needs].map((n) => NEED_PKG[n]).filter((x) => x && inv.missing.includes(x));
       if (pkgs.length) { const v = await modal({ icon: "download", title: "Two minutes of setup first", body: `<p>These blocks need a free helper on the robot: <b>${esc(pkgs.join(", "))}</b>. Install it now?</p>`, actions: [{ label: "Cancel", value: null }, { label: "Install", primary: true, icon: "download", value: 1 }] }); if (v) installHelpers(pkgs, true); return; }
       const lack = [...needs].filter((n) => (NEED_WORDS[n] ? !NEED_WORDS[n][1](inv) : n.startsWith("q:") && !BOARD_Q.includes(n.slice(2)) && !inv.sources[n.slice(2)]?.length)).map((n) => (NEED_WORDS[n] ? NEED_WORDS[n][0] : `a sensor for ${qInfo(n.slice(2))[0]}`));
-      if (needs.has("wheels") && !inv.ros && !own.has("motor_pins")) lack.push("wheels: add the block “my robot's motors…” (or install ROS 2 for a ROS robot)");
+      const noWheels = needs.has("wheels") && !hasWheels(p, inv); if (noWheels) lack.push("wheels: I don't know yet how your robot drives");
       if (lack.length) {
         const v = await modal({ icon: "warn", title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Plug it in and press “Look again”, or try the program in Practice, where it is pretended.</p>`,
-          actions: [{ label: "Run anyway", value: "go", left: true }, { label: "Look again", value: "scan" }, { label: "Try in Practice", primary: true, value: "practice" }] });
+          actions: [{ label: "Run anyway", value: "go", left: true }, noWheels ? { label: "Set up my robot", value: "setup" } : { label: "Look again", value: "scan" }, { label: "Try in Practice", primary: true, value: "practice" }] });
+        if (v === "setup") return robotWizard();
         if (v === "scan") { await loadInventory(true); return runProgram(program); }
         if (v === "practice") { BK.wantMode = "practice"; setMode("practice"); } else if (v !== "go") return;
       }
     }
   }
-  $("#bkLog").innerHTML = ""; BK.values.clear(); BK.hist.clear(); BK.trail = []; BK.robot = null; $("#bkCam").hidden = true; blocksTab("live");
+  if (BK.mode === "robot" && !(await safeToDrive(p, program))) return;
+  $("#bkLog").innerHTML = ""; BK.values.clear(); BK.hist.clear(); BK.hitBlock = null; BK.ending = null; BK.waitTold = false; BK.trail = []; BK.robot = null; $("#bkCam").hidden = true; blocksTab("live");
   $("#bkRun").disabled = true; $("#bkStop").disabled = false;      // Stop works while it is still starting
-  BK.launching = (BK.launching || 0) + 1;
-  try { await post("/api/blocks/run", { name: BK.name, mode: BK.mode, code: toPython(p) }); }
+  BK.launching = (BK.launching || 0) + 1; BK.partial = !!program; BK.ran = p;      // "try only this" is no attempt at a mission
+  try { await post("/api/blocks/run", { name: BK.name, mode: BK.mode, code: pythonOf(p), ...(BK.mode === "practice" ? { world: { ...currentWorld(), fakes: { ...(currentWorld().fakes || {}), ...(BK.meta.fakes || {}) } } } : {}) }); }
   catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; }
   finally { if (!--BK.launching) $("#bkStop").disabled = !BK.running; }
 }
+/** Real wheels: ask once per robot, and never start with two things on one pin. */
+async function safeToDrive(p, single) {
+  const bad = single ? null : checkNow(p).find((n) => n.level === "danger");
+  if (bad) {
+    const v = await modal({ icon: "warn", title: "One thing before it runs", body: `<p>${esc(bad.text)}</p>`, actions: [{ label: "Cancel", value: null }, { label: "Run anyway", value: "go", left: true }, ...(bad.fix ? [{ label: bad.fix.label, primary: true, value: "fix" }] : [])] });
+    if (v === "fix") { fixNote(bad); return false; } if (v !== "go") return false;
+  }
+  const key = S.board?.id || S.info?.host || "robot", seen = S.ui.seen || {};
+  if (!programNeeds(p).needs.has("wheels") || seen["wheels:" + key]) return true;
+  const v = await modal({ icon: "warn", title: "The wheels will turn", body: `<p>Lift the robot so the wheels are in the air, or give it free space on the floor.</p><p>The <b>Stop</b> button, <kbd>Shift F5</kbd> or the <kbd>space bar</kbd> stops it.</p>`, actions: [{ label: "Cancel", value: null }, { label: "Ready, run it", primary: true, value: 1 }] });
+  if (!v) return false;
+  S.ui.seen = { ...seen, ["wheels:" + key]: 1 }; post("/api/ui", { seen: S.ui.seen }).catch(() => {}); return true;
+}
+/** Runs a small program of the app itself (set-up wizard). */
+async function runCode(code, { mode = "robot", name = "setup" } = {}) { BK.ending = null; await post("/api/blocks/run", { name, mode, code }); }
 async function stopProgram() { BK.stops = (BK.stops || 0) + 1; try { await post("/api/blocks/stop"); } catch (e) { toastErr(e); } }
 function tryBlock(block) {
   const j = Blockly.serialization.blocks.save(block, { addNextBlocks: false }); delete j.x; delete j.y;
-  const d = DEF[block.type], start = (b) => ({ blocks: { languageVersion: 0, blocks: [{ type: "when_start", id: block.id, inputs: { DO: { block: b } } }] } });
+  const d = DEF[block.type], motors = robotOf()?.drive && robotOf().drive.kind !== "none" ? [] : wheelBlocks(bkSave()).map(({ next, ...x }) => x),
+    defs = (b) => (JSON.stringify(b).includes('"call"') ? (bkSave().blocks?.blocks || []).filter((x) => x.type === "def") : []),      // its own blocks belong to it
+    start = (b) => ({ blocks: { languageVersion: 0, blocks: [{ type: "when_start", id: block.id, inputs: { DO: { block: ["motor_pins", "top_speed"].includes(b.type) ? b : motors.reduceRight((n, m) => ({ ...m, next: { block: n } }), b) } } }, ...defs(b)] } });
   if (d.hat) return j.inputs?.DO ? runProgram(start(j.inputs.DO.block)) : null;
   runProgram(d.out ? start({ type: "for_time", id: "t", inputs: { N: { shadow: { type: "num", fields: { NUM: 20 } } }, DO: { block: { type: "show", id: block.id, inputs: { X: { block: j }, L: { shadow: { type: "txt", fields: { TEXT: "result" } } } } } } } }) : start(j));
 }
 function setRunning(on) {
   BK.running = on; $("#bkRun").disabled = false; $("#bkStop").disabled = !on && !BK.launching; $("#bkRun span").textContent = on ? "Restart" : "Run"; $("#blocks").classList.toggle("is-running", on);
-  if (!on) { glow([]); BK.robotMoving = false; } renderLive();
+  if (!on) { glow([]); BK.robotMoving = false; clearTimeout(BK.waitT); refreshAll(); } else hideCheck(); renderLive();
 }
 function glow(ids) { const want = new Set(ids); for (const id of BK.active) if (!want.has(id)) BK.ws.getBlockById(id)?.getSvgRoot().classList.remove("bk-now"); for (const id of want) BK.ws.getBlockById(id)?.getSvgRoot().classList.add("bk-now"); BK.active = want; }
 function hideError() { $("#bkError").hidden = true; $$("#bkDiv .bk-bad").forEach((x) => x.classList.remove("bk-bad")); }
-function showError(msg, id, details) {
+function showError(msg, id, details, opts = {}) {
   const box = $("#bkError"), b = id && BK.ws.getBlockById(id); box.hidden = false;
-  box.innerHTML = `${ic("alert")}<div><b>The program stopped</b><p></p><div class="row gap"></div></div>`; $("p", box).textContent = msg;
+  box.innerHTML = `${ic("alert")}<div><b>${esc(opts.title || "The program stopped")}</b><p></p><div class="row gap"></div></div>`; $("p", box).textContent = msg;
   const add = (l, fn) => { const x = document.createElement("button"); x.className = "btn sm"; x.textContent = l; x.onclick = fn; $(".row", box).appendChild(x); };
   if (b) { b.getSvgRoot().classList.add("bk-bad"); BK.ws.centerOnBlock(b.id); add("Show the block", () => { BK.ws.centerOnBlock(b.id); Blockly.common?.setSelected?.(b); }); }
   if (/Install helpers/.test(msg) && S.connected) add("Install helpers", () => installHelpers(BK.inv?.missing || [], false));
-  if (BK.runMode === "robot") add("Try in Practice", () => { BK.wantMode = "practice"; setMode("practice"); runProgram(); });
+  if (opts.copy) add("Open as a copy", async () => { const n = await freeName([...BK.name].slice(0, 50).join("") + " (copy)"); BK.readOnly = false; finishLoad(n); await saveProgram(); });
+  else if (BK.runMode === "robot") add("Try in Practice", () => { BK.wantMode = "practice"; setMode("practice"); runProgram(); });
   if (details) add("Details", () => modal({ icon: "info", title: "Technical details", wide: true, body: `<pre class="bk-pre">${esc(details)}</pre>` }));
   if (BK.tab !== "live") blocksTab("live");
 }
 const speakers = { say(t) { try { speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } catch (e) {} },
   beep(f, s) { try { const c = (speakers.c ||= new AudioContext()), o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.value = 0.08; o.connect(g).connect(c.destination); o.start(); o.stop(c.currentTime + Math.min(s, 5)); } catch (e) {} } };
+const ENDINGS = { stop: "Stopped by you.", closed: "Stopped, because the app was closed.", block: "Stopped by the block “stop the program”.", killed: "Stopped from outside.", link: "The connection was lost. The robot stopped its wheels by itself." };
+function endLine(m) {
+  const extra = [m.seconds != null && `${Math.round(m.seconds)} s`, m.cm >= 1 && `${Math.round(m.cm)} cm driven`].filter(Boolean).join(", ");
+  const t = m.reason === "done" || (!m.reason && m.finished) ? "Finished: all steps are done" : (ENDINGS[m.reason] || "").replace(/\.$/, ""); return t && t + (extra ? ` (${extra}).` : ".");
+}
+/** A line in the log with buttons, for things the user can do something about. */
+function logHint(text, buttons = []) {
+  logLine(text, "warn"); const d = $("#bkLog").lastChild, r = document.createElement("div"); r.className = "row gap"; for (const [l, fn] of buttons) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = l; b.onclick = fn; r.appendChild(b); } if (buttons.length) d.appendChild(r);
+}
+function showBlock(id) { const b = BK.ws.getBlockById(id); if (b) { BK.ws.centerOnBlock(id); Blockly.common?.setSelected?.(b); } }
+function afterRun() {
+  const e = BK.ending, hit = BK.hitBlock; BK.ending = BK.hitBlock = null; if (missionActive() || !e) return;      // told once
+  if (hit) logHint("The robot hit something while doing this block.", [["Show the block", () => showBlock(hit)]]);
+  else if (e.reason === "done" && BK.runMode === "practice" && programNeeds(bkSave()).needs.has("wheels") && !(e.cm >= 2) && Math.abs((BK.robot?.th || 0) - (BK.startTh || 0)) < 0.09) {
+    const n = checkNow().find((x) => x.rule === "brief"); if (n) logHint(n.text, [["Show the block", () => showBlock(n.block)], ...(n.fix ? [[n.fix.label, () => fixNote(n)]] : [])]);
+  }
+}
+/** Nothing moves on for 8 s because a sensor is silent: say what it waits for. */
+function watchWaiting(ids) {
+  clearTimeout(BK.waitT); if (BK.waitTold) return; const id = ids.find((x) => ["wait_until", "until", "while"].includes(BK.ws.getBlockById(x)?.type)); if (!id) return;
+  BK.waitT = setTimeout(() => { const v = [...BK.values].find(([, x]) => x.v == null); if (!BK.running || !v) return; BK.waitTold = true; logHint(`Still waiting: ${v[0]} has no reading.`, [["Show the block", () => showBlock(id)]]); }, 8000);
+}
 onEvent("blk", (m) => {
   if (!BK.ws) return;
+  if (["world", "robot", "bump", "brake", "log"].includes(m.t)) worldEvent(m);
+  missionEvent(m);
   ({
-    run() { BK.runMode = m.mode; BK.failed = false; setRunning(true); }, active() { glow(m.blocks); }, world() { BK.world = m; drawMap(); }, notify() { toast(m.text, "", { timeout: 8000 }); logLine(m.text, "msg"); },
-    robot() { BK.robot = m; const t = BK.trail, l = t[t.length - 1]; if (!l || Math.hypot(l[0] - m.x, l[1] - m.y) > 3) { t.push([m.x, m.y]); if (t.length > 600) t.shift(); } drawMap(); },
+    run() { $("#bkLog").innerHTML = ""; BK.runMode = m.mode; BK.failed = false; BK.ending = null; BK.startTh = null; setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
+    bump() { BK.hitBlock = (m.blocks || [])[m.blocks.length - 1] || null; }, brake() { if (m.text) logLine(m.text, "warn"); }, notify() { toast(m.text, "", { timeout: 8000 }); logLine(m.text, "msg"); },
+    robot() { BK.startTh ??= m.th; },
     live() { for (const [k, [v, u]] of Object.entries(m.values)) { BK.values.set(k, { v, u }); if (typeof v === "number") { const h = BK.hist.get(k) || []; h.push([Date.now(), v]); if (h.length > 90) h.shift(); BK.hist.set(k, h); } } renderValues(); },
     log() { logLine(m.text, m.level); }, camera() { const c = $("#bkCam"); c.hidden = false; c.src = "data:image/jpeg;base64," + m.jpg; }, speak() { speakers.say(m.text); }, beep() { speakers.beep(m.freq, m.seconds); },
-    error() { BK.failed = true; showError(m.message, m.block); }, stopped() { if (m.finished) logLine("The program is finished.", "end"); },
-    ended() { setRunning(false); if (m.stderr && !BK.failed && m.code) showError("Something unexpected happened. The details may help to find out why.", null, m.stderr); },
+    error() { BK.failed = true; showError(m.message, m.block); }, stopped() { BK.ending = m; const t = endLine(m); if (t && !(missionActive() && (MissionView.state?.won || MissionView.state?.failed))) logLine(t, "end"); },
+    ended() { const ran = BK.ran; BK.ran = null; if (BK.runMode === "robot" && ran) setTimeout(() => rememberMotors(ran), 300); const lost = BK.running && !BK.ending && !BK.failed && BK.runMode === "robot" && !m.stderr; setRunning(false); if (lost) logLine(ENDINGS.link.replace("stopped", "stops"), "warn"); afterRun(); if (typeof WZ === "undefined" || !WZ) checkAutostartCopy().catch(() => {}); if (m.stderr && !BK.failed && m.code) showError("Something unexpected happened. The details may help to find out why.", null, m.stderr); },
   })[m.t]?.();
 });
 
@@ -376,20 +488,28 @@ onEvent("blk", (m) => {
    ===================================================================== */
 function renderLive() {
   if (!BK.ws) return;
-  const sim = BK.mode === "practice"; $("#bkMap").hidden = !sim; if (sim) drawMap();
+  const sim = BK.mode === "practice"; $("#bkMap").hidden = $("#bkRooms").hidden = !sim; if (sim) drawMap();
   $("#bkIdle").hidden = BK.running || BK.values.size > 0 || !!$("#bkLog").children.length;
-  $("#bkIdle").innerHTML = sim ? `<b>This is your practice robot.</b>Press Run and watch it follow your blocks. Sensors, camera and pins are pretended.` : `<b>Ready to run on ${esc(S.board?.name || "the robot")}.</b>Put the robot on the floor with free space around it. Stop, or closing this window, stops the wheels.`;
+  $("#bkIdle").innerHTML = sim ? `<b>This is your practice robot.</b>Press Run and watch it follow your blocks.${missionActive() ? "" : " You can drag the robot, the balls and the boxes."}` : `<b>Ready to run on ${esc(S.board?.name || "the robot")}.</b>Put the robot on the floor with free space around it. Stop, or closing this window, stops the wheels.`;
   renderControls(); renderValues();
 }
+/** A button that does something for as long as it is held. */
+function holdButton(b, fn) {
+  let on = false; const set = (x) => { if (on === x) return; on = x; b.classList.toggle("held", x); fn(x); };
+  b.onpointerdown = (e) => { if (b.disabled) return; b.setPointerCapture(e.pointerId); set(true); }; b.onpointerup = b.onpointercancel = b.onlostpointercapture = b.onblur = () => set(false);
+  b.onkeydown = (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) set(true); } }; b.onkeyup = (e) => { if (e.key === " " || e.key === "Enter") set(false); };
+}
+/** Pretend values: kept with the program, so they are there from the first moment of the next run. */
+function setFake(k, value) { const f = { ...(BK.meta.fakes || {}) }; if (value === null) delete f[k]; else f[k] = value; if (Object.keys(f).length) BK.meta.fakes = f; else delete BK.meta.fakes; bkSend({ fake: k, value }); changed(); }
 let controlsKey = "";
 function renderControls() {
   const sim = BK.mode === "practice", n = programNeeds(bkSave()), fakes = sim ? [...n.needs].filter((x) => x.startsWith("q:") && !["distance", "heading", "turn_rate", "color", ...BOARD_Q].includes(x.slice(2))).map((x) => x.slice(2)) : [];
   const flags = sim && n.needs.has("camera") ? [["motion", "something moves"], ["faces", "a face is visible"]].filter(([k]) => BK.ws.getAllBlocks(false).some((b) => b.type === (k === "motion" ? "cam_move" : "cam_faces"))) : [];
-  const key = JSON.stringify([BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
+  const key = JSON.stringify([BK.name, BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
   const box = $("#bkControls"); box.innerHTML = ""; const off = !BK.running;
   const group = (t) => { const d = document.createElement("div"); d.className = "bk-group"; d.innerHTML = `<div class="h-sub">${t}</div>`; box.appendChild(d); return d; };
-  const hold = (b, fn) => { b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); b.classList.add("held"); fn(true); }; b.onpointerup = b.onpointercancel = () => { b.classList.remove("held"); fn(false); }; b.onkeydown = (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) fn(true); }; b.onkeyup = (e) => { if (e.key === " " || e.key === "Enter") fn(false); }; };
-  const slider = (parent, name, min, max, val, unit, fn) => { const l = document.createElement("label"); l.className = "bk-slide"; l.innerHTML = `<span></span><input type="range" min="${min}" max="${max}" step="any" value="${val}"><b></b>`; $("span", l).textContent = name; const i = $("input", l), o = $("b", l); i.disabled = off; const show = () => o.textContent = Math.round(i.value) + (unit ? " " + unit : ""); show(); i.oninput = () => { show(); fn(+i.value); }; parent.appendChild(l); };
+  const hold = (b, fn) => { holdButton(b, fn); b.addEventListener("pointerup", () => b.blur()); };      // after a click the space bar stops the robot again
+  const slider = (parent, name, min, max, val, unit, fn, always) => { const l = document.createElement("label"); l.className = "bk-slide"; l.innerHTML = `<span></span><input type="range" min="${min}" max="${max}" step="any" value="${val}"><b></b>`; $("span", l).textContent = name; const i = $("input", l), o = $("b", l); i.disabled = off && !always; const show = () => o.textContent = Math.round(i.value) + (unit ? " " + unit : ""); show(); i.oninput = () => { show(); fn(+i.value); }; l.follow = (v) => { i.value = v; show(); }; parent.appendChild(l); return l; };
   if (n.buttons.length || n.sliders.length || n.needs.has("pad")) {
     const g = group("Your controls"), row = document.createElement("div"); row.className = "bk-btns"; g.appendChild(row);
     for (const name of n.buttons) { const b = document.createElement("button"); b.className = "btn"; b.textContent = name; b.disabled = off; hold(b, (on) => bkSend({ button: name, on })); row.appendChild(b); }
@@ -399,8 +519,11 @@ function renderControls() {
   if (fakes.length || n.pins.length && sim || flags.length) {
     const g = group("Pretend sensors");
     const R = { temperature: [-10, 60, 24], humidity: [0, 100, 45], light: [0, 1000, 300], tilt_fb: [-90, 90, 0], tilt_lr: [-90, 90, 0], shake: [0, 200, 0], pressure: [950, 1050, 1013], voltage: [0, 14, 11.8], current: [0, 2000, 450], battery: [0, 100, 80] };
-    for (const q of fakes) if (R[q]) slider(g, qInfo(q)[0], ...R[q], qInfo(q)[2], (value) => bkSend({ fake: q, value }));
-    for (const [k, name] of [...n.pins.map((p) => ["pin " + p, "pin " + p]), ...flags]) { const l = document.createElement("label"); l.className = "check"; l.innerHTML = `<input type="checkbox" ${off ? "disabled" : ""}><span></span>`; $("span", l).textContent = name; $("input", l).onchange = (e) => bkSend({ fake: k, value: e.target.checked ? 1 : 0 }); g.appendChild(l); }
+    for (const q of fakes) if (R[q]) {
+      const mine = BK.meta.fakes?.[q], l = slider(g, qInfo(q)[0], R[q][0], R[q][1], mine ?? R[q][2], qInfo(q)[2], (value) => { l.classList.remove("auto"); setFake(q, value); }, true);
+      l.dataset.fake = q; l.classList.toggle("auto", mine == null); l.title = "Move it to pretend a value. Double click: it changes by itself again."; l.ondblclick = () => { l.classList.add("auto"); setFake(q, null); };
+    }
+    for (const [k, name] of [...n.pins.map((p) => ["pin " + p, "pin " + p]), ...flags]) { const l = document.createElement("label"); l.className = "check"; l.innerHTML = `<input type="checkbox" ${BK.meta.fakes?.[k] ? "checked" : ""}><span></span>`; $("span", l).textContent = name; $("input", l).onchange = (e) => setFake(k, e.target.checked ? 1 : 0); g.appendChild(l); }
   }
 }
 function stick(el) {
@@ -423,11 +546,13 @@ function renderValues() {
   valuesT = setTimeout(() => { valuesT = 0;
     const box = $("#bkValues"); if (!BK.values.size) { box.innerHTML = ""; return; }
     for (const el of [...box.children]) if (!BK.values.has(el.dataset.k)) el.remove();
+    for (const l of $$("#bkControls .auto[data-fake]")) { const x = BK.values.get(qInfo(l.dataset.fake)[0])?.v; if (typeof x === "number") l.follow(x); }
     for (const [k, { v, u }] of BK.values) {
       let el = [...box.children].find((x) => x.dataset.k === k);
       if (!el) { el = document.createElement("div"); el.className = "bk-val"; el.dataset.k = k; el.innerHTML = "<span></span><b></b><em></em>"; $("span", el).textContent = k; box.appendChild(el); }
       $("b", el).textContent = text2(v); if (!["var", "list", "show", "pin", "sent"].includes(u) && typeof v === "number") $("b", el).insertAdjacentHTML("beforeend", `<small> ${esc(u)}</small>`);
-      const h = BK.hist.get(k); $("em", el).innerHTML = h && h.length > 2 ? spark(h) : "";
+      const h = BK.hist.get(k), pin = /^pin \d+$/.test(k), servo = /^servo /.test(k) && typeof v === "number"; el.classList.toggle("lit", pin && (v === "on" || v === true || v > 0));
+      $("em", el).innerHTML = pin ? '<i class="led"></i>' : servo ? `<svg class="servo" viewBox="0 0 60 34" aria-hidden="true"><path d="M6 30a24 24 0 0 1 48 0"/><line x1="30" y1="30" x2="${(30 - 22 * Math.cos((v * Math.PI) / 180)).toFixed(1)}" y2="${(30 - 22 * Math.sin((v * Math.PI) / 180)).toFixed(1)}"/></svg>` : h && h.length > 2 ? spark(h) : "";
     }
     $("#bkIdle").hidden = true;
   }, 120);
@@ -435,22 +560,6 @@ function renderValues() {
 function logLine(t, level = "say") {
   const box = $("#bkLog"), d = document.createElement("div"); d.className = "l-" + level; d.textContent = t; box.appendChild(d); while (box.children.length > 200) box.firstChild.remove(); box.scrollTop = box.scrollHeight; $("#bkIdle").hidden = true;
 }
-const BALL = { red: "#f2555a", green: "#3fb950", blue: "#4c8dff", yellow: "#f2cc3c", orange: "#f28c28" };
-const DEFAULT_WORLD = { w: 400, h: 300, r: 11, boxes: [[130, 45, 42, 38], [270, 150, 40, 70], [90, 200, 60, 35]], balls: { red: [345, 60], green: [40, 270], blue: [215, 255], yellow: [200, 30], orange: [330, 265] } };
-let mapT = 0;
-function drawMap() { if (!mapT) mapT = requestAnimationFrame(() => { mapT = 0; paintMap(); }); }
-function paintMap() {
-  const c = $("#bkMap"); if (c.hidden || !c.clientWidth) return;
-  const W = BK.world || DEFAULT_WORLD, r = BK.robot || { x: 60, y: 135, th: 0 }, k = devicePixelRatio || 1, w = c.clientWidth, h = w * W.h / W.w; c.style.height = h + "px"; if (c.width !== Math.round(w * k)) { c.width = Math.round(w * k); c.height = Math.round(h * k); }
-  const g = c.getContext("2d"), s = (w * k) / W.w; g.setTransform(s, 0, 0, s, 0, 0); g.fillStyle = "#141a26"; g.fillRect(0, 0, W.w, W.h);
-  g.strokeStyle = "#1e2636"; g.lineWidth = 0.8; for (let x = 50; x < W.w; x += 50) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, W.h); g.stroke(); } for (let y = 50; y < W.h; y += 50) { g.beginPath(); g.moveTo(0, y); g.lineTo(W.w, y); g.stroke(); }
-  g.fillStyle = "#39445c"; for (const [x, y, bw, bh] of W.boxes) { g.beginPath(); g.roundRect(x, y, bw, bh, 5); g.fill(); }
-  for (const [n, [x, y]] of Object.entries(W.balls)) { g.fillStyle = BALL[n]; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill(); }
-  if (BK.trail.length > 1) { g.strokeStyle = "rgba(34,211,238,.45)"; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath(); BK.trail.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
-  if (r.d) { g.strokeStyle = "rgba(255,255,255,.28)"; g.setLineDash([3, 4]); g.lineWidth = 1; g.beginPath(); g.moveTo(r.x, r.y); g.lineTo(r.x + Math.cos(r.th) * (r.d + W.r), r.y - Math.sin(r.th) * (r.d + W.r)); g.stroke(); g.setLineDash([]); }
-  g.save(); g.translate(r.x, r.y); g.rotate(-r.th); g.fillStyle = "#0b0e14"; g.fillRect(-7, -W.r - 1, 14, 4); g.fillRect(-7, W.r - 3, 14, 4); g.fillStyle = "#22d3ee"; g.beginPath(); g.arc(0, 0, W.r - 1, 0, 7); g.fill(); g.fillStyle = "#06222a"; g.beginPath(); g.moveTo(8, 0); g.lineTo(0, 5); g.lineTo(0, -5); g.fill(); g.restore();
-}
-
 /* =====================================================================
    Devices: what is connected, and blocks for it
    ===================================================================== */
@@ -460,7 +569,7 @@ async function loadInventory(announce = false) {
   invBusy = (async () => {
     const before = BK.inv ? new Set(connectedQuantities()) : null; renderDevices();
     try {
-      BK.inv = await api("/api/blocks/inventory");
+      BK.inv = await api("/api/blocks/inventory"); refreshAll(); checkAutostartCopy().catch(() => {}); offerSetup();
       const fresh = before ? connectedQuantities().filter((q) => !before.has(q) && !BOARD_Q.includes(q)) : [];
       if (fresh.length) toast(`New: ${fresh.map((q) => qInfo(q)[0]).join(", ")}`, `Found ${BK.inv.sources[fresh[0]][0].label}. Its blocks are under “My robot”.`, { type: "success", actions: [{ label: "Show the blocks", run: showMyRobot }] });
       else if (announce) toast("Looked again", connectedQuantities().length ? `Connected: ${connectedQuantities().map((q) => qInfo(q)[0]).join(", ")}.` : "No new sensors. Check the wires and that the sensor has power.", { type: "success" });
@@ -470,6 +579,12 @@ async function loadInventory(announce = false) {
     return BK.inv;
   })();
   return invBusy;
+}
+/** First time with this robot: offer to set it up, once. */
+function offerSetup() {
+  const key = "setup:" + (S.board?.id || S.info?.host || ""), seen = S.ui.seen || {}; if (BK.inv?.robot || seen[key] || !blocksActive()) return;
+  S.ui.seen = { ...seen, [key]: 1 }; post("/api/ui", { seen: S.ui.seen }).catch(() => {});
+  toast("Tell me about your robot once", "Then every program knows its wheels and sensors.", { timeout: 20000, actions: [{ label: "Set up my robot", run: () => robotWizard() }] });
 }
 function showMyRobot() { const t = BK.ws.getToolbox(); t.setSelectedItem(t.getToolboxItems()[0]); }
 document.addEventListener("studio:connected", () => { BK.inv = null; updateBkChip(); setTimeout(() => loadInventory(), 2600); });
@@ -497,9 +612,9 @@ function renderDevices() {
     for (const s of inv.serial.filter((x) => !["lidar", "gps", "microros"].includes(x.kind))) h += `<div class="bk-dev">${ic("usb")}<div><b>${esc(s.label)}</b>${s.kind === "values" ? `<span class="chips">${s.names.map((n) => `<button class="chip-b" data-sv="${esc(n)}" data-p="${esc(s.path)}">+ ${esc(n)}</button>`).join("")}</span>` : `<span>${s.kind === "busy" ? "Used by another program right now." : "Quiet. Let it print lines like temp:21.5 and they become blocks."}</span>`}</div></div>`;
     for (const b of inv.boards || []) h += `<div class="bk-dev">${ic("cpu")}<div><b>${esc(b.label)}</b><span>${b.microros ? `Part of ROS${b.microros.node ? ` as “${esc(b.microros.node)}”` : ""}. Its values are under “My robot”.` : b.group === "mcu" ? "Can become part of the robot with micro-ROS." : "Can send its sensor values as blocks."}</span></div>${b.microros ? "" : `<button class="btn sm" data-mcu="${esc(b.key)}">Set up</button>`}</div>`;
     if (![...by].length && !inv.cameras.length && !inv.serial.length) h += `<div class="bk-idle" style="padding:14px">No sensors found. Plug in a USB device, or connect an I2C sensor to pins 1 (3.3V), 3 (data), 5 (clock) and 6 (GND), then press “Look again”.</div>`;
-    if (inv.pins.length || /N2/i.test(inv.model)) h += `<div class="h-sub" style="margin-top:16px">Pins (click one to use it)</div><div class="bk-pins">${Array.from({ length: 40 }, (_, i) => { const n = i + 1, p = inv.pins.find((x) => x.n === n), w = HEADER[n]; return `<button ${p && !p.used ? `data-pin="${n}"` : "disabled"} class="${w ? "pw" : p ? (p.used || p.note ? "sp" : "io") : ""}" title="${esc(w ? `Pin ${n}: ${w}` : p ? `Pin ${n}${p.note ? ": " + p.note : ""}${p.used ? " (in use)" : ""}` : `Pin ${n}`)}"><b>${n}</b>${w ? `<small>${w}</small>` : ""}</button>`; }).join("")}</div>`;
+    if (inv.pins.length || /N2/i.test(inv.model)) h += `<div class="h-sub" style="margin-top:16px">Pins (click one to use it)</div><div class="bk-pins">${Array.from({ length: 40 }, (_, i) => { const n = i + 1, p = inv.pins.find((x) => x.n === n), w = HEADER[n]; return `<button ${p && !p.used ? `data-pin="${n}"` : "disabled"} class="${w ? "pw" : p ? (p.used || pinNotes(inv.robot)[n] ? "mine" : p.note ? "sp" : "io") : ""}" title="${esc(w ? `Pin ${n}: ${w}` : p ? `Pin ${n}${pinNotes(inv.robot)[n] || p.note ? ": " + (pinNotes(inv.robot)[n] || p.note) : ""}${p.used ? " (in use)" : ""}` : `Pin ${n}`)}"><b>${n}</b>${w ? `<small>${w}</small>` : ""}</button>`; }).join("")}</div>`;
   }
-  box.innerHTML = h;
+  box.innerHTML = h; if (inv) box.prepend(robotCard());
   const on = (sel, fn) => $$(sel, box).forEach((b) => b.onclick = () => fn(b));
   on("[data-a=fix]", () => runBoardCheck({ popup: true, force: true })); on("[data-a=helpers]", () => installHelpers(inv.missing, false)); on("[data-a=again]", () => scanHardware().then(() => loadInventory(true)));
   on("[data-q]", (b) => addNode(newBlock("sense", { Q: b.dataset.q, SRC: b.dataset.id }))); on("[data-b]", (b) => addNode(newBlock(b.dataset.b))); on("[data-sv]", (b) => addNode(newBlock("serial", { V: b.dataset.sv, P: b.dataset.p })));
@@ -530,34 +645,79 @@ function initQuick() {
   const inp = $("#bkSay"), box = $("#bkIdeas"); let ideas = [], sel = 0;
   const words = (n) => toWords({ blocks: { blocks: [n] } }).trim().replace(/\n\s*/g, "  ›  ");
   const show = () => {
-    const q = inp.value.trim(); ideas = []; sel = 0;
+    const q = inp.value.trim(); ideas = []; sel = -1; let head = "", make = "";
     if (q) {
-      const n = Lang.sentence(q, { vars: usedNames("var"), smart: smartValue }); if (n) ideas.push({ n, t: chainWords(n), hint: "Enter adds this" });
+      const u = Lang.understand(q, langOpts());
+      if (u.node) { ideas.push({ n: u.node, t: chainWords(u.node), hint: u.sure ? "Enter adds this" : "" }); if (u.sure) sel = 0; head = [u.sure ? "" : u.readAs ? "I read this as" : "I'm not sure. Did you mean", u.note].filter(Boolean).join(". "); }
+      else head = "I'm not sure. Did you mean";
       const ex = BLOCK_EXAMPLES.find((e) => q.length > 3 && e.title.toLowerCase().includes(q.toLowerCase())); if (ex) ideas.push({ ex, t: ex.title, hint: "example program" });
-      for (const d of Lang.search(q).slice(0, 6)) { const b = newBlock(d.id); const t = d.out ? toWords({ blocks: { blocks: [{ type: "say", inputs: { X: { block: b } } }] } }).trim().slice(4).replace(/^\(|\)$/g, "") : words(b); if (!ideas.some((x) => x.t === t)) ideas.push({ n: b, t, hint: CATS.find((c) => c[0] === d.cat)[1], c: CATS.find((c) => c[0] === d.cat)[2] }); }
+      for (const x of (u.ideas || []).slice(0, 6)) { const c = CATS.find((y) => y[0] === DEF[x.node.type]?.cat); if (!ideas.some((y) => y.t === x.words.trim().replace(/\n\s*/g, "  ›  "))) ideas.push({ n: x.node, t: x.words.trim().replace(/\n\s*/g, "  ›  "), hint: c?.[1] || "", c: c?.[2] }); }
+      if (!u.node && /^[a-z][\w ]{1,20}$/i.test(q) && q.split(" ").length <= 3 && okName(q)) make = q;
     }
-    box.hidden = !q; box.innerHTML = ideas.length ? "" : q ? `<div class="none">I don't know that yet. Try words like drive, turn, wait, if, distance, camera, pin…</div>` : "";
-    ideas.forEach((x, i) => { const d = document.createElement("button"); d.className = i === sel ? "on" : ""; d.innerHTML = `<i style="background:${x.c || "var(--accent2)"}"></i><span></span><small></small>`; $("span", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d); });
+    box.hidden = !q; box.innerHTML = q && !ideas.length ? `<div class="none">I don't know that yet. Try words like drive, turn, wait, if, distance, camera, pin…</div>` : q && head ? `<div class="none">${esc(head)}${/[.?!]$/.test(head) ? "" : ":"}</div>` : "";
+    if (make) ideas.push({ make, t: `Make a new block called “${make}”`, hint: "My blocks" });
+    ideas.forEach((x, i) => { const d = document.createElement("button"); d.dataset.i = i; d.className = i === sel ? "on" : ""; d.innerHTML = `<i style="background:${x.c || "var(--accent2)"}"></i><span></span><small></small>`; $("span", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d); });
   };
+  const mark = () => $$("button", box).forEach((c) => c.classList.toggle("on", +c.dataset.i === sel));
   const chainWords = (n) => { const out = []; for (let b = n; b; b = b.next?.block) out.push(words({ ...b, next: undefined })); return out.join("  +  "); };
-  const take = (x) => { if (x.ex) { loadExample(x.ex); } else addNode(x.n); inp.value = ""; show(); inp.focus(); };
-  const loadExample = async (ex) => { if (BK.saveTimer) await saveProgram(); loadProgram(await freeName(ex.title), LangProgram(ex.text)); setTimeout(saveProgram, 80); };
+  const take = (x) => { if (x.ex) loadExample(x.ex); else if (x.make) { addNode({ type: "def", fields: { F: x.make } }); addNode(newBlock("call", { F: x.make })); } else addNode(x.n); inp.value = ""; show(); inp.focus(); };
+  const loadExample = async (ex) => { if (!(await mayLeave())) return; if (BK.running || BK.launching) await stopProgram(); loadProgram(await freeName(ex.title), LangProgram(ex.text)); setTimeout(saveProgram, 80); };
   inp.oninput = show; inp.onfocus = show; inp.onblur = () => { box.hidden = true; };
-  inp.onkeydown = (e) => { if (e.key === "Enter" && ideas[sel]) { e.preventDefault(); take(ideas[sel]); } else if (e.key === "Escape") { inp.value = ""; show(); } else if (["ArrowDown", "ArrowUp"].includes(e.key) && ideas.length) { e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : ideas.length - 1)) % ideas.length; [...box.children].forEach((c, i) => c.classList.toggle("on", i === sel)); } };
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (ideas[sel]) take(ideas[sel]); else if (ideas.length) { sel = 0; mark(); box.classList.remove("nudge"); void box.offsetWidth; box.classList.add("nudge"); } } else if (e.key === "Escape") { inp.value = ""; show(); } else if (["ArrowDown", "ArrowUp"].includes(e.key) && ideas.length) { e.preventDefault(); sel = sel < 0 ? (e.key === "ArrowDown" ? 0 : ideas.length - 1) : (sel + (e.key === "ArrowDown" ? 1 : ideas.length - 1)) % ideas.length; mark(); } };
 }
 
 /* ---------- the program in words ---------- */
 function refreshWords() { BK.wordsEdited = false; $("#bkToBlocks").disabled = true; $("#bkWordErrors").innerHTML = ""; $("#bkWords").value = toWords(bkSave()); }
 function checkWords() {
-  const r = Lang.program($("#bkWords").value, { vars: usedNames("var"), smart: smartValue });
-  $("#bkWordErrors").innerHTML = r.errors.slice(0, 4).map((e) => `<div class="bk-werr">Line ${e.line}: I don't understand “${esc(e.text)}”.${e.ideas.length ? ` Did you mean: ${e.ideas.map((i) => `<code>${esc(i)}</code>`).join(" or ")}` : ""}</div>`).join(""); return r;
+  const r = Lang.program($("#bkWords").value, langOpts()), box = $("#bkWordErrors"); box.innerHTML = "";
+  for (const e of r.errors.slice(0, 4)) {
+    const d = document.createElement("div"); d.className = "bk-werr"; d.textContent = `Line ${e.line}: I don't understand “${e.text}”.${e.ideas.length ? " Did you mean:" : ""}`;
+    for (const i of e.ideas) { const b = document.createElement("button"); b.className = "chip-b"; b.textContent = i.words.trim().replace(/\n\s*/g, "  ›  "); b.onclick = () => replaceLine(e.line, i.words); d.appendChild(b); }
+    box.appendChild(d);
+  }
+  return r;
 }
+function replaceLine(no, words) { const t = $("#bkWords"), l = t.value.split("\n"), ind = l[no - 1].match(/^\s*/)[0]; l[no - 1] = words.split("\n").map((x) => ind + x).join("\n"); t.value = l.join("\n"); t.oninput(); }
+/** Swap all blocks for another version of the program, as one step that Undo takes back. */
+function replaceTree(program, reason, tidyUp) {
+  const old = bkSave(), sx = BK.ws.scrollX, sy = BK.ws.scrollY; Blockly.Events.setGroup(true);
+  try { Blockly.serialization.workspaces.load(program, BK.ws, { recordUndo: true }); if (tidyUp) layout(); else BK.ws.scroll(sx, sy); }
+  catch (e) { Blockly.serialization.workspaces.load(old, BK.ws); toastErr(e, "Could not change the blocks"); return false; } finally { Blockly.Events.setGroup(false); }
+  changed(reason); return true;
+}
+
+/* ---------- program check: usual mistakes, with one-click fixes ---------- */
+const noteKey = (n) => `${n.rule}:${n.block || ""}`;
+function checkNow(p = bkSave()) { try { return check(p, { inv: BK.mode === "robot" ? BK.inv : null, mode: BK.mode, world: currentWorld(), brake: brakeFor() }).filter((n) => n.level === "danger" || !(BK.meta.hush || []).includes(noteKey(n))); } catch (e) { console.error(e); return []; } }
+function refreshCheck() {
+  if (!BK.ws || BK.running || BK.ws.isDragging()) return;
+  for (const n of BK.notes) BK.ws.getBlockById(n.block)?.setWarningText(null, "check");
+  const empty = !BK.ws.getAllBlocks(false).length; BK.notes = empty ? [] : checkNow();
+  const real = BK.notes.filter((n) => n.level !== "tip"), b = $("#bkCheck");
+  for (const n of real) BK.ws.getBlockById(n.block)?.setWarningText(n.text, "check");
+  b.className = "btn bk-check " + (real.length ? "warn" : BK.notes.length ? "tips" : "ok"); b.innerHTML = `${ic(real.length ? "warn" : BK.notes.length ? "bulb" : "checkCircle")}<span>${BK.notes.length ? `${BK.notes.length} ${BK.notes.length === 1 ? "tip" : "tips"}` : "Looks good"}</span>`; b.hidden = empty;
+  if (!$("#bkNotes").hidden) renderNotes();
+}
+function toggleCheck() { const b = $("#bkNotes"); if (!b.hidden) return hideCheck(); b.hidden = false; renderNotes(); }
+function hideCheck() { $("#bkNotes").hidden = true; }
+function renderNotes() {
+  const box = $("#bkNotes"); box.innerHTML = `<div class="row"><b class="grow">${BK.notes.length ? "I looked at your program" : "I looked at your program and found no mistakes."}</b><button class="icon-btn sm" title="Close">${icon("x")}</button></div>`; $(".icon-btn", box).onclick = hideCheck;
+  for (const n of BK.notes) {
+    const d = document.createElement("div"); d.className = "bk-note " + n.level; d.innerHTML = `${ic(n.level === "tip" ? "bulb" : "warn")}<div><p></p><div class="row gap"></div></div>`; $("p", d).textContent = n.text;
+    const add = (l, fn, cls = "") => { const b = document.createElement("button"); b.className = "btn sm " + cls; b.textContent = l; b.onclick = fn; $(".row", d).appendChild(b); };
+    if (n.fix) add(n.fix.label, () => fixNote(n), "primary"); if (n.block) add("Show", () => showBlock(n.block)); if (n.level !== "danger") add("Don't tell me this again", () => { BK.meta.hush = [...(BK.meta.hush || []), noteKey(n)]; changed(); }, "ghost"); box.appendChild(d);
+  }
+}
+function fixNote(n) {
+  if (!checkNow().some((x) => noteKey(x) === noteKey(n))) return toast("That is already done", "The program has changed since then.");      // a second click, or an old line in the log
+  if (replaceTree(applyFix(bkSave(), n.fix.ops), "fix")) { hideError(); setTimeout(() => showBlock(n.block), 60); }
+}
+
 function wordsToBlocks() {
   const r = checkWords(); if (r.errors.length) return toast("Some lines are not clear yet", "See the notes under the text.", { type: "warn" });
-  const old = bkSave();
-  Blockly.Events.setGroup(true); try { Blockly.serialization.workspaces.load(r.program, BK.ws, { recordUndo: true }); layout(); } catch (e) { Blockly.serialization.workspaces.load(old, BK.ws); return toastErr(e, "Could not turn it into blocks"); } finally { Blockly.Events.setGroup(false); } changed(); refreshWords(); toast("Turned into blocks", "", { type: "success", timeout: 1800 });
+  if (!replaceTree(r.program, "words", true)) return; refreshWords(); toast("Turned into blocks", (r.notes || []).join(" "), { type: "success", timeout: r.notes?.length ? 7000 : 1800 });
 }
-function showPython() { modal({ icon: "fileCode", title: "The Python behind your blocks", subtitle: "For the curious. The blocks write this for you.", wide: true, body: `<pre class="bk-pre">${esc(toPython(bkSave()).replace(/^ *at\(.*\)\n/gm, ""))}</pre>`, actions: [{ label: "Close", primary: true, value: 1 }] }); }
+function showPython() { modal({ icon: "fileCode", title: "The Python behind your blocks", subtitle: "For the curious. The blocks write this for you.", wide: true, body: `<pre class="bk-pre">${esc(pythonOf(bkSave()).replace(/^ *at\(.*\)\n/gm, ""))}</pre>`, actions: [{ label: "Close", primary: true, value: 1 }] }); }
 
 /* ---------- background tasks (installing, building) while on the blocks screen ---------- */
 const taskText = {};
@@ -569,5 +729,9 @@ function showTask(j, line, ended) {
   $("b", b).textContent = j.title; $("div span", b).textContent = line; $("[data-a=x]", b).onclick = () => b.hidden = true; $("[data-a=d]", b).onclick = () => { selectJob(j.id); goAdvanced(); showPanel("output"); };
 }
 
-window.addEventListener("keydown", (e) => { if (!blocksActive() || $(".modal-back")) return; if (e.key === "F5") { e.preventDefault(); e.shiftKey ? stopProgram() : runProgram(); } }, true);
+window.addEventListener("keydown", (e) => { if (!blocksActive() || $(".modal-back")) return; 
+  if (e.key === "F5") { e.preventDefault(); e.shiftKey ? stopProgram() : runProgram(); }
+  else if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); $("#bkSay").focus(); }
+  else if (e.key === " " && BK.running && BK.runMode === "robot" && !e.target.closest?.("input:not([type=range], [type=checkbox]), textarea, select, [contenteditable], #bkControls button")) { e.preventDefault(); e.stopPropagation(); stopProgram(); } }, true);
 $("#btnPractice").onclick = () => enterBlocks();
+$("#btnMissions").onclick = () => missionsDialog();
