@@ -7,6 +7,7 @@
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/blocks.css">
 </head>
 <body>
 
@@ -18,10 +19,11 @@
       <img src="/static/icon.svg" alt="" class="home-logo">
       <div>
         <h1>ODROID ROS Studio</h1>
-        <p>Write, build and run ROS&nbsp;2 code on your ODROID&nbsp;N2 — right from this computer.</p>
+        <p>Build robot programs from blocks. No coding needed.</p>
       </div>
     </header>
 
+    <button class="guide-banner practice-banner" id="btnPractice"><div class="gi"><i data-icon="puzzle"></i></div><div><b>Try it now, without a robot</b><span>Snap blocks together and watch a practice robot drive around on the screen.</span></div><i data-icon="chev"></i></button>
     <div class="home-grid">
       <div class="card">
         <div class="card-head">
@@ -62,16 +64,67 @@
       </div>
     </div>
     <footer class="home-foot muted small">
-      Your password is only kept in memory while the app is open. Tip: after connecting once, use
-      <b>Board → Passwordless login</b> so you never need to type it again.
+      Your password is only kept in memory while the app is open.
     </footer>
+  </div>
+</section>
+
+<!-- ======================= BLOCKS (the main screen) ======================= -->
+<section id="blocks" class="screen" hidden>
+  <header class="bk-top">
+    <div class="bk-l"><img src="/static/icon.svg" alt="" class="bk-logo">
+    <button class="btn" id="bkProgram" title="Your programs"><i data-icon="puzzle"></i><span id="bkName">My program</span><i data-icon="chevdown"></i></button>
+    <span class="muted small" id="bkSaved"></span></div>
+    <div class="bk-c">
+    <div class="seg bk-mode" id="bkMode" title="Where the program runs">
+      <button data-mode="practice"><i data-icon="school"></i>Practice</button>
+      <button data-mode="robot"><i data-icon="cpu"></i>Robot</button>
+    </div>
+    <button class="btn success bk-run" id="bkRun" title="Run (F5)"><i data-icon="play"></i><span>Run</span></button>
+    <button class="btn danger bk-run" id="bkStop" title="Stop (Shift F5)" disabled><i data-icon="stop"></i><span>Stop</span></button></div>
+    <div class="bk-r">
+    <button class="board-chip" id="bkChip"><span class="dot"></span><span id="bkChipText"></span></button>
+    <button class="btn" id="bkAdvanced" title="Files, terminal, ROS tools">Advanced</button></div>
+  </header>
+  <div class="bk-main">
+    <div class="bk-work">
+      <div id="bkDiv"></div>
+      <div class="bk-quick">
+        <div id="bkIdeas" class="bk-ideas" hidden></div>
+        <label class="bk-say"><i data-icon="sparkle"></i><input id="bkSay" autocomplete="off" spellcheck="false" placeholder="Say what the robot should do, e.g.  if distance is less than 20 then stop"></label>
+      </div>
+      <div id="bkTask" class="bk-task" hidden></div>
+    </div>
+    <aside class="bk-side">
+      <div class="seg" id="bkTabs">
+        <button data-tab="live"><i data-icon="activity"></i>Live</button>
+        <button data-tab="devices"><i data-icon="usb"></i>Devices</button>
+        <button data-tab="words"><i data-icon="edit"></i>In words</button>
+      </div>
+      <div class="bk-tab" data-tab="live">
+        <div id="bkError" class="bk-error" hidden></div>
+        <canvas id="bkMap" hidden></canvas>
+        <img id="bkCam" alt="Camera picture" hidden>
+        <div id="bkControls"></div>
+        <div id="bkValues" class="bk-values"></div>
+        <div id="bkLog" class="bk-log" aria-live="polite"></div>
+        <div id="bkIdle" class="bk-idle"></div>
+      </div>
+      <div class="bk-tab" data-tab="devices" id="bkDevices"></div>
+      <div class="bk-tab" data-tab="words">
+        <p class="muted small">Your program as sentences. You can edit them, or write a new program here.</p>
+        <textarea id="bkWords" spellcheck="false" aria-label="Program in words"></textarea>
+        <div id="bkWordErrors"></div>
+        <div class="row gap"><button class="btn primary sm" id="bkToBlocks" disabled>Turn into blocks</button><button class="btn sm ghost" id="bkPython">Show Python</button></div>
+      </div>
+    </aside>
   </div>
 </section>
 
 <!-- ======================= IDE ======================= -->
 <section id="ide" class="screen" hidden>
   <header id="topbar">
-    <div class="brand"><img src="/static/icon.svg" alt=""><span>ROS Studio</span></div>
+    <button class="btn sm" id="tbBlocks" title="Back to building with blocks"><i data-icon="puzzle"></i>Blocks</button>
     <button class="board-chip" id="boardChip" title="Board details">
       <span class="dot"></span><span id="chipText">—</span><span class="chip-distro" id="chipDistro"></span>
     </button>
@@ -239,11 +292,17 @@
 <div id="menu" class="menu" hidden></div>
 <div id="modalRoot"></div>
 
+<script src="/static/vendor/blockly/blockly_compressed.js"></script>
+<script src="/static/vendor/blockly/en.js"></script>
 <script src="/static/vendor/xterm/xterm.js"></script>
 <script src="/static/vendor/xterm/addon-fit.js"></script>
 <script src="/static/vendor/monaco/vs/loader.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/learn.js"></script>
 <script src="/static/hardware.js"></script>
+<script src="/static/blocks_defs.js"></script>
+<script src="/static/blocks_lang.js"></script>
+<script src="/static/blocks_examples.js"></script>
+<script src="/static/blocks.js"></script>
 </body>
 </html>

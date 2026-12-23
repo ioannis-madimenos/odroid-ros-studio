@@ -16,7 +16,7 @@ SHARE="$ROOT/usr/share"
 mkdir -p "$LIB" "$ROOT/usr/bin" "$SHARE/applications" "$SHARE/doc/$PKG" "$ROOT/DEBIAN"
 
 # application files
-cp studio.py server.py examples.py hardware.py "$LIB/"
+cp studio.py server.py examples.py hardware.py blocks_api.py blocks_runtime.py "$LIB/"
 echo "$VERSION" > "$LIB/VERSION"
 cp -r static "$LIB/"
 touch "$LIB/.packaged"          # tells studio.py to use the system's Python packages
@@ -36,7 +36,7 @@ cat > "$SHARE/applications/$PKG.desktop" <<'ENTRY'
 Type=Application
 Name=ODROID ROS Studio
 GenericName=ROS 2 IDE
-Comment=Write, build and run ROS 2 code on your ODROID
+Comment=Program your robot with building blocks
 Exec=odroid-ros-studio
 Icon=odroid-ros-studio
 Terminal=false
@@ -65,6 +65,10 @@ Files: usr/lib/odroid-ros-studio/static/vendor/monaco/*
 Copyright: Microsoft Corporation
 License: MIT
 
+Files: usr/lib/odroid-ros-studio/static/vendor/blockly/*
+Copyright: The Blockly authors
+License: Apache-2.0
+
 Files: usr/lib/odroid-ros-studio/static/vendor/xterm/*
 Copyright: The xterm.js authors
 License: MIT
@@ -83,11 +87,11 @@ Recommends: python3-pyqt6.qtwebengine | python3-pyqt5.qtwebengine, python3-venv,
 Suggests: avahi-utils
 Maintainer: ioannis-madimenos <214000718+ioannis-madimenos@users.noreply.github.com>
 Homepage: https://github.com/ioannis-madimenos/odroid-ros-studio
-Description: easy desktop IDE for ROS 2 on an ODROID board
- Write, build and run ROS 2 code on an ODROID N2 (or any Linux board) from
- your computer over SSH: finds the board on the network, code editor,
- terminals, one-click build and run, live ROS graph, board health, and a
- guided tour with example projects for people new to ROS 2.
+Description: program a robot on an ODROID board with building blocks
+ Snap blocks together (or type plain sentences) and run them on an ODROID N2
+ or any Linux board over SSH. Recognizes connected sensors, cameras and pins,
+ has a practice robot on the screen, and includes a code editor, terminals
+ and ROS 2 tools for advanced use.
 CONTROL
 
 mkdir -p dist

@@ -13,11 +13,8 @@ On **Ubuntu 22.04** the built-in window engine is too old for the editor, so the
 browser. For the desktop window run once: `odroid-ros-studio --install-window` (about 400 MB). `apt` installs everything it needs
 (Python, SSH and the Qt window) from Ubuntu's own repositories.
 
-New to ROS 2? After connecting to your board, click **Start here** for a 10-minute guided tour.
-
-**New in this version:** the Hardware panel checks the board setup on every connection (with one-click
-fixes), detects microcontrollers, cameras, LiDARs, GPS, game controllers and I2C sensors as you plug them
-in, and installs **micro-ROS** on ESP32 / Raspberry Pi Pico / Teensy boards with one click. The micro-ROS
-firmware reports the I2C sensors wired to the microcontroller and publishes an MPU6050 IMU automatically.
+**New in version 3: building blocks.** Robot programs are now made by snapping blocks together, or by typing plain
+sentences. The app recognizes connected sensors, pins, cameras and controllers and offers blocks for them. A practice
+robot on the screen lets you try everything without hardware. All earlier tools are under **Advanced**.
 
 Remove it with `sudo apt remove odroid-ros-studio` (your saved boards stay in `~/.config/odroid-ros-studio`).

@@ -15,6 +15,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Tests (robot runtime, pseudocode)
+        run: |
+          node tests/lang.test.js &
+          L=$!
+          tests/run.sh
+          wait $L
       - name: Build the package
         run: |
           VERSION="$(cat VERSION)"

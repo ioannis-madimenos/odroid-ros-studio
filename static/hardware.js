@@ -25,7 +25,7 @@ async function runBoardCheck({ popup = false, force = false } = {}) {
   const todo = S.check.checks.filter((c) => ["fail", "warn"].includes(c.status) && (c.fix || c.id === "ros"));
   const dismissed = new Set(store.get(dismissKey(), []));
   const fresh = todo.filter((c) => force || !dismissed.has(c.id));
-  if (popup && fresh.length) setupPopup(todo);
+  if (popup && fresh.some((c) => force || c.id !== "ros")) setupPopup(todo);
   else if (force && !todo.length) toast("The board is ready", "Everything needed for ROS and hardware is set up.", { type: "success" });
   return S.check;
 }
@@ -41,7 +41,7 @@ async function setupPopup(items) {
   body.innerHTML = `<p>A few things on <b>${esc(S.board?.name || S.info.host)}</b> should be set up before building robots. Tick what to fix: the app does it in one go${S.check.checks.some((c) => c.id === "sudo") ? " (the board will ask for your password once)" : ""}.</p>
     <div class="fix-list">${items.map((c) => {
       const [ico, col] = statusIcon(c.status);
-      return `<label class="fix-item"><input type="checkbox" value="${esc(c.fix || c.id)}" checked>${ic(ico, "ic", `color:${col}`)}<div><b>${esc(c.title)}</b><span>${esc(c.detail)}</span>${c.why ? `<em>${esc(c.why)}</em>` : ""}</div></label>`;
+      return `<label class="fix-item"><input type="checkbox" value="${esc(c.fix || c.id)}" ${c.id === "ros" ? "" : "checked"}>${ic(ico, "ic", `color:${col}`)}<div><b>${esc(c.title)}</b><span>${esc(c.detail)}</span>${c.why ? `<em>${esc(c.why)}</em>` : ""}</div></label>`;
     }).join("")}</div>`;
   const v = await modal({ icon: "wrench", title: "Let's get your board ready", wide: true, body,
     actions: [{ label: "Not now", value: "later" }, { label: "Fix selected", icon: "wrench", primary: true, run: async () => $$("input:checked", body).map((i) => i.value) }] });

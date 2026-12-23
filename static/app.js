@@ -85,6 +85,7 @@ const ICONS = {
   doctor: '<path d="M11 2v2M5 2v2M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/>',
   params: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  puzzle: '<path d="M9 4h6v3.2a1.8 1.8 0 1 0 3.4 1V8H21v6h-2.6a1.8 1.8 0 1 0 0 3H21v3.5H4V8h5V4Z"/>',
   usb: '<circle cx="12" cy="20" r="1.6"/><path d="M12 18.4V4M9.5 6.5 12 3l2.5 3.5M12 14l-4.5-2.2V9M12 12l4.5-2.2V7.6"/><rect x="15.5" y="5.6" width="2" height="2"/><circle cx="7.5" cy="8" r="1"/>',
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>',
   gamepad: '<rect x="2" y="6" width="20" height="12" rx="6"/><path d="M6 12h4M8 10v4M15 13h.01M18 11h.01"/>',
@@ -176,7 +177,7 @@ function toast(title, msg = "", opts = {}) {
   (opts.actions || []).forEach((a, i) => {
     const b = document.createElement("button");
     b.className = "btn sm" + (i === 0 ? " primary" : ""); b.textContent = a.label;
-    b.onclick = () => { close(); a.run(); }; acts.appendChild(b);
+    b.onclick = () => { close(); S.userAsked = true; try { a.run(); } finally { S.userAsked = false; } }; acts.appendChild(b);
   });
   if (!acts.children.length) acts.remove();
   const close = () => { el.style.transition = "opacity .2s, transform .2s"; el.style.opacity = "0"; el.style.transform = "translateY(6px)"; setTimeout(() => el.remove(), 200); };
@@ -378,6 +379,7 @@ function rankItems(all, q, key = (x) => x.label) {
 function showScreen(name) {
   $("#home").hidden = name !== "home";
   $("#ide").hidden = name !== "ide";
+  $("#blocks").hidden = name !== "blocks";
 }
 
 function renderBoards() {
@@ -600,6 +602,7 @@ function enterIDE() {
   setTimeout(fitAll, 60);
   stopAutoReconnect();
   emit("connected", S.board);
+  if (!S.ui.advanced) enterBlocks();        // blocks are the normal way to work; everything else is "Advanced"
 }
 
 function leaveIDE(lost) {
@@ -624,7 +627,7 @@ function autoReconnect(attempt = 0) {
   const label = $("#bnText");
   if (label && attempt) label.innerHTML = `<b>Connection lost — reconnecting automatically</b> (attempt ${attempt}). Waiting for the board to come back…`;
   autoTimer = setTimeout(async () => {
-    if (S.connected || $("#ide").hidden) return;
+    if (S.connected || !$("#home").hidden) return;
     try {
       const r = await connectFlow(params, S.password, { quiet: true });
       if (r === "need_password") return;  // the buttons in the banner take over
@@ -653,7 +656,7 @@ async function disconnect(force) {
     const msg = [dirty && `${dirty} file(s) have unsaved changes (they will be lost)`, running && `${running} job(s) will be stopped`].filter(Boolean).join(". ") + ".";
     if (!(await confirmModal("Disconnect from the board?", msg, { okLabel: "Disconnect", danger: true }))) return;
   }
-  S.userDisconnect = true; stopAutoReconnect();
+  S.userDisconnect = true; stopAutoReconnect(); await leaveBlocks();
   try { await post("/api/disconnect"); } catch (e) {}
   setTimeout(() => { S.userDisconnect = false; }, 1500);
   clearInterval(statsTimer);
@@ -687,6 +690,7 @@ function rosDistro() { const m = (S.board?.ros_setup || "").match(/\/opt\/ros\/(
    Layout: activity bar, sidebar, panel, sashes
    ===================================================================== */
 function showView(name, toggle = false) {
+  if (!$("#blocks").hidden) { if (name === "hardware") return blocksTab("devices"); goAdvanced(); }
   const ws = $("#workbench");
   if (toggle && S.view === name && !ws.classList.contains("noside")) { ws.classList.add("noside"); $$("#activity [data-view]").forEach((b) => b.classList.remove("on")); setTimeout(fitAll, 20); return; }
   ws.classList.remove("noside");
@@ -701,6 +705,7 @@ function showView(name, toggle = false) {
   setTimeout(fitAll, 20);
 }
 function showPanel(name) {
+  if (!$("#blocks").hidden && S.userAsked) goAdvanced();
   const c = $("#center"); c.classList.remove("nopanel");
   S.panel = name;
   $$(".panel-tabs > button").forEach((b) => b.classList.toggle("on", b.dataset.panel === name));
@@ -1982,6 +1987,7 @@ function showHelp() {
 function commands() {
   const cur = currentPackage();
   return [
+    { label: "Back to blocks", icon: "puzzle", run: () => $("#tbBlocks").click() },
     { label: "Start here: guided tour and examples", icon: "school", run: () => openGuide() },
     { label: "Create an example project…", icon: "school", run: () => openGuide("examples") },
     { label: "Install ROS 2 on the board", icon: "download", run: () => installRos() },
@@ -2074,6 +2080,7 @@ function initIDE() {
   $("#tbSettings").onclick = openSettings;
   $("#tbDisconnect").onclick = () => disconnect();
   $("#boardChip").onclick = () => showView("board");
+  $("#tbBlocks").onclick = () => { S.ui.advanced = false; post("/api/ui", { advanced: false }).catch(() => {}); enterBlocks(); };
   // files
   $("#fNewFile").onclick = () => newEntry("newfile");
   $("#fNewDir").onclick = () => newEntry("mkdir");
@@ -2146,6 +2153,7 @@ window.studioQuitInfo = () => [[...S.files.values()].filter((f) => f.dirty).leng
    Boot
    ===================================================================== */
 (async () => {
+  if (document.readyState === "loading") await new Promise((r) => document.addEventListener("DOMContentLoaded", r));
   hydrateIcons();
   initHome();
   connectEvents();

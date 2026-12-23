@@ -66,6 +66,7 @@ warnings.filterwarnings("ignore", message=".*DSA.*")
 warnings.filterwarnings("ignore", module=r"asyncssh")  # old ciphers deprecated by cryptography: harmless noise
 import asyncssh  # noqa: E402
 from examples import EXAMPLES, PACKAGE_XML, PY_TEMPLATES, SETUP_CFG, SETUP_PY, example_files, launch_file  # noqa: E402
+import blocks_api  # noqa: E402
 import hardware  # noqa: E402
 if os.environ.get("STUDIO_DEBUG"):
     import logging
@@ -448,6 +449,12 @@ def build_command(spec: dict) -> tuple:
         if not ids:
             raise AppError("Nothing to fix.")
         return "Fix board setup", wrap_command(hardware.fix_script(ids, time.time()), False, ros=False)
+    elif kind == "blocks_deps":
+        try:
+            cmd = blocks_api.install_packages_command(spec.get("packages") or [])
+        except ValueError as exc:
+            raise AppError(str(exc))
+        return "Install helpers for blocks", wrap_command(cmd, False, ros=False)
     elif kind == "mcu_flash":
         port, typ = dev_arg(spec), str(spec.get("type", ""))
         if typ not in hardware.DEVICE_TYPES:
@@ -569,7 +576,7 @@ async def api_board_delete(request):
 async def api_ui_save(request):
     d = await request.json()
     cfg = load_config()
-    cfg["ui"].update({k: v for k, v in d.items() if k in ("fontSize", "autoSave", "wordWrap", "minimap", "sidebar", "bottomHeight")})
+    cfg["ui"].update({k: v for k, v in d.items() if k in ("fontSize", "autoSave", "wordWrap", "minimap", "sidebar", "bottomHeight", "advanced")})
     save_config(cfg)
     return web.json_response(cfg["ui"])
 
@@ -1886,7 +1893,7 @@ async def watchdog(app):
 async def index(request):
     """Serve the page with versioned asset URLs, so an updated app never runs stale cached files."""
     html = (STATIC / "index.html").read_text()
-    for name in ("app.js", "app.css", "learn.js", "hardware.js"):
+    for name in ("app.js", "app.css", "learn.js", "hardware.js", "blocks_defs.js", "blocks_lang.js", "blocks_examples.js", "blocks.js", "blocks.css"):
         f = STATIC / name
         if f.exists():
             html = html.replace(f"/static/{name}\"", f"/static/{name}?v={int(f.stat().st_mtime)}\"")
@@ -1945,6 +1952,8 @@ def make_app(port: int, token: str) -> web.Application:
         web.get("/ws/events", ws_events),
         web.get("/ws/term", ws_term),
     ])
+
+    blocks_api.setup(app, sys.modules[__name__])
 
     async def on_startup(_app):
         _app["watchdog"] = asyncio.create_task(watchdog(_app))

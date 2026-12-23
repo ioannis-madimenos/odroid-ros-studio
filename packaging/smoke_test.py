@@ -102,6 +102,25 @@ def main():
         pr = call("POST", "/api/microros/project", {"dev": "/dev/ttyUSB0", "type": "esp32", "name": "ci_node"})
         assert pr["project"].endswith("/microros/ci_node"), pr
 
+        step("block programs: practice, then on the board over SSH")
+        code = ("from blocks_runtime import *\nv = Vars()\n@when_started\ndef a():\n    at('x'); save_data('ci', 42); drive_cm('forward', 5, 90) if SIM else None\n"
+                "    say('ok')\nrun()\n")
+        csv = os.path.expanduser("~/blocks_data/ci.csv")
+        on_board = r["info"]["home"] + "/blocks_data/ci.csv"
+        for mode in ("practice", "robot"):
+            if os.path.exists(csv):
+                os.remove(csv)
+            call("POST", "/api/fs/op", {"op": "delete", "path": on_board}, ok=False)
+            call("POST", "/api/blocks/run", {"name": "ci", "mode": mode, "code": code})
+            for _ in range(60):
+                time.sleep(0.2)
+                if not call("GET", "/api/blocks/programs")["running"]:
+                    break
+            text = open(csv).read() if mode == "practice" else call("GET", "/api/fs/read?path=" + on_board)["content"]
+            assert "42" in text, (mode, text)
+        inv = call("GET", "/api/blocks/inventory")
+        assert "sources" in inv and "pins" in inv, inv
+
         step("board stats")
         st = call("GET", "/api/board/stats")
         assert st["mem_total"] > 0 and st["cpus"] >= 1, st

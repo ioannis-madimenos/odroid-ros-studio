@@ -1,8 +1,35 @@
-# ODROID ROS Studio 2
+# ODROID ROS Studio 3
 
-A desktop app for writing, building and running ROS 2 code on an ODROID N2 (or any Linux board)
-from your computer, over SSH. Your code lives on the board; the app gives you an editor, terminals,
-one-click build/run and a live view of the ROS graph.
+Program a robot on an ODROID N2 (or any Linux board) **with building blocks**. No coding, no build step:
+snap blocks together, press **Run**, and watch each block light up while the robot does it.
+
+* **101 blocks** for driving, sensors, camera, pins, servos, sound, remote control, memory, maths and ROS.
+* **Smart blocks**: avoid obstacles, follow a colour, follow a wall, keep a distance, thermostat, smooth a jumpy sensor.
+* **It recognizes what is connected.** I2C chips are asked who they are, USB devices are listened to, and pins, cameras,
+  laser scanners, controllers and ROS topics are found. Each one brings its own ready-made blocks under **My robot**.
+* **Say it in words**: type "if distance is less than 20 then stop" and it becomes blocks. Every program can also
+  be read and edited as plain sentences (**In words**).
+* **Practice** without a robot: a simulated robot with sensors and a camera drives around in a room on your screen.
+* **Advanced** keeps everything from version 2: files, code editor, terminals, ROS tools, micro-ROS.
+
+## Blocks in two minutes
+
+1. Start the app and click **Try it now, without a robot**. Pick an example, press **Run**.
+2. Drag blocks from the left, or type what you want in the box at the bottom. Right-click a block → **Try only this**.
+3. Connect your ODROID, switch from **Practice** to **Robot**, press **Run**. **Stop** (or closing the app, or losing
+   the connection) stops the wheels.
+4. Program menu → **Start by itself with the robot** runs a program at power-on, without the laptop.
+
+**Live** shows every value the program uses, with graphs, the camera picture, and controls (buttons, sliders, joystick)
+that appear by themselves when blocks need them. **Devices** lists what is connected and has a clickable map of the pins.
+
+Recognized by themselves: MPU6050/6500/9250, BNO055, ADXL345, BMP280/BME280, SHT3x, AHT20, LM75, DS18B20, MLX90614, DS3231,
+VL53L0X, BH1750, TCS34725, INA219, ADS1115, HMC5883L/QMC5883L, PCA9685 servo boards, SSD1306 displays, RPLIDAR A1/A2
+class scanners, GPS receivers, USB cameras and game controllers, any Arduino that prints `name:value` lines, and ROS topics
+(also from micro-ROS boards). HC-SR04, buttons, LEDs, buzzers, servos and L298N motor drivers connect to pins you choose.
+
+Wheels: ROS robots are driven through `/cmd_vel`. Without ROS, add the block "my robot's motors…" with the pins of
+your motor driver. Camera, voice and display blocks need small helper packages; the app offers to install them.
 
 ## Install on Ubuntu (easiest)
 
@@ -30,7 +57,7 @@ command. No PyCharm needed.
 * Without installing: `./run.sh` (desktop window) or `./run.sh --browser`.
 * From PyCharm: run `studio.py` (desktop window) or `server.py` (browser).
 
-## First connection
+## Connecting to the board
 
 1. Power on the board and connect it to your network (or directly with a cable).
 2. Start the app. Use **Find on network** to scan for it: boards that look like an ODROID are marked.
@@ -41,7 +68,7 @@ command. No PyCharm needed.
 The board is saved on the start screen. If you re-flash it, the app notices that its identity changed
 and offers to forget the old one.
 
-## New to ROS? Start here
+## Advanced: new to ROS? Start here
 
 Click the **graduation-cap button** (top of the left bar) or **"New to ROS 2? Start here"**. It opens
 a guided tour that needs no ROS knowledge:
@@ -80,7 +107,7 @@ Open the **Hardware** panel (USB icon). Everything here is automatic:
 
 ESP32 boards are the best supported; Pico, Teensy, Due and Portenta are marked experimental.
 
-## Everyday use
+## Advanced: everyday use
 
 | Want to… | Do this |
 |---|---|
@@ -124,8 +151,11 @@ editor font size and auto-save before build. Saved boards: `~/.config/odroid-ros
 
 * `studio.py`: desktop app (starts the backend and the window).
 * `server.py`: backend (SSH, SFTP, jobs, ROS); also runs alone in browser mode.
+* `blocks_runtime.py`: runs block programs on the robot (sensor drivers, driving, camera, practice world). `blocks_api.py`: its server side.
+* `static/blocks_defs.js`: the table of all blocks. Add a line there to add a block. `blocks_lang.js` understands sentences.
+* `tests/run.sh`, `node tests/lang.test.js`: tests, no hardware needed.
 * `examples.py`: the example projects and node templates (beginner-commented).
 * `packaging/`: .deb build script and the end-to-end test. Pushing a tag `vX.Y.Z` builds, tests
   (Ubuntu 22.04 + 24.04) and publishes a release automatically (`.github/workflows/release.yml`).
-* `static/`: user interface. Bundled: Monaco Editor and xterm.js (MIT).
+* `static/`: user interface. Bundled: Blockly (Apache-2.0), Monaco Editor and xterm.js (MIT).
 * The previous version of the app is the first commit in the git history.

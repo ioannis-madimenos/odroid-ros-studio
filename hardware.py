@@ -64,9 +64,9 @@ def evaluate_checks(kv: dict, laptop_epoch: float, ws_ok: bool) -> list:
     on = lambda k: kv.get(k) == "1"  # noqa: E731
     apt = on("APT")
     distros = kv.get("ROS_DISTROS", "").split()
-    add("ros", "ROS 2 installed", "ok" if distros else "fail",
-        f"ROS 2 {', '.join(distros)}" if distros else "ROS 2 was not found in /opt/ros.",
-        "ROS 2 is the software your robot programs run on.", None if distros else "install_ros")
+    add("ros", "ROS 2", "ok" if distros else "warn",
+        f"ROS 2 {', '.join(distros)}" if distros else "Not installed. Blocks work without it.",
+        "Only needed for ROS robots, micro-ROS boards and the advanced tools. Takes 10-30 minutes.", None if distros else "install_ros")
 
     if distros:
         tools_ok = on("COLCON") and on("ROSDEP")
