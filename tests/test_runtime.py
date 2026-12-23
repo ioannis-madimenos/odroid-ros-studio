@@ -393,12 +393,34 @@ class Safety(unittest.TestCase):
             for _ in rt.doing_for(20):
                 rt._behave(lambda: rt.steer(50, 0))
                 rt.drive("backward", 50)
-        for body in (plain, nested, smart_then_drive):
+
+        def timed():
+            for _ in rt.doing_for(20):
+                rt.drive_for("forward", 50, 0.1), rt.wait(0.05)
+
+        def inner_without_driving():
+            for _ in rt.doing_for(20):
+                rt.drive("forward", 50)
+                for _ in rt.doing_for(0.3):
+                    pass
+        for body in (plain, nested, smart_then_drive, timed, inner_without_driving):
             t = threading.Thread(target=body, daemon=True)
             t.start(), time.sleep(0.15)
             self.other(rt.stop_driving)
             t.join(1)
             self.assertEqual((body.__name__, t.is_alive(), rt.robot.goal), (body.__name__, False, (0.0, 0.0)))
+
+    def test_an_early_stop_does_not_end_a_for_that_starts_driving_later(self):
+        rounds = []
+
+        def later():
+            for _ in rt.doing_for(1):
+                rt.wait(0.15), rt.drive_for("forward", 50, 0.05), rounds.append(1)
+        t = threading.Thread(target=later, daemon=True)
+        t.start(), time.sleep(0.05)
+        self.other(rt.stop_driving)
+        t.join(2)
+        self.assertGreater(len(rounds), 2)
 
     def test_own_stop_does_not_end_the_for(self):
         rounds = []

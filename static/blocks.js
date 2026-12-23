@@ -198,7 +198,7 @@ window.addEventListener("pagehide", () => {      // don't lose the last change w
   fetch("/api/blocks/program", { method: "POST", keepalive: body.length < 60000, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
 });
 function goAdvanced() { showScreen("ide"); setTimeout(() => { fitAll(); terms.forEach((t) => t.closed && t.reconnect()); }, 30); }
-async function leaveBlocks() { if (BK.running) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; BK.wantMode = ""; }
+async function leaveBlocks() { if (BK.running || BK.launching) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; BK.wantMode = ""; }
 async function goHome() { if (S.connected) return disconnect(); await leaveBlocks(); renderBoards(); showScreen("home"); }
 function setMode(m, byUser) {
   if (byUser) BK.wantMode = m;       // someone who chose Practice stays in Practice, also after a reconnect
@@ -238,7 +238,7 @@ function loadProgram(name, data, tidyUp = true) {
 function layout() { let y = 24; for (const b of BK.ws.getTopBlocks(true)) { const p = b.getRelativeToSurfaceXY(); b.moveBy(28 - p.x, y - p.y); y += b.getHeightWidth().height + 40; } BK.ws.scroll(8, 8); }
 async function openProgram(name) {
   if (BK.saveTimer) await saveProgram();
-  if (BK.running) await stopProgram();
+  if (BK.running || BK.launching) await stopProgram();
   try { loadProgram(name, await api("/api/blocks/program?" + qs({ name })), false); $("#bkSaved").textContent = ""; } catch (e) { toastErr(e, "Could not open it"); }
 }
 function changed() {
@@ -290,7 +290,7 @@ async function gallery(first) {
   body.innerHTML = `<button data-ex=""><i class="gx">＋</i><b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}"><i class="gx">${e.icon}</i><b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
   const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: true, body, actions: [{ label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
   const id = await done; if (id === null) return;
-  if (BK.saveTimer) await saveProgram(); if (BK.running) await stopProgram();
+  if (BK.saveTimer) await saveProgram(); if (BK.running || BK.launching) await stopProgram();
   const e = BLOCK_EXAMPLES.find((x) => x.id === id);
   loadProgram(await freeName(e ? e.title : "My program"), LangProgram(e ? e.text : "when the program starts")); setTimeout(saveProgram, 80);
 }
@@ -307,8 +307,8 @@ async function runProgram(program = null) {
   if (!(p.blocks?.blocks || []).length) return toast("Nothing to run yet", "Drag a block in from the left, or type what the robot should do.", { type: "warn" });
   if (BK.mode === "robot") {
     if (!BK.inv) {
-      if (BK.starting) return;
-      BK.starting = true; $("#bkRun").disabled = true; $("#bkStop").disabled = false; $("#bkRun span").textContent = "Looking…";
+      const turn = (stops || 0) + 1; if (BK.starting === turn) return;      // a Run after Stop counts again
+      BK.starting = turn; $("#bkRun").disabled = true; $("#bkStop").disabled = false; $("#bkRun span").textContent = "Looking…";
       try { await loadInventory(); } finally { BK.starting = false; $("#bkRun").disabled = false; $("#bkStop").disabled = !BK.running; $("#bkRun span").textContent = "Run"; }
       if (BK.mode !== "robot" || BK.name !== name || BK.stops !== stops) return;     // connection lost, Stop pressed, or another mode or program meanwhile
       if (!program) p = bkSave();          // the blocks may have been edited meanwhile
@@ -329,8 +329,10 @@ async function runProgram(program = null) {
   }
   $("#bkLog").innerHTML = ""; BK.values.clear(); BK.hist.clear(); BK.trail = []; BK.robot = null; $("#bkCam").hidden = true; blocksTab("live");
   $("#bkRun").disabled = true; $("#bkStop").disabled = false;      // Stop works while it is still starting
+  BK.launching = (BK.launching || 0) + 1;
   try { await post("/api/blocks/run", { name: BK.name, mode: BK.mode, code: toPython(p) }); }
-  catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; $("#bkStop").disabled = !BK.running; }
+  catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; }
+  finally { if (!--BK.launching) $("#bkStop").disabled = !BK.running; }
 }
 async function stopProgram() { BK.stops = (BK.stops || 0) + 1; try { await post("/api/blocks/stop"); } catch (e) { toastErr(e); } }
 function tryBlock(block) {
@@ -340,7 +342,7 @@ function tryBlock(block) {
   runProgram(d.out ? start({ type: "for_time", id: "t", inputs: { N: { shadow: { type: "num", fields: { NUM: 20 } } }, DO: { block: { type: "show", id: block.id, inputs: { X: { block: j }, L: { shadow: { type: "txt", fields: { TEXT: "result" } } } } } } } }) : start(j));
 }
 function setRunning(on) {
-  BK.running = on; $("#bkRun").disabled = false; $("#bkStop").disabled = !on; $("#bkRun span").textContent = on ? "Restart" : "Run"; $("#blocks").classList.toggle("is-running", on);
+  BK.running = on; $("#bkRun").disabled = false; $("#bkStop").disabled = !on && !BK.launching; $("#bkRun span").textContent = on ? "Restart" : "Run"; $("#blocks").classList.toggle("is-running", on);
   if (!on) { glow([]); BK.robotMoving = false; } renderLive();
 }
 function glow(ids) { const want = new Set(ids); for (const id of BK.active) if (!want.has(id)) BK.ws.getBlockById(id)?.getSvgRoot().classList.remove("bk-now"); for (const id of want) BK.ws.getBlockById(id)?.getSvgRoot().classList.add("bk-now"); BK.active = want; }

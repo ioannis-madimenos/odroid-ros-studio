@@ -140,7 +140,7 @@ const Lang = (() => {
         const v = arg(d, g.arg, s.slice(pos, e), ctx, depth, got); if (!v) continue;
         got[g.arg] = v;
         const r = go(i + 1, e);
-        if (r && r.rest && !next && !/^\s*(then|do|,|:)/i.test(s.slice(e)) && !sentence(r.rest, ctx)) continue;
+        if (r && r.rest && !next && !/^\s*(then|do|,|:)/i.test(s.slice(e)) && !several(r.rest, ctx, 1)) continue;
         if (r) return r;
       }
       return null;
@@ -169,7 +169,7 @@ const Lang = (() => {
         let body = r.rest, other = null;
         if (r.d.id === "if" || r.d.id === "ifelse") { const mm = mask(body); const i = mm.search(/(?:^|[ ,])(?:else|otherwise)\b/); if (i >= 0) { other = body.slice(i).replace(/^[ ,]*(?:else|otherwise)[ ,]*/i, ""); body = body.slice(0, i).replace(/[ ,]+$/, ""); } }
         const inside = several(body, ctx, depth); if (!inside) continue;
-        if (r.d.id === "for_time" && inside.next) {      // "for 3 seconds drive forward then stop": the stop comes afterwards
+        if (inside.next && (r.d.id === "for_time" || (["while", "until"].includes(r.d.id) && !/(?:\b(?:then|do)|[,:])\s*$/i.test(s.slice(0, s.length - r.rest.length))))) {      // "for 3 seconds drive forward then stop": the stop comes afterwards
           let p = inside; while (p.next && !["stop", "stop_all"].includes(p.next.block.type)) p = p.next.block;
           if (p.next) { r.node.next = p.next; delete p.next; }
         }
@@ -235,7 +235,7 @@ const Lang = (() => {
         out.push(node);
         if (d.hat) {      // steps typed under "when ..." without indenting belong to it
           let j = i; while (lines[j]?.s.startsWith("#")) j++;
-          if (minInd === 0 && !node.inputs?.DO && lines[j] && !lines[j].blank && lines[j].ind === l.ind && !D.DEF[sentence(lines[j].s, ctx)?.type]?.hat) { const inside = block(0); if (inside) node.inputs = { ...(node.inputs || {}), DO: { block: inside } }; }
+          if (minInd === 0 && lines[i - 1] === l && !(node.inputs?.DO && last(node.inputs.DO.block).type === "stop_all") && lines[j] && !lines[j].blank && lines[j].ind === l.ind && !D.DEF[sentence(lines[j].s, ctx)?.type]?.hat) { const inside = block(0); if (inside) node.inputs = { ...(node.inputs || {}), DO: { block: chain([node.inputs?.DO?.block, inside]) } }; }
           break;
         }
       }

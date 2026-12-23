@@ -57,6 +57,9 @@ say("set ball color to 5", "set ball color to 5");
 check("names are the same with and without capitals", () => assert.strictEqual(D.toWords(L.program("set Speed to 50\nchange speed by 10\ndrive forward at the speed %").program).trim(), "set Speed to 50\nchange Speed by 10\ndrive forward at Speed %"));
 check("steps under 'when' without indenting", () => { const r = L.program("when the program starts\n# go\ndrive forward\nwait 2 seconds\nstop"); assert.deepStrictEqual([r.errors.length, r.program.blocks.blocks.length], [0, 1]); });
 check("a device name does not swallow what follows", () => { for (const w of ["(value angle from USB device /dev/ttyACM0 but between 0 and 180)", "(value data of topic /chatter is at most 5)"]) { const b = L.sentence("say " + w)?.inputs.X.block; assert.ok(b && !["serial", "topic_val"].includes(b.type), w + JSON.stringify(b)); } });
+say("if distance < 20 stop and turn left", "if distance is less than 20 then\n    stop driving\n    turn left 90 degrees");
+say("repeat until distance < 20 drive forward then stop", one("repeat until distance < 20 drive forward") + "\nstop driving");
+check("first step on the 'when' line, the rest under it", () => { for (const t of ["when the program starts drive forward\nwait 2 seconds\nstop", "when the program starts, drive forward\nwait 2 seconds\nstop"]) assert.ok(/drive\([\s\S]*wait\([\s\S]*stop_driving\(/.test(D.toPython(L.program(t).program)), t); });
 const words = (t) => { const r = L.program(t); return [r.errors.length, D.toWords(r.program).trim()]; };
 check("else if owns its lines", () => assert.deepStrictEqual(words("if distance < 20 then\n    stop\nelse if distance < 50 then\n    turn left 20 degrees\nelse\n    drive forward"),
   [0, "if distance is less than 20 then\n    stop driving\nelse\n    if distance is less than 50 then\n        turn left 20 degrees\n    else\n        drive forward at 50 %"]));

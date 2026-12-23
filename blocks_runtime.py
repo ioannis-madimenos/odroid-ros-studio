@@ -2096,6 +2096,8 @@ class Robot:
                 raise _Cancelled
             self.goal, _here.wheels = (float(lin), float(ang)), _cancel[0]
         _here.drove = bool(lin or ang)
+        if _here.drove and getattr(_here, "since", None) is None:     # first move inside this "for"
+            _here.since = _here.wheels - getattr(_here, "own", 0)
         show_live("driving", ("stopped" if not lin and not ang else "forward" if lin > 0 else "backward" if lin < 0
                               else "turning left" if ang > 0 else "turning right"), "")
 
@@ -2190,11 +2192,13 @@ def doing_for(seconds):
     limits.append(time.monotonic() + num(seconds))
     outer, ended = getattr(_here, "drove", False), False
     others = lambda: _cancel[0] - getattr(_here, "own", 0)       # noqa: E731   "stop driving" used by other stacks
-    before = others()
+    before, since = others(), getattr(_here, "since", None)
+    _here.since = None
     _here.drove = _here.cancelled = False
 
     def taken():
-        return others() != before and (getattr(_here, "drove", False) or getattr(_here, "cancelled", False))
+        moved = _here.since is not None                          # only a stop after the first move in here counts
+        return others() != (_here.since if moved else before) and (moved or getattr(_here, "cancelled", False))
     try:
         while time.monotonic() < limits[-1] and not ended:
             yield
@@ -2206,6 +2210,7 @@ def doing_for(seconds):
             robot.release()
     finally:
         limits.pop()
+        _here.since = _here.since if since is None else since
         _here.cancelled = ended                                  # ends a "for" around this one too
         _here.drove = outer and robot.goal != (0.0, 0.0)         # a "for" around this one still has to stop the wheels
 
