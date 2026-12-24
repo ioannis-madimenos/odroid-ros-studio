@@ -3,7 +3,7 @@
 .bk-main.big { grid-template-columns: 1fr 1fr; }
 #bkRooms { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; container-type: inline-size; } #bkRooms .btn { min-width: 0; padding: 0 8px; } #bkRooms [data-r="room"] { flex: 0 1 auto; } #bkRooms [data-r="room"]:disabled { opacity: 1; background: none; border-color: transparent; padding-left: 2px; font-weight: 600; }
 #bkRooms .btn > span:not(.ic) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #bkRooms [data-r="start"], #bkRooms [data-r="big"] { flex: none; } #bkRooms .grow { width: 0; }
-@container (max-width: 345px) { #bkRooms [data-r="big"] > span:not(.ic) { display: none; } }
+#bkRooms [data-r="big"] > span:not(.ic) { display: none; } @container (min-width: 346px) { #bkRooms [data-r="big"] > span:not(.ic) { display: inline; } }      /* older browser engines: only the icon */
 .bk-bumped > .blocklyPath { stroke: var(--bad) !important; stroke-width: 4px !important; filter: drop-shadow(0 0 8px rgba(248, 113, 113, .8)); }
 .rm-pic { display: block; width: 100%; border-radius: 8px; }
 .rm-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }

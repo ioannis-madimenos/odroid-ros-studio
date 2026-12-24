@@ -279,7 +279,7 @@ case = _case("wizard")
 @case
 def trust_question_is_plain():
     r"""const real = api; api = async (p, o) => { if (p !== "/api/connect") return real(p, o); const e = new Error("x"); e.data = { need_trust: true, fingerprint: "SHA256:abc", algorithm: "ssh-ed25519" }; throw e; };
-    const r = connectFlow({ host: "a", user: "b" }).catch((e) => e.message); await until(() => modalText().includes("your own board")); must(!$(".modal .fp").checkVisibility(), "fingerprint is under Details"); clickText("Cancel", $("#modalRoot")); same(await r, "Connection cancelled."); api = real;"""
+    const r = connectFlow({ host: "a", user: "b" }).catch((e) => e.message); await until(() => modalText().includes("your own board")); must(!$(".modal .fp").closest("details").open, "fingerprint is under Details"); clickText("Cancel", $("#modalRoot")); same(await r, "Connection cancelled."); api = real;"""
 
 
 @case
