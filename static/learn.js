@@ -7,8 +7,8 @@
    ===================================================================== */
 const HINTS = [
   { re: /(ros2|colcon): command not found|setup\.bash: No such file or directory/,
-    title: "ROS 2 is not set up on the board",
-    text: "The board could not find ROS 2. Either it is not installed yet, or Settings points to the wrong ROS setup file.",
+    title: "ROS 2 is not set up on the robot",
+    text: "The robot could not find ROS 2. Either it is not installed yet, or Settings points to the wrong ROS setup file.",
     action: () => ({ label: "Install ROS 2", run: installRos }) },
   { re: /Package '([^']+)' not found/,
     title: "ROS can't find the package “$1”",
@@ -24,7 +24,7 @@ const HINTS = [
     action: () => ({ label: "Build now", run: buildAll }) },
   { re: /ModuleNotFoundError: No module named '([^']+)'/,
     title: "Python can't find the module “$1”",
-    text: "If it is a ROS package (like rclpy, std_msgs, geometry_msgs) add it to package.xml and run “Install dependencies”. If it is a normal Python library, install it on the board (for example in the Terminal: sudo apt install python3-<name>).",
+    text: "If it is a ROS package (like rclpy, std_msgs, geometry_msgs) add it to package.xml and run “Install dependencies”. If it is a normal Python library, install it on the robot (for example in the Terminal: sudo apt install python3-<name>).",
     action: () => ({ label: "Install dependencies", run: () => startJob({ kind: "rosdep" }) }) },
   { re: /(IndentationError|SyntaxError|TabError): ?(.*)/,
     title: "There is a typo in the Python code",
@@ -36,34 +36,34 @@ const HINTS = [
     title: "“$2” doesn't exist on this $1",
     text: "Often a spelling mistake, or a field of a message that is named differently. In the ROS panel, “Send a message…” shows all fields of a message type." },
   { re: /Killed signal terminated program|internal compiler error: Killed|virtual memory exhausted|Cannot allocate memory/,
-    title: "The board ran out of memory while building",
+    title: "The robot ran out of memory while building",
     text: "Compiling C++ uses a lot of RAM. Set “Build workers” to 1 in Settings and build again.",
     action: () => ({ label: "Open settings", run: openSettings }) },
   { re: /Could not find a package configuration file provided by "([^"]+)"|Could NOT find ([\w-]+)/,
     title: "A needed package (“$1”) is missing",
-    text: "Your package depends on something that isn't installed on the board. “Install dependencies” installs everything listed in your package.xml files.",
+    text: "Your package depends on something that isn't installed on the robot. “Install dependencies” installs everything listed in your package.xml files.",
     action: () => ({ label: "Install dependencies", run: () => startJob({ kind: "rosdep" }) }) },
   { re: /No space left on device/,
-    title: "The board's disk is full",
+    title: "The robot's disk is full",
     text: "Free some space: Clean workspace removes build files, or delete large files in the Terminal." },
   { re: /Unable to locate package ros-/,
-    title: "This ROS package isn't available for your board",
+    title: "This ROS package isn't available for your robot",
     text: "Check that the package name matches your ROS 2 version (shown in the status bar), and that the ROS apt source is set up (Install ROS 2 does that)." },
   { re: /Sorry, try again|sudo: \d+ incorrect password attempts?/,
     title: "Wrong password",
-    text: "The board rejected the password. Use the password of your user on the board, then run the task again." },
+    text: "The robot rejected the password. Use the password of your user on the robot, then run the task again." },
   { re: /is not in the sudoers file|user .* is not allowed to execute/,
     title: "Your user isn't allowed to use sudo",
-    text: "This task needs administrator rights. Log in on the board as an admin user, or ask whoever set up the board to add your user to the sudo group." },
+    text: "This task needs administrator rights. Log in on the robot as an admin user, or ask whoever set up the robot to add your user to the sudo group." },
   { re: /Permission denied/,
     title: "Permission denied",
-    text: "The board refused access to a file or device. For your own scripts, right-click the file → Make executable. For hardware (serial ports, GPIO) your user may need to be in the right group, e.g. sudo usermod -aG dialout $USER (then reconnect)." },
+    text: "The robot refused access to a file or device. For your own scripts, right-click the file → Make executable. For hardware (serial ports, GPIO) your user may need to be in the right group, e.g. sudo usermod -aG dialout $USER (then reconnect)." },
   { re: /Temporary failure in name resolution|Could not resolve host|Network is unreachable/,
-    title: "The board has no internet",
-    text: "Downloading failed. Check that the board's network cable/Wi-Fi has internet access, then try again." },
+    title: "The robot has no internet",
+    text: "Downloading failed. Check that the robot's network cable/Wi-Fi has internet access, then try again." },
   { re: /Could not get lock|Unable to acquire the dpkg frontend lock/,
-    title: "Another installation is running on the board",
-    text: "The board is already installing updates. Wait a few minutes and try again." },
+    title: "Another installation is running on the robot",
+    text: "The robot is already installing updates. Wait a few minutes and try again." },
 ];
 function findHints(text, job) {
   if (!text) return [];
@@ -104,13 +104,13 @@ async function createExample(id, { open = true } = {}) {
    Install ROS 2 / new launch file
    ===================================================================== */
 async function installRos() {
-  if (!S.connected) return;
+  if (!S.connected || installBusy()) return;
   const have = (S.info.ros_distros || []).length;
   const ok = await modal({
-    icon: "download", title: "Install ROS 2 on the board?",
+    icon: "download", title: "Install ROS 2 on the robot?",
     body: `<p>${have ? `ROS 2 <b>${esc(S.info.ros_distros.join(", "))}</b> is already installed. Running this again is safe: it only adds what's missing.` :
-      "This installs ROS 2 with the official packages from ros.org, picking the right version for the board's Ubuntu."}</p>
-      <p>It needs <b>internet on the board</b>, downloads about 300 MB and takes <b>10–30 minutes</b> on an ODROID N2. When the board asks for a password, a window pops up here: type the password of your user on the board.</p>
+      "This installs ROS 2 with the official packages from ros.org, picking the right version for the robot's Ubuntu."}</p>
+      <p>It needs <b>internet on the robot</b>, downloads about 300 MB and takes <b>10–30 minutes</b> on an ODROID N2. When the robot asks for a password, a window pops up here: type the password of your user on the robot.</p>
       <p class="muted small">Works on Ubuntu 22.04 (Humble), 24.04 (Jazzy) and 26.04 (Lyrical).</p>`,
     actions: [{ label: "Cancel", value: false }, { label: "Install", icon: "download", primary: true, value: true }],
   });
@@ -129,7 +129,7 @@ async function newLaunch(pkg) {
     fields: [
       { key: "package", label: "Package", type: "select", options: pk.map((p) => p.name), value: pkg.name },
       { key: "name", label: "Name", value: "start_all", hint: "Becomes <code>&lt;name&gt;.launch.py</code> in the package's launch folder." },
-      { type: "html", html: '<div class="field"><span>Nodes to start</span><div id="lnNodes"></div></div>' },
+      { type: "html", html: '<div class="fld"><span>Nodes to start</span><div id="lnNodes"></div></div>' },
     ],
     extra: (form) => {
       const sel = $("[name=package]", form);
@@ -213,13 +213,13 @@ function tourSteps() {
   const f = tourFlags(), distros = S.info.ros_distros || [], hp = pkgByName("hello_ros");
   const btn = (label, run, primary = true, iconName) => ({ label, run, primary, icon: iconName });
   return [
-    { title: "ROS 2 is installed on the board", done: distros.length > 0,
-      body: distros.length ? `<p>Found ROS 2 <b>${esc(distros.join(", "))}</b> on the board. ROS 2 is the software that lets robot programs work together.</p>`
-        : `<p>ROS 2 is the software that lets robot programs talk to each other. It isn't installed on this board yet.</p>
-           <p class="more">Click <b>Install ROS 2</b>. It needs internet on the board and takes 10–30 minutes. If the board asks for a password, type the password of your user on the board.</p>`,
+    { title: "ROS 2 is installed on the robot", done: distros.length > 0,
+      body: distros.length ? `<p>Found ROS 2 <b>${esc(distros.join(", "))}</b> on the robot. ROS 2 is the software that lets robot programs work together.</p>`
+        : `<p>ROS 2 is the software that lets robot programs talk to each other. It isn't installed on this robot yet.</p>
+           <p class="more">Click <b>Install ROS 2</b>. It needs internet on the robot and takes 10–30 minutes. If the robot asks for a password, type the password of your user on the robot.</p>`,
       actions: distros.length ? [] : [btn("Install ROS 2", installRos, true, "download")] },
     { title: "Create your first project", done: !!hp,
-      body: `<p>In ROS, code lives in <b>packages</b>: a folder with your programs plus a file that describes them. Packages are kept on the board in <code>${esc((S.board?.ws || "~/ros2_ws") + "/src")}</code>.</p>
+      body: `<p>In ROS, code lives in <b>packages</b>: a folder with your programs plus a file that describes them. Packages are kept on the robot in <code>${esc((S.board?.ws || "~/ros2_ws") + "/src")}</code>.</p>
              <p class="more">Click the button to create <b>hello_ros</b>, a ready-made package with two small programs. You'll see it in the <b>Packages</b> panel on the left.</p>`,
       actions: [btn("Create hello_ros", async () => { await createExample("hello_ros", { open: false }); showView("packages"); }, true, "package")] },
     { title: "Build it", done: !!(hp && hp.built),
@@ -253,7 +253,7 @@ function tourSteps() {
 }
 
 const CONCEPTS = [
-  ["folder", "Workspace", "The folder on the board that holds your ROS code (~/ros2_ws). Your packages go in src/. The build creates build/, install/ and log/: never edit those.", "Files panel"],
+  ["folder", "Workspace", "The folder on the robot that holds your ROS code (~/ros2_ws). Your packages go in src/. The build creates build/, install/ and log/: never edit those.", "Files panel"],
   ["package", "Package", "A folder of related programs, plus package.xml (its name and what it needs) and setup.py or CMakeLists.txt (how to build it).", "Packages panel"],
   ["node", "Node", "One running program. A robot usually runs many: one reads a sensor, one drives the motors, one decides what to do.", "▶ in Packages · running ones in the ROS panel"],
   ["topic", "Topic", "A named channel for a stream of messages, like /cmd_vel (speed commands) or /scan (laser data). Any number of nodes can send and listen.", "ROS panel → Topics"],
@@ -267,11 +267,11 @@ const CONCEPTS = [
 ];
 const FAQ = [
   ["I pressed ▶ and it stops right away", "Look at the Problems tab at the bottom: it explains common errors in plain words. Most often the package isn't built yet or there is a typo in the code."],
-  ["Where are my files?", "On the board, in the workspace folder (see Files). This computer only shows them. To copy a file to this computer, right-click it → Download. To add files, drag them onto the Files panel."],
+  ["Where are my files?", "On the robot, in the workspace folder (see Files). This computer only shows them. To copy a file to this computer, right-click it → Download. To add files, drag them onto the Files panel."],
   ["How do I make my robot move?", "Your robot's motor driver node must listen to the topic /cmd_vel. Try the “Drive in a square” example: it sends speed commands and includes a monitor so you can test without a robot."],
   ["Python or C++?", "Start with Python: easier to read and no compiling. Use C++ later for code that must be very fast."],
   ["Can I break something?", "Your code runs as your normal user. Stop everything with ■ Stop (Shift F5). “Clean workspace” only deletes build results, never your code."],
-  ["How do I use the terminal?", "The Terminal tab at the bottom is a shell on the board with ROS already loaded. Try: ros2 topic list  or  ros2 node list."],
+  ["How do I use the terminal?", "The Terminal tab at the bottom is a shell on the robot with ROS already loaded. Try: ros2 topic list  or  ros2 node list."],
 ];
 
 function scrollGuide(id) { document.getElementById("g-" + id)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -314,7 +314,7 @@ async function renderGuide() {
       const acts = $(".acts", d);
       st.actions.forEach((a) => {
         const b = document.createElement("button");
-        b.className = "btn sm" + (a.primary && (i === current || st.last) ? " primary" : "");
+        b.className = "btn sm" + (a.primary && (i === current || (st.last && current < 0)) ? " primary" : "");
         b.innerHTML = (a.icon ? `<i>${icon(a.icon)}</i>` : "") + esc(a.label);
         b.onclick = async () => { b.disabled = true; try { await a.run(); } catch (e) { toastErr(e); } finally { b.disabled = false; } };
         acts.appendChild(b);
@@ -330,9 +330,9 @@ async function renderGuide() {
       $("b", c).textContent = ex.title; $("p", c).textContent = ex.summary;
       const acts = $(".acts", c);
       const add = (label, run, primary, ico) => { const b = document.createElement("button"); b.className = "btn sm" + (primary ? " primary" : ""); b.innerHTML = (ico ? `<i>${icon(ico)}</i>` : "") + esc(label); b.onclick = run; acts.appendChild(b); };
-      if (!p) add("Create", () => createExample(ex.id), true, "plus");
+      if (!p) add("Create", () => createExample(ex.id), false, "plus");
       else {
-        if (ex.launch[0]) add(p.built ? "▶ Launch" : "Build & launch", () => runSpec({ kind: "launch", package: ex.id, file: ex.launch[0] }), true);
+        if (ex.launch[0]) add(p.built ? "▶ Launch" : "Build & launch", () => runSpec({ kind: "launch", package: ex.id, file: ex.launch[0] }), false);
         add("Open code", async () => { await openFile(`${p.path}/${ex.id}/${ex.open}.py`); S.pkgOpen.add(ex.id); showView("packages"); }, false, "fileCode");
       }
       ebox.appendChild(c);

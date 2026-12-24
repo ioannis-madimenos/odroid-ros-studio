@@ -1,107 +1,95 @@
-/* blocks screen */
-#blocks { display: grid; grid-template-rows: 54px 1fr; }
-.bk-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; padding: 0 12px; background: var(--bg2); border-bottom: 1px solid var(--line); min-width: 0; }
-.bk-l, .bk-c, .bk-r { display: flex; align-items: center; gap: 10px; min-width: 0; } .bk-r { justify-content: flex-end; }
-.bk-logo { width: 26px; height: 26px; }
-#bkName { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
-.bk-mode { margin: 0; } .bk-mode button { padding: 0 12px; }
-.bk-run { height: 38px; padding: 0 18px; font-size: 14px; font-weight: 600; }
-#blocks:not(.is-running) #bkStop { opacity: .45; }
-.bk-main { display: grid; grid-template-columns: 1fr 350px; min-height: 0; }
-.bk-work { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-#bkDiv { position: absolute; inset: 0; }
-.bk-side { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); padding: 10px; }
-.bk-side > .seg { margin-bottom: 10px; flex: none; } .bk-side .seg button { padding: 0 6px; font-size: 12.5px; }
-.bk-tab { flex: 1; min-height: 0; overflow-y: auto; }
-.practice-banner { margin-bottom: 20px; } .practice-banner > i { width: 18px; height: 18px; color: var(--muted); } .practice-banner .gi i { width: 24px; height: 24px; }
+/* The Program screen. */
+#blocks { display: grid; grid-template-rows: var(--top-h) minmax(0, 1fr); }
+/* never display:none: Blockly would measure every word as 0 wide when a program is opened from another screen */
+#blocks[hidden] { display: grid !important; visibility: hidden; pointer-events: none; z-index: -1; }
+#bkName { border: 1px solid transparent; background: none; border-radius: 9px; padding: 5px 9px; margin-left: -9px; font-size: 17px; font-weight: 620; letter-spacing: -.15px; min-width: 60px; max-width: 300px; text-overflow: ellipsis; } #bkName:hover { border-color: var(--line2); } #bkName:focus { border-color: var(--accent); background: var(--surface); outline: 0; box-shadow: 0 0 0 1px var(--accent); }
+#bkSaved { display: inline-block; color: var(--muted); font-size: 13px; margin-left: 6px; } #bkSaved::first-letter { text-transform: uppercase; } #bkSaved.bad { color: var(--bad); font-weight: 560; }
+#bkNameWhy { position: absolute; left: 20px; top: 58px; z-index: 77; padding: 8px 14px; border-radius: 11px; background: var(--menu); border: 1px solid var(--line2); box-shadow: var(--shadow); color: var(--bad); font-size: 13px; } #bkName[aria-invalid] { border-color: var(--bad); }
+.top .vl { width: 1px; height: 22px; background: var(--line); margin: 0 6px; flex: none; }
+#bkCheck { display: inline-flex; align-items: center; gap: 7px; height: 36px; border: 0; background: none; color: var(--text2); padding: 0 9px; border-radius: 9px; white-space: nowrap; font-size: 13.5px; } #bkCheck:hover { background: var(--surface2); } #bkCheck .ic { width: 17px; height: 17px; } #bkCheck.ok .ic { color: var(--good); } #bkCheck.tips .ic { color: var(--accent); } #bkCheck.warn { color: var(--warn); background: var(--warn-soft); font-weight: 560; }
+#bkChip { height: 40px; display: inline-flex; align-items: center; gap: 11px; padding: 0 12px 0 14px; margin: 0 4px 0 6px; border: 1px solid var(--line2); border-radius: var(--radius); background: none; font-weight: 560; white-space: nowrap; min-width: 0; } #bkChip:hover, #bkChip.on { background: var(--surface2); } #bkChip em { font-style: normal; font-weight: 450; color: var(--muted); } #bkChip > .ic { width: 15px; height: 15px; color: var(--muted); } #bkChip > .ic.scr { width: 17px; height: 17px; }
+#bkRun { width: 104px; padding: 0; flex: none; }
+.bk-main { display: grid; grid-template-columns: minmax(0, 1fr) var(--side-panel); min-height: 0; } .bk-main.big { grid-template-columns: 1fr 1fr; } .bk-work { position: relative; min-width: 0; overflow: hidden; background: var(--bg2); } #bkDiv { position: absolute; inset: 0; }
+.bk-side { background: var(--bg); border-left: 1px solid var(--line); padding: 14px 18px 18px; overflow: auto; display: flex; flex-direction: column; }
+.cap { display: flex; align-items: center; margin: 20px 0 6px; min-height: 24px; } .cap h3 { flex: 1; } .cap .link { padding: 0; font-size: 13px; }
+.bk-val { display: flex; align-items: center; gap: 13px; min-height: 46px; border-top: 1px solid var(--line); } .cap + .bk-val { border-top: 0; } .bk-val > .ic { color: var(--muted); width: 20px; height: 20px; } .bk-val b { font-weight: 600; font-size: 16px; font-variant-numeric: tabular-nums; } .bk-val small { display: block; color: var(--muted); font-size: 13px; line-height: 1.35; } .bk-val .icon-btn { width: 32px; height: 32px; margin-right: -6px; } .bk-val .icon-btn .ic { width: 17px; height: 17px; } .bk-val .spark { width: 74px; height: 24px; } .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.bk-val.fold { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; padding: 0; } .bk-val.fold small { font-size: 13.5px; } .bk-val.fold .ic:last-child { width: 18px; height: 18px; margin-right: 1px; } .bk-val.fold[aria-expanded="true"] .ic:last-child { transform: rotate(180deg); }
+.bk-side .hint { color: var(--muted); font-size: 13px; margin-top: 12px; }
+.lone { text-align: center; padding: 26px 4px 22px; } .lone .bot { width: 128px; margin: 0 auto 14px; } .lone p { color: var(--text2); margin-top: 5px; } .bk-side .rb-row { padding: 11px 0; border-top: 1px solid var(--line); border-radius: 0; } .bk-side button.rb-row:hover { background: none; color: var(--text); }
+.said { padding: 9px 13px; margin-top: 7px; border-radius: 4px 13px 13px 13px; background: var(--surface2); } .said.end { background: none; padding: 5px 2px 0; color: var(--muted); font-size: 13px; }
 
-/* Blockly in the app's clothes */
-.blocklyToolbox { padding: 8px 6px !important; border-right: 1px solid var(--line); width: 168px; }
-.blocklyToolboxCategory { height: auto !important; padding: 7px 8px !important; margin-bottom: 2px !important; border-radius: 8px; border-left-width: 5px !important; }
-.blocklyToolboxCategoryIcon { display: none !important; }
-.blocklyTreeRowContentContainer, .blocklyToolboxCategory > div { padding-left: 3px; }
-.blocklyToolboxCategoryLabel { font: 600 13px Inter, "Segoe UI", system-ui, sans-serif !important; }
-.blocklyToolboxSelected { background: var(--surface3) !important; }
-.blocklyToolboxCategory:hover { background: var(--surface2) !important; }
-.blocklyFlyoutLabelText { font: 600 11.5px Inter, "Segoe UI", system-ui, sans-serif !important; fill: var(--muted) !important; }
-.blocklyWidgetDiv .blocklyMenu, .blocklyDropDownDiv { border-radius: 10px !important; }
-.blocklyDropDownContent .blocklyMenuItemContent { font: 500 13px Inter, "Segoe UI", system-ui, sans-serif; }
-.blocklyWidgetDiv .blocklyMenu { background: rgba(30, 36, 52, .98) !important; border: 1px solid var(--line2) !important; padding: 5px !important; }
-.blocklyWidgetDiv .blocklyMenuItem { color: var(--text2) !important; border-radius: 6px; } .blocklyWidgetDiv .blocklyMenuItemHighlight { background: var(--accent-soft) !important; }
+/* "Find a block or say it": sits on top of the block groups, grows over the canvas while it is used */
+.bk-quick { position: absolute; left: 12px; top: 12px; width: calc(var(--groups-w) - 24px); z-index: 75; } .bk-say { background: var(--surface); } .bk-quick.open { width: min(560px, calc(100% - 24px)); } .bk-quick.open .bk-say { box-shadow: 0 0 0 1px var(--accent), var(--shadow); border-color: var(--accent); }
+.bk-ideas { margin-top: 8px; padding: 8px; border-radius: var(--r-menu); background: var(--menu); border: 1px solid var(--line2); box-shadow: var(--shadow); } .bk-quick:not(.open) .bk-ideas { display: none; } .bk-ideas .none { padding: 7px 12px 6px; color: var(--muted); font-size: 13px; }
+/* Blockly's toolbox in our clothes */
+.blocklyToolbox, .blocklyToolboxDiv { top: 64px !important; height: calc(100% - 64px) !important; width: var(--groups-w); padding: 0 12px 12px !important; background: var(--bg) !important; overflow-x: hidden; }
+.bk-work::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--groups-w); background: var(--bg); border-right: 1px solid var(--line); }
+.blocklyToolboxCategory { display: flex; align-items: center; height: 40px !important; margin: 0 0 1px !important; padding: 0 8px !important; border-radius: 11px; cursor: pointer; } .blocklyToolboxCategory:hover { background: var(--surface2) !important; } .blocklyToolboxSelected { background: var(--surface3) !important; }
+.blocklyTreeRowContentContainer { display: flex; align-items: center; gap: 12px; width: 100%; } .blocklyToolboxCategoryLabel { font: inherit !important; font-weight: 520 !important; color: var(--text) !important; white-space: nowrap; }
+[aria-expanded="true"] > .blocklyToolboxCategory .bk-tile.plain .ic { transform: rotate(180deg); }
+.blocklyTreeSeparator { border: 0 !important; border-top: 1px solid var(--line) !important; height: 0 !important; margin: 7px 8px 8px !important; }
+.blocklyToolboxCategoryGroup .blocklyTreeRowContentContainer { padding-left: 0 !important; } .blocklyToolboxCategoryGroup .blocklyToolboxCategory { padding-left: 8px !important; }
+.blocklyFlyoutBackground { fill: var(--surface) !important; fill-opacity: 1 !important; } .blocklyFlyout { filter: drop-shadow(8px 0 18px rgba(0, 0, 0, .22)); } .blocklyFlyoutLabelText { font: 540 13px Inter, "Segoe UI", system-ui, sans-serif !important; fill: var(--text2) !important; }
+.blocklyTrash { display: none; } .blocklySvg { background: none !important; } .blocklyMainBackground { stroke: none !important; } .blocklyScrollbarHandle { fill: var(--line2) !important; opacity: .7; }
+/* Start blocks are yellow: dark words, only on the block itself, not on the blocks inside it */
+.blocklyWarningIcon .blocklyIconShape { fill: #efbd5a; stroke: #2b1d00; } .blocklyWarningIcon .blocklyIconSymbol { fill: #2b1d00; }
+.zelos-renderer .b-start > .blocklyText, .zelos-renderer .b-start > g:not(.blocklyBlock) > .blocklyText { fill: #2b1d00 !important; } .zelos-renderer .b-start > g:not(.blocklyBlock) .blocklyDropdownText tspan { fill: #2b1d00 !important; } .b-start > g:not(.blocklyBlock) > image { filter: brightness(0) opacity(.8); }
+.bk-now > .blocklyPath { stroke: var(--now) !important; stroke-width: 3px !important; }
+.bk-zoom { position: absolute; right: 18px; bottom: 18px; z-index: 12; display: flex; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 3px; color: var(--text2); } .bk-zoom .icon-btn { width: 32px; height: 32px; font-size: 13px; } .bk-zoom .icon-btn .ic { width: 16px; height: 16px; } .bk-zoom .pc { width: auto; min-width: 58px; padding: 0 6px; font-weight: 480; font-variant-numeric: tabular-nums; }
+.bk-notes { position: absolute; right: 16px; top: 12px; z-index: 22; width: min(390px, 80%); padding: 16px 18px; border-radius: var(--r-menu); background: var(--menu); border: 1px solid var(--line2); box-shadow: var(--shadow); } .bk-note { display: flex; gap: 12px; padding-top: 12px; } .bk-note > .ic { color: var(--warn); margin-top: 2px; } .bk-note .acts { display: flex; gap: 8px; margin-top: 10px; }
+
+/* ---------- Blockly's own menus and boxes ---------- */
+#bkDiv pattern line { stroke: var(--dots); } .blocklyInsertionMarker > .blocklyPath { fill: var(--text); }
+.blocklyDropDownContent .blocklyMenuItemContent { font: 500 13px Inter, "Segoe UI", system-ui, sans-serif; } .blocklyDropDownDiv[style*="226, 166, 58"] .blocklyMenuItemContent { color: #2b1d00 !important; }      /* the lists of Start blocks: their yellow #e2a63a from CATS */
+.blocklyWidgetDiv .blocklyMenu { background: var(--menu) !important; border: 1px solid var(--line2) !important; border-radius: var(--r-menu) !important; box-shadow: var(--shadow) !important; padding: 8px !important; } .blocklyDropDownDiv { border-radius: 12px !important; }
+.blocklyWidgetDiv .blocklyMenuItem { color: var(--text) !important; border-radius: 10px; min-height: 36px; padding: 7px 12px !important; } .blocklyWidgetDiv .blocklyMenuItemHighlight { background: var(--accent-soft) !important; } .bk-mrow { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 480; } .bk-mrow .ic { width: 17px; height: 17px; color: var(--muted); } .bk-mrow.bad, .bk-mrow.bad .ic { color: var(--bad); }
 .blocklyWidgetDiv .blocklyMenuItemDisabled .blocklyMenuItemContent { color: var(--muted) !important; }
-.blocklyMainBackground { stroke: none !important; }
-.bk-now > .blocklyPath { stroke: #fff !important; stroke-width: 3px !important; filter: drop-shadow(0 0 7px rgba(255, 255, 255, .55)); }
-.bk-bad > .blocklyPath { stroke: var(--bad) !important; stroke-width: 4px !important; }
-.bk-loose { opacity: .5; }
+.bk-bad > .blocklyPath { stroke: var(--bad) !important; stroke-width: 4px !important; } .bk-loose { opacity: .5; }
 
-/* say it */
-.bk-quick { position: absolute; left: 190px; right: 96px; bottom: 16px; max-width: 720px; margin: 0 auto; z-index: 20; pointer-events: none; }
-.bk-quick > * { pointer-events: auto; }
-.bk-say { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 14px; background: rgba(27, 33, 48, .97); border: 1px solid var(--line2); box-shadow: var(--shadow); }
-.bk-say:focus-within { border-color: var(--accent2); } .bk-say i { color: var(--accent2); }
-.bk-say input { border: 0; background: none; padding: 13px 0; font-size: 14px; box-shadow: none !important; }
-.bk-ideas { margin-bottom: 8px; padding: 6px; border-radius: 14px; background: rgba(27, 33, 48, .98); border: 1px solid var(--line2); box-shadow: var(--shadow); max-height: 46vh; overflow: auto; }
-.bk-ideas button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--text); text-align: left; cursor: pointer; }
-.bk-ideas button.on, .bk-ideas button:hover { background: var(--accent-soft); }
-.bk-ideas i { width: 10px; height: 10px; border-radius: 3px; } .bk-ideas span { flex: 1; } .bk-ideas small, .bk-ideas .none { color: var(--muted); } .bk-ideas .none { padding: 10px; }
-.bk-task { position: absolute; left: 190px; top: 12px; z-index: 21; display: flex; align-items: center; gap: 11px; max-width: 480px; padding: 10px 10px 10px 14px; border-radius: 12px; background: rgba(27, 33, 48, .97); border: 1px solid var(--line2); box-shadow: var(--shadow); }
-.bk-task div { min-width: 0; flex: 1; } .bk-task b { display: block; } .bk-task div span { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+/* ---------- side panel ---------- */
+.bk-side > .seg { flex: none; } .bk-tab { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 14px 18px 0; }
+#bkCam { width: 100%; display: block; border-radius: 12px; border: 1px solid var(--line); }
+.bk-idle { color: var(--muted); font-size: 13px; line-height: 1.55; } .bk-idle .btn { width: 100%; margin-top: 14px; }
+.bk-error { display: flex; gap: 11px; padding: 14px; margin-bottom: 14px; border-radius: 14px; background: var(--bad-soft); } .bk-error > .ic { color: var(--bad); margin-top: 1px; } .bk-error p { margin: 3px 0 10px; color: var(--text2); } .bk-error .row { flex-wrap: wrap; gap: 8px; }
+.bk-group { margin-bottom: 14px; } .bk-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; } .bk-btns .held { background: var(--accent-soft); border-color: var(--accent); }
+.bk-slide { display: grid; grid-template-columns: 96px minmax(0, 1fr) 58px; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; color: var(--text2); } .bk-slide input { min-width: 0; width: 100%; } .bk-slide b { text-align: right; font-weight: 560; font-variant-numeric: tabular-nums; } .bk-slide.auto b::after { content: "by itself"; display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.bk-pad { display: flex; align-items: center; gap: 18px; margin-top: 6px; } .bk-pad .bk-btns { width: 110px; }
+.bk-stick { width: 104px; height: 104px; border-radius: 50%; background: var(--surface2); border: 1px solid var(--line2); display: grid; place-items: center; touch-action: none; cursor: grab; flex: none; } .bk-stick i { width: 42px; height: 42px; border-radius: 50%; background: var(--fill); pointer-events: none; } #blocks:not(.is-running) .bk-stick { opacity: .4; }
+.bk-val em { display: flex; flex: none; } .bk-val > .grow { overflow: hidden; text-overflow: ellipsis; } .bk-val > b { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bk-val > b small { display: inline; font-weight: 480; } .bk-val:first-child { border-top: 0; }
+.bk-val .led { width: 14px; height: 14px; border-radius: 50%; background: #5c3a40; } .bk-val.lit .led { background: #ff5b5b; box-shadow: 0 0 12px 3px rgba(255, 91, 91, .6); } .servo { width: 60px; height: 34px; } .servo path { fill: none; stroke: var(--line2); stroke-width: 3; } .servo line { stroke: var(--accent); stroke-width: 5; stroke-linecap: round; }
+.bk-log { max-height: 320px; overflow-y: auto; } .bk-log:not(:empty)::before { content: "What it says"; display: block; position: sticky; top: 0; padding: 20px 0 6px; background: var(--bg); font-size: 14px; font-weight: 600; } .bk-log > div { padding: 9px 13px; margin-top: 7px; border-radius: 4px 13px 13px 13px; background: var(--surface2); white-space: pre-wrap; word-break: break-word; } .bk-log .l-warn { background: var(--warn-soft); } .bk-log .l-msg, .bk-log .l-end, .bk-log .l-print { background: none; padding: 5px 2px 0; color: var(--muted); font-size: 13px; } .bk-log .row { padding: 8px 0 0; flex-wrap: wrap; }
 
-/* live */
-#bkMap { width: 100%; border-radius: 10px; border: 1px solid var(--line2); display: block; margin-bottom: 10px; }
-#bkCam { width: 100%; border-radius: 10px; border: 1px solid var(--line2); display: block; margin-bottom: 10px; }
-.bk-idle { padding: 18px 10px; color: var(--muted); text-align: center; line-height: 1.55; } .bk-idle b { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
-.bk-error { display: flex; gap: 10px; padding: 12px; margin-bottom: 10px; border-radius: 10px; background: var(--bad-soft); border: 1px solid rgba(248, 113, 113, .4); }
-.bk-error > .ic { color: var(--bad); width: 18px; height: 18px; } .bk-error p { margin: 3px 0 9px; color: var(--text2); } .bk-error .row { flex-wrap: wrap; gap: 6px; }
-.bk-group { margin-bottom: 12px; } .bk-btns { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 6px; } .bk-btns .held { background: var(--accent-soft); border-color: var(--accent); }
-.bk-slide { display: grid; grid-template-columns: 110px 1fr 66px; align-items: center; gap: 8px; margin: 6px 0; font-size: 12.5px; color: var(--text2); } .bk-slide input { padding: 0; accent-color: var(--accent2); } .bk-slide b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
-.bk-pad { display: flex; align-items: center; gap: 18px; margin-top: 6px; } .bk-pad .bk-btns { width: 100px; }
-.bk-stick { width: 104px; height: 104px; border-radius: 50%; background: var(--bg2); border: 1px solid var(--line2); display: grid; place-items: center; touch-action: none; cursor: grab; flex: none; }
-.bk-stick i { width: 42px; height: 42px; border-radius: 50%; background: var(--accent2); pointer-events: none; } #blocks:not(.is-running) .bk-stick { opacity: .4; }
-.bk-values { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-bottom: 10px; }
-.bk-val { padding: 8px 10px; border-radius: 9px; background: var(--bg2); border: 1px solid var(--line); min-width: 0; }
-.bk-val > span { display: block; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bk-val b { display: block; font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; } .bk-val small { font-size: 11px; color: var(--muted); font-weight: 500; }
-.spark { width: 100%; height: 30px; display: block; margin-top: 3px; } .spark polyline { fill: none; stroke: var(--accent2); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-.bk-log { max-height: 260px; overflow-y: auto; font-size: 13px; } .bk-log div { padding: 6px 10px; margin-bottom: 4px; border-radius: 8px; background: var(--surface2); white-space: pre-wrap; word-break: break-word; }
-.bk-log .l-warn { background: var(--warn-soft); } .bk-log .l-msg, .bk-log .l-end, .bk-log .l-print { background: none; color: var(--muted); padding: 2px 10px; }
+/* ---------- words, pictures of programs, dialogs ---------- */
+.bk-tab[data-tab="words"]:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
+#bkWords { flex: 1; min-height: 200px; line-height: 1.65; resize: none; white-space: pre; overflow: auto; }
+.bk-werr { padding: 8px 12px; margin-bottom: 4px; border-radius: 10px; background: var(--warn-soft); font-size: 13px; } .bk-werr .chip-b { margin: 5px 5px 0 0; }
+.chip-b { border: 1px solid var(--line2); background: none; color: var(--text); border-radius: 13px; padding: 3px 11px; font-size: 13px; } .chip-b:hover { border-color: var(--accent); background: var(--accent-soft); }
+.bk-pre { max-height: 55vh; overflow: auto; padding: 14px 16px; margin: 0; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); font: 13px/1.6 var(--mono); }
+.bk-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; } .bk-gallery button { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; text-align: left; padding: 11px 12px 11px 56px; border-radius: 14px; border: 1px solid var(--line2); background: none; color: var(--text); } .bk-gallery button:hover { background: var(--surface2); }
+.bk-gallery .bk-tile { position: absolute; left: 14px; top: 15px; } .bk-gallery b { display: block; font-weight: 600; } .bk-gallery span:not(.bk-tile):not(.ic) { color: var(--muted); font-size: 13px; }
 
-/* devices */
-.bk-dev { display: flex; gap: 11px; align-items: center; padding: 10px 12px; margin-bottom: 7px; border-radius: 10px; background: var(--bg2); border: 1px solid var(--line); } .bk-dev.warn { border-color: rgba(251, 191, 36, .45); }
-.bk-dev > .ic { width: 18px; height: 18px; color: var(--accent2); flex: none; } .bk-dev > div { flex: 1; min-width: 0; } .bk-dev b { display: block; font-weight: 600; } .bk-dev span { color: var(--muted); font-size: 12px; }
-.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; } .chip-b { border: 1px solid var(--line2); background: var(--surface2); color: var(--text2); border-radius: 12px; padding: 3px 9px; font-size: 12px; cursor: pointer; } .chip-b:hover { border-color: var(--accent2); color: var(--text); }
-.bk-pins { display: grid; grid-template-rows: repeat(2, 1fr); grid-auto-flow: column; gap: 3px; overflow-x: auto; padding-bottom: 6px; }
-.bk-pins button { width: 30px; height: 34px; padding: 0; border-radius: 6px; border: 1px solid var(--line); background: var(--bg2); color: var(--muted); font-size: 11px; } .bk-pins small { display: block; font-size: 8px; } .bk-pins b { font-weight: 600; }
-.bk-pins .io { background: rgba(52, 211, 153, .14); color: var(--good); cursor: pointer; } .bk-pins .sp { background: rgba(109, 139, 255, .13); color: var(--accent); cursor: pointer; } .bk-pins button:disabled { cursor: default; } .bk-pins button:not(:disabled):hover { border-color: currentColor; }
+/* a row with a button (bin), and the small pin map */
+.bk-dev { display: flex; gap: 13px; align-items: center; min-height: 56px; padding: 8px 2px; border-top: 1px solid var(--line); } .bk-dev:first-child { border-top: 0; } .bk-dev > .ic { color: var(--muted); } .bk-dev > div { flex: 1; min-width: 0; } .bk-dev b { display: block; font-weight: 600; } .bk-dev span { color: var(--muted); font-size: 13px; }
+.bk-values.old b { color: var(--muted); font-weight: 480; } .bk-values.old .spark { opacity: .4; } #bkParts > .cap { margin-top: 6px; } #bkCam:not([hidden]) ~ #bkParts > .cap, #bkValues:not(:empty) ~ #bkParts > .cap, #bkLog:not(:empty) ~ #bkParts > .cap { margin-top: 24px; } #bkParts .btn { margin-top: 12px; } #bkParts .bk-val .btn { margin-top: 0; }
+.bk-pins { display: grid; grid-template-rows: repeat(2, 1fr); grid-auto-flow: column; gap: 4px; overflow-x: auto; padding: 4px 0 8px; } .bk-pins button { width: 34px; height: 36px; padding: 0; border-radius: 8px; border: 1px solid var(--line2); background: none; color: var(--text); font-size: 12.5px; line-height: 1.1; } .bk-pins small { display: block; font-size: 9px; } .bk-pins b { font-weight: 560; } .bk-pins .pw, .bk-pins button:disabled { border-color: transparent; background: var(--surface2); color: var(--muted); } .bk-pins .mine { border-color: transparent; color: #fff; } .bk-pins button:not(:disabled):hover { border-color: var(--accent); }
 
-/* words, gallery */
-.bk-tab[data-tab="words"]:not([hidden]) { display: flex; flex-direction: column; gap: 8px; } .bk-tab p { margin: 0; }
-#bkWords { flex: 1; min-height: 200px; font-size: 13px; line-height: 1.65; resize: none; white-space: pre; overflow: auto; }
-.bk-werr { padding: 7px 10px; margin-bottom: 4px; border-radius: 8px; background: var(--warn-soft); font-size: 12.5px; }
-.bk-pre { max-height: 55vh; overflow: auto; padding: 14px; margin: 0; border-radius: 10px; background: var(--bg2); font: 12.5px/1.55 var(--mono); }
-.bk-gallery { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
-.bk-gallery button { position: relative; text-align: left; padding: 12px 12px 12px 54px; border-radius: 11px; border: 1px solid var(--line); background: var(--bg2); color: var(--text); cursor: pointer; } .bk-gallery button:hover, .bk-gallery button:focus-visible { border-color: var(--accent2); }
-.bk-gallery .gx { position: absolute; left: 13px; top: 13px; width: 30px; height: 30px; border-radius: 8px; background: var(--accent-soft); color: var(--accent2); font-size: 16px; } .bk-gallery b { display: block; } .bk-gallery span { color: var(--muted); font-size: 12px; }
-@media (max-width: 1000px) { .bk-main { grid-template-columns: 1fr 290px; } #bkSaved, .bk-logo { display: none; } .bk-run { padding: 0 11px; } .bk-mode i { display: none; } }
+/* ---------- on the canvas ---------- */
+.bk-task { position: absolute; left: calc(var(--groups-w) + 12px); top: 12px; z-index: 21; display: flex; align-items: center; gap: 12px; max-width: 480px; padding: 10px 10px 10px 16px; border-radius: var(--r-menu); background: var(--menu); border: 1px solid var(--line2); box-shadow: var(--shadow); } .bk-task div { min-width: 0; flex: 1; } .bk-task b { display: block; font-weight: 600; } .bk-task div span { display: block; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+.bk-notes { max-height: 70%; overflow: auto; } .bk-note p { margin: 0 0 10px; } .bk-note .row { flex-wrap: wrap; gap: 8px; } .bk-note.tip > .ic { color: var(--accent); }
+.bk-ideas { max-height: min(60vh, 520px); overflow: auto; } @media (prefers-reduced-motion: no-preference) { .bk-tile.plain .ic { transition: transform .12s; } .bk-ideas.nudge { animation: bk-nudge .25s; } @keyframes bk-nudge { 40% { transform: translateY(5px); } } }
+#bkCheck.run:hover { background: none; } #bkCheck.run { opacity: 1; font-variant-numeric: tabular-nums; }
+/* nothing in the program yet */
+.bk-empty { position: absolute; left: var(--groups-w); right: 0; top: 50%; transform: translateY(-50%); z-index: 11; margin: 0; padding: 0 30px; text-align: center; color: var(--muted); font-size: 15px; pointer-events: none; }
+/* throwing away: a hint at the foot of the block groups while a block is dragged, all of the column when it would be removed */
+.bk-drop { position: absolute; left: 0; bottom: 0; width: calc(var(--groups-w) - 1px); height: 96px; z-index: 76; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 0 10px; text-align: center; pointer-events: none; background: var(--bg); color: var(--text2); font-size: 13px; font-weight: 540; border-top: 1px solid var(--line); } .bk-drop .ic { width: 22px; height: 22px; }
+.dropping .bk-drop { display: flex; } .drop-now .bk-drop { display: flex; top: 0; height: auto; border-top: 0; color: var(--bad); background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--bg); }
 
-/* program check */
-.bk-check { height: 38px; gap: 7px; font-weight: 600; } .bk-check .ic { width: 16px; height: 16px; } .bk-check.ok { color: var(--good); } .bk-check.tips { color: var(--accent2); } .bk-check.warn { color: var(--warn); border-color: rgba(251, 191, 36, .5); }
-#blocks.is-running .bk-check { visibility: hidden; }
-.bk-notes { position: absolute; right: 16px; top: 12px; z-index: 22; width: min(400px, 70%); max-height: 70%; overflow: auto; padding: 14px; border-radius: 14px; background: rgba(27, 33, 48, .98); border: 1px solid var(--line2); box-shadow: var(--shadow); }
-.bk-note { display: flex; gap: 10px; padding: 11px 0 2px; margin-top: 10px; border-top: 1px solid var(--line); } .bk-note .ic { width: 17px; height: 17px; flex: none; margin-top: 2px; color: var(--accent2); } .bk-note.warn .ic, .bk-note.danger .ic { color: var(--warn); } .bk-note p { margin: 0 0 8px; line-height: 1.5; } .bk-note .row { flex-wrap: wrap; gap: 6px; }
-#bkUndo, #bkRedo { font-size: 17px; } #bkUndo:disabled, #bkRedo:disabled { opacity: .3; }
-.bk-ideas.nudge { animation: bk-nudge .25s; } @keyframes bk-nudge { 40% { transform: translateY(-5px); } }
-.bk-werr .chip-b { margin: 5px 5px 0 0; }
-.bk-log .row { background: none; padding: 6px 0 0; margin: 0; flex-wrap: wrap; }
-.bk-slide.auto b::after { content: "by itself"; display: block; font-size: 10px; color: var(--muted); }
-.bk-val .led { display: block; width: 14px; height: 14px; border-radius: 50%; background: #3a2226; margin-top: 5px; } .bk-val.lit .led { background: #ff5b5b; box-shadow: 0 0 12px 3px rgba(255, 91, 91, .6); }
-.servo { width: 60px; height: 34px; display: block; } .servo path { fill: none; stroke: var(--line2); stroke-width: 3; } .servo line { stroke: var(--accent2); stroke-width: 5; stroke-linecap: round; }
-.bk-pins .mine { background: rgba(34, 211, 238, .2); color: var(--accent2); cursor: pointer; }
-.bk-gallery button.wide { grid-column: 1 / -1; border-color: rgba(34, 211, 238, .45); }
-.bk-keys { width: 100%; border-spacing: 0 7px; } .bk-keys td:first-child { width: 150px; }
-@media (max-width: 1180px) { .bk-check span { display: none; } }
-
-.home-start { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } @media (max-width: 860px) { .home-start { grid-template-columns: 1fr; gap: 0; } }
-.more { margin: 0 0 12px; } .more summary { color: var(--muted); font-size: 12.5px; cursor: pointer; margin-bottom: 8px; }
-#bkProgram { min-width: 0; } #bkName { max-width: 170px; } #bkSaved { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1500px) { #bkSaved { display: none; } }
+/* ---------- sizes ---------- */
+@media (max-width: 1300px) { #bkSaved:not(.bad) { display: none; } #bkChip em { display: none; } }
+@media (max-width: 1180px) {
+  :root { --groups-w: 62px; --side-panel: 292px; } #bkCheck span:not(.ic):not(.spinner) { display: none; } #bkCheck.warn span:not(.ic) { display: inline; } #bkRun { width: 92px; } #bkName { max-width: 190px; } .bk-side { padding: 14px; } .bk-tab { margin: 0 -14px; padding: 14px 14px 0; }
+  .blocklyToolbox, .blocklyToolboxDiv { padding: 0 9px 10px !important; } .blocklyToolboxCategoryLabel { display: none !important; } .bk-quick { left: 9px; width: 44px; } .bk-quick:not(.open) .bk-say { padding: 0 13px; } .bk-quick:not(.open) input { opacity: 0; } .bk-val .spark { display: none; }
+  #bkRooms [data-r="start"] span:not(.ic) { display: none; }
+}
+@media (max-height: 760px) { .blocklyToolboxCategory { height: 36px !important; } }
+@media (min-width: 1900px) { :root { --groups-w: 230px; --side-panel: 384px; } }

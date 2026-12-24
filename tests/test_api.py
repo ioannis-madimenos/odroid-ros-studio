@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -32,6 +33,7 @@ import blocks_api as api  # noqa: E402
 import blocks_runtime as rt  # noqa: E402
 import server  # noqa: E402
 
+WATCHDOG, RUN_REMOTE, WRAP = server.watchdog, server.run_remote, server.wrap_command      # the tests replace them
 LIVING = {"v": 1, "id": "living", "name": "Living room", "w": 400, "h": 300, "start": [60, 135, 0], "boxes": [[130, 45, 42, 38]],
           "balls": {"red": [345, 60]}, "zones": [{"id": "star", "name": "Star", "x": 10, "y": 10, "w": 40, "h": 40, "color": "#ffcc00"}],
           "fakes": {"light": 300, "pin 16": 1, "qr": "hello"}}
@@ -55,7 +57,8 @@ class FakeRobot:
         self.home, self.board, self.jobs, self.clients, self.scan_cancel, self.conn = home, {"id": "abc123", "host": "robot"}, {}, set(), None, None
         self.hw, self.connected, self.lock, self.events, self.commands = {"devices": []}, True, asyncio.Lock(), [], []
         self.inv = {"sources": {}, "pins": [{"n": n} for n in sorted(api.N2_PINS)]}
-        self.info, self.hw_sig, self.sftp = {"home": str(home)}, None, self
+        self.info, self.hw_sig, self.cpu_prev, self.sftp = {"home": str(home)}, None, None, self
+        self.stops, self.next_job, self.seen = 0, 1, True
 
     def require(self):
         if not self.connected:
@@ -84,6 +87,42 @@ class FakeRobot:
                            env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"})
         r.exit_status = r.returncode
         return r
+
+
+class FakeProcess:
+    """A program on the robot: it runs until Ctrl-C (a job) or until it is closed."""
+
+    def __init__(self, encoding):
+        self.stdin, self.stdout, self.stderr, self.returncode, self.written = self, asyncio.StreamReader(), asyncio.StreamReader(), None, []
+        self.encoding, self.closed, self.over = encoding, False, asyncio.Event()
+
+    def write(self, data):
+        self.written.append(data)
+        if data == b"\x03" or (isinstance(data, str) and '"stop"' in data):
+            self.close()
+
+    def close(self):
+        self.closed = True
+        if not self.over.is_set():
+            self.over.set()
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+    async def wait(self, check=False):
+        await self.over.wait()
+
+
+class SlowLink:
+    """A connection on which a new process needs a moment: until go is set."""
+
+    def __init__(self):
+        self.go, self.asked, self.started = asyncio.Event(), 0, []
+
+    async def create_process(self, _command, encoding=None, **_more):
+        self.asked += 1
+        await self.go.wait()
+        self.started.append(FakeProcess(encoding))
+        return self.started[-1]
 
 
 class Api(unittest.IsolatedAsyncioTestCase):
@@ -437,6 +476,330 @@ class Api(unittest.IsolatedAsyncioTestCase):
         inv = await self.get("/api/blocks/inventory")
         self.assertEqual((inv["autostart"], inv["autostart_hash"]), ("", ""))
 
+    async def test_a_new_name_reaches_the_robot(self):
+        for n in ("A", "B"):
+            await self.save(n, program(1))
+        code, base = "run()\n", self.robot.home / ".odroid_blocks"
+        r = await self.post("/api/blocks/autostart", {"on": True, "name": "A", "code": code})
+        self.app["runner"].name = "A"
+
+        async def rename(name, to, expect):
+            await self.post("/api/blocks/op", {"op": "rename", "name": name, "to": to})
+            await asyncio.sleep(0.1)
+            inv = await self.get("/api/blocks/inventory")
+            self.assertEqual((inv["autostart"], inv["autostart_hash"]), (expect, r["hash"]))
+        await rename("B", "C", "A")                  # another program
+        await rename("A", "it's $(touch x) γ", "it's $(touch x) γ")
+        self.assertEqual((await self.get("/api/blocks/programs"))["name"], "it's $(touch x) γ", "the running program too")
+        self.assertEqual((base / "autostart.py").read_text(), code)
+        self.assertFalse((base / "x").exists())
+        with mock.patch.object(server, "run_remote", side_effect=OSError("link lost")), mock.patch("sys.stderr"):
+            await self.post("/api/blocks/op", {"op": "rename", "name": "C", "to": "D"})
+            await asyncio.sleep(0.1)
+        self.robot.connected = False
+        await self.post("/api/blocks/op", {"op": "rename", "name": "D", "to": "E"})
+        self.assertTrue((self.programs / "E.json").exists())
+
+    async def test_only_the_users_stop_ends_the_program_that_started_with_the_robot(self):
+        home, on = self.robot.home, self.robot.home / "on"
+        for name, text in (("pgrep", 'case "$*" in *autostart*) test -e "$HOME/on";; *) exit 1;; esac'), ("sleep", "exit 0"),
+                           ("pkill", 'case "$*" in *autostart*) test -e "$HOME/stuck" || rm "$HOME/on";; esac')):
+            (home / "bin" / name).write_text(f"#!/bin/sh\n{text}\n")
+            (home / "bin" / name).chmod(0o755)
+        running = lambda: self.get("/api/blocks/inventory")  # noqa: E731
+        await self.post("/api/blocks/autostart", {"on": True, "name": "A", "code": "run()"})
+        cron = (home / "cron").read_text()
+        self.assertEqual((await running())["autostart_running"], "")
+        on.touch()
+        self.assertEqual((await running())["autostart_running"], "A")
+        self.assertEqual((await self.get("/api/board/stats"))["autostart_running"], "A")
+        (home / "bin" / "sort").write_text("#!/bin/sh\ncat >/dev/null\n")             # a robot that does not tell the speed of its processor
+        (home / "bin" / "sort").chmod(0o755)
+        stats = await self.get("/api/board/stats")
+        self.assertEqual((stats["autostart_running"], stats["freq"]), ("A", 0))
+        (home / "bin" / "sort").unlink()
+        (home / ".odroid_blocks" / "autostart.now").write_text("Older\n")          # the choice was changed while it runs
+        inv = await running()
+        self.assertEqual((inv["autostart"], inv["autostart_running"], len(inv["autostart_hash"])), ("A", "Older", 64))
+        await self.post("/api/blocks/stop", {})
+        self.assertTrue(on.exists(), "the app itself never ends it")
+        async with self.http.post("/api/blocks/stop") as r:
+            self.assertEqual(r.status, 200, "Stop works without any words")
+        await self.post("/api/blocks/stop", {"all": True})
+        self.assertFalse(on.exists())
+        self.assertEqual((await self.get("/api/board/stats"))["autostart_running"], "")
+        self.assertEqual((home / "cron").read_text(), cron, "it starts again with the robot")
+        on.touch()
+        (home / "stuck").touch()
+        self.assertIn("Switch the robot off", (await self.post("/api/blocks/stop", {"all": True}, 502))["error"])
+        self.robot.connected = False
+        await self.post("/api/blocks/stop", {"all": True})
+
+    async def test_stop_also_ends_the_runs_that_wait(self):
+        code = "import sys\nfor line in sys.stdin:\n    if 'stop' in line:\n        break\n"
+        runs = [asyncio.create_task(self.post("/api/blocks/run", {"name": "A", "mode": "practice", "code": code})) for _ in range(6)]
+        started = lambda: sum(e.get("t") == "run" for e in self.robot.events)  # noqa: E731
+        while not started():
+            await asyncio.sleep(0.005)
+        await self.post("/api/blocks/stop", {})
+        n = started()
+        await asyncio.gather(*runs)
+        self.assertLessEqual(started(), n + 1, "at most the one that was already starting")
+        self.assertFalse((await self.get("/api/blocks/programs"))["running"])
+
+    async def until(self, what):
+        for _ in range(400):
+            if what():
+                return
+            await asyncio.sleep(0.01)
+        self.fail("waited too long")
+
+    async def test_stop_while_a_program_is_on_its_way_to_the_robot(self):
+        link = self.robot.conn = SlowLink()
+        run, real, gate = {"name": "A", "mode": "robot", "code": "run()"}, self.robot.run, asyncio.Event()
+        state = lambda: self.get("/api/blocks/programs")  # noqa: E731
+
+        async def slow(command, timeout=40):
+            if "[p]rogram[.]py" in command:
+                await gate.wait()
+            return await real(command, timeout)
+        with mock.patch.object(server, "run_remote", slow):
+            start = asyncio.create_task(self.post("/api/blocks/run", run))
+            await self.until(lambda: self.app["runner"].starting)
+            r = await state()
+            self.assertEqual((r["starting"], r["mode"], r["running"]), ("A", "robot", False), "a page that is loaded now can offer Stop")
+            await self.post("/api/blocks/stop", {})
+            self.assertEqual((await state())["starting"], "")
+            gate.set()
+            await start
+            self.assertEqual(link.asked, 0, "stopped before the program was started")
+        start = asyncio.create_task(self.post("/api/blocks/run", run))
+        await self.until(lambda: link.asked)
+        await self.post("/api/blocks/stop", {})
+        link.go.set()
+        await start
+        self.assertEqual((link.started[0].written, link.started[0].closed), ([], True), "stopped at the last moment: it was never told to go")
+        self.assertFalse(any(e.get("t") == "run" for e in self.robot.events))
+        await self.post("/api/blocks/run", run)
+        self.assertEqual(link.started[1].written[0], "go\n")
+        self.assertEqual([(await state())[k] for k in ("running", "starting")], [True, ""])
+        await self.post("/api/blocks/stop", {})
+        self.assertFalse((await state())["running"])
+
+    async def test_stop_also_counts_for_jobs_that_are_starting(self):
+        link = self.robot.conn = SlowLink()
+        link.go.set()
+        job = {"kind": "custom", "command": "sleep 99"}
+        running = lambda: [j.id for j in self.robot.jobs.values() if j.status == "running"]  # noqa: E731
+        await self.post("/api/jobs", job)
+        with mock.patch.object(FakeProcess, "write", lambda *_a: None):         # it needs a while to end
+            again = asyncio.create_task(self.post("/api/jobs/1/restart", {}))
+            await asyncio.sleep(0.1)
+            await self.post("/api/jobs/stop_all", {})
+        link.started[0].close()
+        await again
+        self.assertEqual((running(), link.asked), ([], 1), "Restart, then Stop: it does not start again")
+        for path, body in (("/api/jobs/stop_all", {}), ("/api/blocks/stop", {"all": True})):       # Tools, and the other screens
+            link.go.clear()
+            n = link.asked
+            start = asyncio.create_task(self.post("/api/jobs", job))
+            await self.until(lambda: link.asked > n)
+            await self.post(path, body)
+            link.go.set()
+            await start
+            await self.until(lambda: not running())
+        await self.post("/api/jobs", job)
+        self.assertEqual(len(running()), 1, "the next one runs")
+        await self.post("/api/jobs/stop_all", {})
+        await self.until(lambda: not running())
+
+    async def test_a_job_starts_again_once_and_its_own_stop_counts(self):
+        link = self.robot.conn = SlowLink()
+        link.go.set()
+        running = lambda: [j.id for j in self.robot.jobs.values() if j.status == "running"]  # noqa: E731
+        await self.post("/api/jobs", {"kind": "custom", "command": "sleep 99"})
+        with mock.patch.object(FakeProcess, "write", lambda *_a: None):         # it needs a while to end
+            first = asyncio.create_task(self.post("/api/jobs/1/restart", {}))
+            await asyncio.sleep(0.1)
+            second = asyncio.create_task(self.post("/api/jobs/1/restart", {}))
+            await asyncio.sleep(0.1)
+        link.started[0].close()
+        await asyncio.gather(first, second)
+        self.assertEqual((running(), link.asked), ([2], 2), "two clicks on Restart: one new copy")
+        with mock.patch.object(FakeProcess, "write", lambda *_a: None):
+            again = asyncio.create_task(self.post("/api/jobs/2/restart", {}))
+            await asyncio.sleep(0.1)
+            await self.post("/api/jobs/2/stop", {})
+        link.started[1].close()
+        await again
+        self.assertEqual((running(), link.asked), ([], 2), "Restart, then its own Stop")
+        link.go.clear()
+        again = asyncio.create_task(self.post("/api/jobs/2/restart", {}))
+        await self.until(lambda: link.asked == 3)
+        await self.post("/api/jobs/2/stop", {})
+        link.go.set()
+        await again
+        await self.until(lambda: not running())
+        await self.post("/api/jobs/2/restart", {})
+        self.assertEqual(len(running()), 1, "a Stop from before does not count")
+
+    async def test_the_commands_fit_every_login_shell(self):
+        said = []
+
+        async def run(command, check=False):
+            said.append(command)
+        self.robot.conn = mock.Mock(run=run)
+        loop = "for i in $(seq 2); do echo \"it's $i\"; done; exit 3"
+        await RUN_REMOTE(loop)
+        for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish")):
+            r = subprocess.run([shell, "-c", said[0]], capture_output=True, text=True, timeout=20, env={"HOME": str(self.tmp), "PATH": os.environ["PATH"]})
+            self.assertEqual((r.stdout, r.returncode), ("it's 1\nit's 2\n", 3), (shell, r.stderr))
+        self.assertEqual(shlex.split(said[0]), ["bash", "-c", loop])
+
+    async def test_the_login_files_of_the_robot_never_get_what_is_meant_for_the_program(self):
+        link, home = SlowLink(), self.robot.home
+        link.go.set()
+        self.robot.conn, said, create = link, [], link.create_process
+
+        async def note(command, **more):
+            said.append(command)
+            return await create(command, **more)
+        link.create_process = note
+        with mock.patch.object(server, "wrap_command", WRAP):
+            await self.post("/api/blocks/run", {"name": "A", "mode": "robot", "code": "import sys\nprint('got', sys.stdin.read().split())"})
+        await self.post("/api/blocks/stop", {})
+        (home / ".bash_profile").write_text("read -t 5 which\nread -t 5 robot\n")
+        (home / ".odroid_blocks" / "inventory.json").write_text("{}")
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+        r = subprocess.run(["sh", "-c", said[0]], input="go\nping\nstop\n", capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(r.stdout, "got ['ping', 'stop']\n", r.stderr)
+        self.assertIn(" -t 60 ", said[0])
+        with subprocess.Popen(["sh", "-c", said[0].replace(" -t 60 ", " -t 1 ")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env) as p:
+            try:
+                self.assertNotEqual(await asyncio.to_thread(p.wait, 15), 0, "without the first line it ends by itself")
+                self.assertEqual(p.stdout.read(), b"")
+            finally:
+                p.kill()
+
+    async def test_a_program_that_waits_for_its_turn_is_told_to_every_window(self):
+        link, runner = SlowLink(), self.app["runner"]
+        self.robot.conn = link
+        run = lambda name: asyncio.create_task(self.post("/api/blocks/run", {"name": name, "mode": "robot", "code": "run()"}))  # noqa: E731
+        first = run("A")
+        await self.until(lambda: link.asked)
+        self.assertEqual([e for e in self.robot.events if e.get("t") == "starting"], [{"type": "blk", "t": "starting", "name": "A", "mode": "robot"}])
+        await self.post("/api/blocks/stop", {})
+        second = run("B")
+        await self.until(lambda: runner.starting == "B")
+        r = await self.get("/api/blocks/programs")
+        self.assertEqual((r["starting"], r["mode"], r["running"]), ("B", "robot", False), "A is not over yet")
+        link.go.set()
+        await asyncio.gather(first, second)
+        r = await self.get("/api/blocks/programs")
+        self.assertEqual((r["starting"], r["name"], r["running"]), ("", "B", True))
+        await self.post("/api/blocks/stop", {})
+
+    async def test_a_second_window_does_not_end_the_connection_of_the_first(self):
+        class Conn:
+            def __init__(self):
+                self.closed = False
+
+            def is_closed(self):
+                return self.closed
+
+            def close(self):
+                self.closed = True
+
+            async def wait_closed(self):
+                pass
+
+            async def start_sftp_client(self):
+                return mock.Mock()
+
+            async def run(self, _command, check=False):
+                return mock.Mock(stdout="/home/odroid\n\n\nUbuntu\naarch64\nrobbie\n")
+        made, studio, told, robbie = [], server.Studio(), [], {"host": "10.9.9.1", "user": "odroid"}
+
+        async def login(host, port, password=None, **_more):
+            if not password:
+                raise asyncssh.PermissionDenied("no")
+            made.append(Conn())
+            return made[-1]
+
+        async def broadcast(message):
+            told.append(message["connected"])
+        studio.broadcast = broadcast
+        with mock.patch.object(server, "studio", studio), mock.patch.object(asyncssh, "connect", login):
+            st = await self.post("/api/connect", {**robbie, "password": "ok"})
+            for more in ({"id": st["board"]["id"]}, robbie, {**robbie, "password": "ok"}):
+                self.assertEqual(await self.post("/api/connect", more), st, "already connected to it")
+            self.assertEqual((len(made), made[0].closed, told), (1, False, [True]))
+            await self.post("/api/connect", {"host": "10.9.9.2", "user": "odroid"}, 401)
+            self.assertEqual((made[0].closed, told), (True, [True, False]), "another robot: everybody hears at once that the first one is gone")
+            await self.post("/api/connect", {**robbie, "password": "ok"})
+            made[1].closed = True
+            await self.post("/api/connect", {**robbie, "password": "ok"})
+            self.assertEqual(len(made), 3, "a connection that is gone is made again")
+
+    async def test_a_robot_that_drops_off_right_after_a_slow_connect_is_noticed(self):
+        conn, studio, told, naps = mock.Mock(), server.Studio(), [], []
+        conn.is_closed.return_value = False
+        conn.start_sftp_client = mock.AsyncMock()
+        conn.run = mock.AsyncMock(return_value=mock.Mock(stdout="/home/odroid\n\n\nUbuntu\naarch64\nrobbie\n"))
+
+        async def broadcast(message):
+            told.append((message["connected"], message.get("lost", {}).get("host")))
+
+        async def nap(_s):
+            naps.append(1)
+            if len(naps) == 1:             # the look of the watchdog falls into the time of connecting
+                await studio.lock.acquire()
+            elif len(naps) == 2:
+                studio.lock.release()
+                await self.post("/api/connect", {"host": "10.9.9.1", "user": "odroid", "password": "ok"})
+                conn.is_closed.return_value = True
+            elif len(naps) == 4:
+                raise asyncio.CancelledError
+        studio.broadcast = broadcast
+        with mock.patch.object(server, "studio", studio), mock.patch.object(asyncssh, "connect", mock.AsyncMock(return_value=conn)), \
+                mock.patch.object(server.asyncio, "sleep", nap), contextlib.suppress(asyncio.CancelledError):
+            await WATCHDOG(None)
+        self.assertEqual(told, [(True, None), (False, "10.9.9.1")], "told once")
+
+    async def test_the_watchdog_waits_while_somebody_connects(self):
+        self.robot.conn, naps = None, []
+
+        async def nap(_s):
+            naps.append(1)
+            if len(naps) == 2:             # another window ends the connection to make a new one
+                self.robot.connected = False
+                await self.robot.lock.acquire()
+            elif len(naps) == 3:
+                self.robot.connected = True
+                self.robot.lock.release()
+            elif len(naps) == 5:
+                raise asyncio.CancelledError
+        with mock.patch.object(server.asyncio, "sleep", nap), contextlib.suppress(asyncio.CancelledError):
+            await WATCHDOG(None)
+        self.assertEqual(self.robot.events, [])
+
+    async def test_only_a_lost_connection_is_called_lost(self):
+        for conn, lost in ((object(), True), (None, False)):
+            self.robot.connected, self.robot.conn = True, conn
+            self.robot.events.clear()
+            naps = iter((None, None))
+
+            async def nap(_s):
+                if next(naps, 1):
+                    raise asyncio.CancelledError
+                if self.naps:
+                    self.robot.connected = False
+                self.naps += 1
+            self.naps = 0
+            with mock.patch.object(server.asyncio, "sleep", nap), contextlib.suppress(asyncio.CancelledError):
+                await WATCHDOG(None)
+            self.assertEqual(["lost" in e for e in self.robot.events], [lost])
+
     async def test_what_the_autostart_program_said(self):
         self.assertEqual(await self.get("/api/blocks/autostart_log"), {"text": "", "time": None})
         f = self.robot.home / ".odroid_blocks" / "autostart.log"
@@ -475,7 +838,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
     async def test_connection_errors_in_plain_words(self):
         name = "I can't find a device called odroid.local on this network. (Name or service not known)"
         off = "Something answers at this address, but the login service (SSH) is off or still starting. Wait a minute and try again. ("
-        silent = "Nothing answers at this address. Is the board on and on the same network? ("
+        silent = "Nothing answers at this address. Is the robot on and on the same network? ("
         both = lambda n: OSError(f"Multiple exceptions: [Errno {n}] Connect call failed ('::1', 22, 0, 0), [Errno {n}] Connect call failed ('127.0.0.1', 22)")  # noqa: E731
         for exc, want, status in ((socket.gaierror(socket.EAI_NONAME, "Name or service not known"), name, 502),
                                   (ConnectionRefusedError(errno.ECONNREFUSED, "Connect call failed"), off + "Connect call failed)", 502), (both(errno.ECONNREFUSED), off, 502),

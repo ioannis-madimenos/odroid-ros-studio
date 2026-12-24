@@ -8,7 +8,7 @@ const QUANTITIES = [
   ["tilt forward/back", "tilt_fb", "°"], ["tilt left/right", "tilt_lr", "°"], ["turning speed", "turn_rate", "°/s"], ["shaking", "shake", "%"],
   ["compass direction", "heading", "°"], ["air pressure", "pressure", "hPa"], ["voltage", "voltage", "V"], ["current", "current", "mA"], ["battery", "battery", "%"],
   ["latitude", "latitude", ""], ["longitude", "longitude", ""], ["GPS speed", "gps_speed", "km/h"], ["satellites", "satellites", ""], ["altitude", "altitude", "m"],
-  ["board temperature", "cpu_temp", "°C"], ["board load", "cpu_load", "%"], ["memory used", "memory", "%"], ["Wi-Fi signal", "wifi", "%"]];
+  ["computer temperature", "cpu_temp", "°C"], ["computer load", "cpu_load", "%"], ["memory used", "memory", "%"], ["Wi-Fi signal", "wifi", "%"]];
 const BOARD_Q = ["cpu_temp", "cpu_load", "memory", "wifi"];
 const COLORS = ["red", "orange", "yellow", "green", "blue", "purple"].map((c) => [c, c]);
 const SIDES = [["left", "left"], ["right", "right"]];
@@ -25,10 +25,12 @@ const NAME = (group, d) => ({ k: "name", group, d });             // variables, 
 const SMART = (src, d) => ({ k: "smart", src, d: d ?? "auto" });   // filled in from what is really connected
 const PIN = (d) => ({ k: "smart", src: "pin", d: String(d), raw: true });
 
+/* id, name, colour, icon. White words on every colour except Start: blocks.css knows its yellow */
 const CATS = [
-  ["start", "Start", "#e0a21b", "▶"], ["control", "Control", "#e58a2b", "↻"], ["smart", "Smart", "#c04ff0", "✦"], ["move", "Move", "#3f8cff", "✥"],
-  ["sense", "Sensors", "#12a594", "◉"], ["camera", "Camera", "#0d9fcf", "▣"], ["pins", "Pins", "#e5484d", "⏻"], ["show", "Show & sound", "#8b5cf6", "❝"],
-  ["remote", "Remote control", "#5b6ee1", "⊹"], ["math", "Math & text", "#3f9b45", "±"], ["vars", "Memory", "#d9622b", "▤"], ["mine", "My blocks", "#d6409f", "✚"], ["ros", "ROS topics", "#5f7186", "⇄"]];
+  ["start", "Start", "#e2a63a", "flag"], ["control", "Control", "#bb5718", "loop"], ["move", "Move", "#2f6fdb", "move"], ["sense", "Sensors", "#0f8074", "ruler"], ["camera", "Camera", "#0b7ba3", "camera"],
+  ["show", "Show & sound", "#7650d8", "sound"], ["pins", "Pins", "#cc3d44", "pin"], ["smart", "Smart", "#9b45c9", "sparkle"],
+  ["remote", "Remote control", "#5463cf", "gamepad"], ["math", "Math & text", "#36803f", "math"], ["vars", "Memory", "#a8483f", "box"], ["mine", "My blocks", "#b93689", "puzzle"], ["ros", "ROS topics", "#5a6b7e", "topic"]];
+const MY_ROBOT = ["robot", "My robot", "#0b7f93", "star"], CAT_MORE = ["remote", "math", "vars", "mine", "ros"];      // the last ones are folded into "More blocks"
 
 /* id, category, sentence, inputs, python, extras {out, hat, needs, also: other ways to say it, tip, hide}
    endless: never finishes by itself, keeps: goes on after the block has ended, wheels: sets the wheels */
@@ -79,13 +81,13 @@ const DEFS = [
   // ---------- move
   ["drive", "move", "drive {W} at {S} %", { W: O(WAYS), S: N(50) }, "drive({W}, {S})", { keeps: 1, wheels: 1, needs: ["wheels"], also: ["drive {W}"], tip: "Keeps driving until another move block or Stop." }],
   ["drive_for", "move", "drive {W} at {S} % for {N} seconds", { W: O(WAYS), S: N(50), N: N(1) }, "drive_for({W}, {S}, {N})", { wheels: 1, needs: ["wheels"], also: ["drive {W} for {N} seconds"] }],
-  ["drive_cm", "move", "drive {W} {D} cm at {S} %", { W: O(WAYS.slice(0, 2)), D: N(30), S: N(50) }, "drive_cm({W}, {D}, {S})", { wheels: 1, needs: ["wheels"], also: ["drive {W} {D} cm", "drive {D} cm {W}"], tip: "A real robot counts the distance from its speed. “Set up my robot” under Devices measures that speed for you." }],
+  ["drive_cm", "move", "drive {W} {D} cm at {S} %", { W: O(WAYS.slice(0, 2)), D: N(30), S: N(50) }, "drive_cm({W}, {D}, {S})", { wheels: 1, needs: ["wheels"], also: ["drive {W} {D} cm", "drive {D} cm {W}"], tip: "A real robot counts the distance from its speed. “Set up” on the Robot page measures that speed for you." }],
   ["turn", "move", "turn {W} {D} degrees", { W: O(SIDES), D: N(90) }, "turn_deg({W}, {D})", { wheels: 1, needs: ["wheels"], also: ["turn {D} degrees {W}", "turn {W}"], tip: "Uses a motion sensor if you have one, so it turns exactly." }],
   ["stop", "move", "stop driving", {}, "stop_driving()", { wheels: 1, needs: ["wheels"], also: ["stop", "stop the robot", "stop moving", "halt"] }],
   ["steer", "move", "steer: forward {F} % and right {R} %", { F: N(50), R: N(0) }, "steer({F}, {R})", { keeps: 1, wheels: 1, needs: ["wheels"], tip: "Negative numbers go backward and left." }],
   ["motor_pins", "move", "my robot's motors: left pins {A} {B} speed {C} , right pins {D} {E} speed {F}", { A: PIN(29), B: PIN(31), C: PIN(32), D: PIN(35), E: PIN(36), F: PIN(26) },
     "motor_pins({A}, {B}, {C}, {D}, {E}, {F})", { needs: ["pins"], tip: "For a motor driver like the L298N (IN1, IN2, EN for each side). Put it at the start. ROS robots don't need it." }],
-  ["top_speed", "move", "my robot's top speed is {N} cm per second", { N: N(40) }, "top_speed({N})", { tip: "Makes “drive … cm” accurate. “Set up my robot” under Devices measures the speed for you, then you don't need this block." }],
+  ["top_speed", "move", "my robot's top speed is {N} cm per second", { N: N(40) }, "top_speed({N})", { tip: "Makes “drive … cm” accurate. “Set up” on the Robot page measures the speed for you, then you don't need this block." }],
 
   // ---------- sensors
   ["sense", "sense", "{Q} from {SRC}", { Q: O(QUANTITIES), SRC: SMART("sense") }, "sense({Q}, {SRC})", { out: "num", needs: (f) => ["q:" + f.Q], words: (f) => (f.SRC === "auto" ? "{Q}" : "{Q} from {SRC}"), also: ["{Q}"] }],

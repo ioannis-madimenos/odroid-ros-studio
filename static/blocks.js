@@ -1,12 +1,12 @@
-/* ODROID Studio - the blocks screen: editor, live panel, devices, words.
+/* ODROID Studio - the Program screen: blocks, the panel beside them, words.
    Uses helpers from app.js and hardware.js, the block table (blocks_defs.js) and the language (blocks_lang.js). */
 "use strict";
 
-const BK = { ws: null, name: "", mode: "practice", running: false, runMode: "", inv: null, loading: false, saveTimer: 0, tab: "live", hist: new Map(), values: new Map(),
-  world: null, robot: null, trail: [], active: new Set(), wordsEdited: false, pulse: null, seen: new Set(), meta: {}, readOnly: false, notes: [] };
+const BK = { ws: null, name: "", mode: "robot", running: false, runMode: "", runName: "", inv: null, loading: false, saveTimer: 0, tab: "live", hist: new Map(), values: new Map(),
+  world: null, robot: null, trail: [], active: new Set(), wordsEdited: false, wordsOld: false, pulse: null, seen: new Set(), meta: {}, readOnly: false, notes: [] };
 const blocksActive = () => !$("#blocks").hidden;
 const bkSend = (m) => { if (BK.running) post("/api/blocks/send", m).catch(() => {}); };
-const APP = () => S.cfg?.version || "3.1.0";
+const APP = () => S.cfg?.version || "3.2.0";
 const bkSave = () => ({ ...Blockly.serialization.workspaces.save(BK.ws), studio: { ...BK.meta, format: 1, app: APP() } });
 const robotOf = () => (BK.mode === "robot" || S.connected ? BK.inv?.robot || null : null);
 /** How close "drive forward" may get to an obstacle before the robot brakes by itself (0 = off). */
@@ -83,8 +83,9 @@ const nameOptions = (group) => (b) => { const names = usedNames(group), v = b &&
 /* =====================================================================
    Turning the table into Blockly blocks
    ===================================================================== */
+let blocksDefined = false;
 function defineBlocks() {
-  makeSmartField();
+  if (blocksDefined) return; blocksDefined = true; makeSmartField();
   const color = Object.fromEntries(CATS.map((c) => [c[0], c[2]]));
   const field = (a) => a.k === "field" ? (a.text ? new Blockly.FieldTextInput(a.d) : new Blockly.FieldNumber(a.d))
     : a.k === "opt" ? new Blockly.FieldDropdown(a.opts.map((o) => [String(o[0]), String(o[1])]))
@@ -103,7 +104,7 @@ function defineBlocks() {
     this.setInputsInline(true); this.setColour(color[d.cat]);
     if (d.out) this.setOutput(true, d.out === "bool" ? "Boolean" : d.out === "txt" ? "String" : ["Number", "String"]);
     else if (d.hat) this.hat = "cap"; else { this.setPreviousStatement(true); if (d.id !== "stop_all") this.setNextStatement(true); }
-    this.setTooltip(d.tip || "");
+    this.setTooltip(d.tip || ""); if (d.cat === "start") this.getSvgRoot?.()?.classList.add("b-start");      // yellow, so its words are dark
   } };
 }
 const shadowOf = (a) => (typeof a.d === "string" ? { type: "txt", fields: { TEXT: a.d } } : { type: "num", fields: { NUM: a.d ?? 0 } });
@@ -136,18 +137,45 @@ const label = (text) => ({ kind: "label", text });
 /* ---------- toolbox ---------- */
 let toolCats = null;
 /** Show only some block groups (missions); null shows all. */
-function setToolboxCats(cats) { const k = JSON.stringify(cats); if (k === JSON.stringify(toolCats) || !BK.ws) return; toolCats = cats; BK.ws.getToolbox()?.clearSelection?.(); BK.ws.updateToolbox(toolbox()); }
-function toolbox() {
-  const cat = ([id, name, color, icon]) => ({ kind: "category", name: `${icon}  ${name}`, colour: color, custom: "BK_" + id });
-  return { kind: "categoryToolbox", contents: [...(toolCats && !toolCats.includes("robot") ? [] : [{ kind: "category", name: "★  My robot", colour: "#22d3ee", custom: "BK_robot" }]), ...CATS.filter((c) => !toolCats || toolCats.includes(c[0])).map(cat)] };
+function setToolboxCats(cats) { if (JSON.stringify(cats) === JSON.stringify(toolCats)) return; toolCats = cats; syncToolbox(); }
+let toolKey = "";
+/** "More blocks" stays as the user left it (S.ui.moreBlocks). It opens by itself for a program that uses one of them, until the user folds it. */
+const moreOpen = () => !!(S.ui.moreBlocks || BK.moreUsed);
+const toolsWanted = () => JSON.stringify([toolCats, S.connected || BK.mode === "practice", !toolCats && moreOpen()]);
+/** Builds the block groups again when other ones are needed. */
+function syncToolbox(always) {
+  if (!BK.ws) return; const key = toolsWanted(); if (key === toolKey && !always) return; toolKey = key;
+  BK.ws.getToolbox()?.clearSelection?.(); BK.ws.updateToolbox(toolbox());
 }
+function toolbox() {
+  const cat = ([id, name, colour, icon]) => ({ kind: "category", name, colour, icon, dark: id === "start", custom: "BK_" + id }), sep = { kind: "sep" };
+  if (toolCats) return { kind: "categoryToolbox", contents: [...(toolCats.includes("robot") ? [cat(MY_ROBOT)] : []), ...CATS.filter((c) => toolCats.includes(c[0])).map(cat)] };
+  const more = (c) => CAT_MORE.includes(c[0]);
+  return { kind: "categoryToolbox", contents: [...(S.connected || BK.mode === "practice" ? [cat(MY_ROBOT), sep] : []), ...CATS.filter((c) => !more(c)).map(cat), sep, { kind: "category", name: "More blocks", icon: "chevdown", expanded: String(moreOpen()), contents: CATS.filter(more).map(cat) }] };
+}
+/** Blockly's own toolbox, with a coloured tile and a line icon for every group. */
+function studioToolbox() {
+  const look = (Base) => class extends Base {
+    createIconDom_() { const d = this.toolboxItemDef_, fold = d.icon === "chevdown", s = document.createElement("span"); s.className = `bk-tile${fold ? " plain" : ""}${d.dark ? " dark" : ""}`; if (!fold) s.style.background = d.colour; s.innerHTML = ic(d.icon); s.title = d.name; return s; }
+    addColourBorder_() {}
+    setSelected(on) { this.rowDiv_?.classList.toggle("blocklyToolboxSelected", on); this.htmlDiv_?.setAttribute("aria-selected", String(on)); }
+  };
+  const Fold = class extends look(Blockly.CollapsibleToolboxCategory) {
+    toggleExpanded() { super.toggleExpanded(); BK.moreUsed = false; saveUi({ moreBlocks: this.isExpanded() }); toolKey = toolsWanted(); }      // only a click or a key comes here
+  };
+  const T = Blockly.registry.Type.TOOLBOX_ITEM; Blockly.registry.register(T, "category", look(Blockly.ToolboxCategory), true); Blockly.registry.register(T, "collapsibleCategory", Fold, true);
+}
+let theTheme = null;
+/** The colours are variables, so they follow the look by themselves. */
+const studioTheme = () => theTheme ||= Blockly.Theme.defineTheme("studio", { name: "studio", base: Blockly.Themes.Zelos, startHats: false, fontStyle: { family: 'Inter, "Segoe UI", system-ui, "Noto Sans", sans-serif', size: 11.5, weight: "600" },
+  componentStyles: { workspaceBackgroundColour: "var(--bg2)", toolboxBackgroundColour: "var(--bg)", toolboxForegroundColour: "var(--text)", flyoutBackgroundColour: "var(--surface)", flyoutForegroundColour: "var(--text2)", flyoutOpacity: 1, scrollbarColour: "var(--line2)", insertionMarkerColour: "var(--text)", insertionMarkerOpacity: 0.35 } });
 function connectedQuantities() { return Object.keys(BK.inv?.sources || {}).filter((q) => QUANTITIES.some((x) => x[1] === q)); }
 function flyouts() {
   const reg = (n, fn) => BK.ws.registerToolboxCategoryCallback("BK_" + n, fn);
   for (const [id] of CATS) reg(id, () => DEFS.filter((d) => d.cat === id).map((d) => item(d.id)));      // built when opened: default pins depend on what is used by then
   reg("robot", () => {
     const inv = BK.inv, out = [];
-    if (!inv) return [label(S.connected ? "Looking at what is connected…" : "Connect a robot and its sensors appear here."), label("Until then, Practice pretends you have everything:"), ...["explore", "drive_for", "turn"].map((x) => item(x)), item("sense"), item("cam_sees")];
+    if (!inv) return [label(S.connected ? "Looking at what it has." : "Connect a robot and its sensors appear here."), label("Until then, the screen pretends you have everything:"), ...["explore", "drive_for", "turn"].map((x) => item(x)), item("sense"), item("cam_sees")];
     for (const q of connectedQuantities()) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), ...(q === "color" ? [item("color_is")] : [item("sense", { Q: q }), item("when_sensor", { Q: q })])); }
     if (inv.cameras.length) out.push(label("Camera: " + inv.cameras[0].label), ...["cam_sees", "cam_pos", "cam_move", "cam_faces", "follow_color"].map((x) => item(x)));
     if (inv.lidars.length) out.push(label("Laser scanner"), ...["lidar", "explore", "follow_wall"].map((x) => item(x)));
@@ -156,16 +184,16 @@ function flyouts() {
     if (inv.servos.length) out.push(label("Servo board"), item("servo", { P: inv.servos[0].id }));
     if (inv.displays.length) out.push(label("Display"), item("display"));
     for (const t of inv.topics.filter((x) => x.fields.length && !TOPIC_HIDE.test(x.name)).slice(0, 14)) out.push(label(t.name), item("topic_val", { T: t.name, F: t.fields[0][0] }));
-    return out.length ? out : [label("No sensors found yet. Plug one in, then press “Look again” under Devices.")];
+    return out.length ? out : [label("No sensors found yet. Plug one in, then press “Look again” on the Robot page.")];
   });
   reg("sense", () => {
     const have = connectedQuantities(), out = [], one = (q) => [item("sense", { Q: q })];
-    out.push(item("sense_is", have[0] ? { Q: have.includes("distance") ? "distance" : have[0] } : {}));
-    if (have.length) out.push(label("● connected"), ...have.flatMap(one), label("other measurements"));
-    out.push(...QUANTITIES.map((x) => x[1]).filter((q) => !have.includes(q) && !BOARD_Q.includes(q)).flatMap(one), label("about the board"), ...BOARD_Q.flatMap(one), label("special sensors"));
+    const is = item("sense_is", have[0] ? { Q: have.includes("distance") ? "distance" : have[0] } : {});
+    if (have.length) out.push(label(`${robotLabel()} has these`), is, ...have.flatMap(one), label("Other measurements")); else out.push(is);
+    out.push(...QUANTITIES.map((x) => x[1]).filter((q) => !have.includes(q) && !BOARD_Q.includes(q)).flatMap(one), label("About the robot’s computer"), ...BOARD_Q.flatMap(one), label("Special sensors"));
     return out.concat(DEFS.filter((d) => d.cat === "sense" && !["sense", "sense_is"].includes(d.id)).map((d) => item(d.id)));
   });
-  reg("vars", () => { const v = usedNames("var"); return [...(v.length ? v.map((n) => item("var_get", { V: n })) : [item("var_get")]), item("var_set", v[0] ? { V: v[0] } : {}), item("var_change", v[0] ? { V: v[0] } : {}), label("lists"), ...DEFS.filter((d) => d.id.startsWith("list_")).map((d) => item(d.id))]; });
+  reg("vars", () => { const v = usedNames("var"); return [...(v.length ? v.map((n) => item("var_get", { V: n })) : [item("var_get")]), item("var_set", v[0] ? { V: v[0] } : {}), item("var_change", v[0] ? { V: v[0] } : {}), label("Lists"), ...DEFS.filter((d) => d.id.startsWith("list_")).map((d) => item(d.id))]; });
   reg("mine", () => [item("def"), ...(usedNames("func").length ? usedNames("func") : ["dance"]).map((n) => item("call", { F: n }))]);
   reg("ros", () => [...(BK.inv?.topics?.length ? BK.inv.topics.filter((t) => !TOPIC_HIDE.test(t.name)).slice(0, 25).map((t) => item("topic_val", { T: t.name, F: t.fields[0]?.[0] || "data" })) : [item("topic_val")]), item("topic_send")]);
 }
@@ -174,45 +202,104 @@ const TOPIC_HIDE = /^\/(rosout|parameter_events|tf|tf_static|clock)$|\/(compress
 /* =====================================================================
    Start, leave, switch
    ===================================================================== */
+const SCALE = 0.86;      // shown as 100 %
 function initBlocks() {
-  defineBlocks();
-  const theme = Blockly.Theme.defineTheme("studio", { name: "studio", base: Blockly.Themes.Zelos, fontStyle: { family: 'Inter, "Segoe UI", system-ui, sans-serif', size: 11.5, weight: "600" }, startHats: false,
-    componentStyles: { workspaceBackgroundColour: "#0d1017", toolboxBackgroundColour: "#11151e", toolboxForegroundColour: "#b8c0d2", flyoutBackgroundColour: "#151a25", flyoutForegroundColour: "#8d97ac", flyoutOpacity: 0.97, scrollbarColour: "#2e374b", insertionMarkerColour: "#ffffff", insertionMarkerOpacity: 0.35, cursorColour: "#22d3ee" } });
-  Blockly.Scrollbar.scrollbarThickness = 9;
-  BK.ws = Blockly.inject("bkDiv", { toolbox: toolbox(), renderer: "zelos", theme, media: "/static/vendor/blockly/media/", trashcan: true, sounds: false, disable: false, maxTrashcanContents: 20,
-    grid: { spacing: 28, length: 2, colour: "#1d2432", snap: false }, zoom: { controls: true, wheel: false, pinch: true, startScale: 0.82, maxScale: 1.6, minScale: 0.4, scaleSpeed: 1.15 }, move: { scrollbars: true, drag: true, wheel: true } });
+  defineBlocks(); studioToolbox(); Blockly.Scrollbar.scrollbarThickness = 7;
+  BK.ws = Blockly.inject("bkDiv", { toolbox: toolbox(), renderer: "zelos", theme: studioTheme(), media: "/static/vendor/blockly/media/", trashcan: true, sounds: false, disable: false, maxTrashcanContents: 20,
+    grid: { spacing: 28, length: 2, colour: "#262a32", snap: false }, zoom: { controls: false, wheel: false, pinch: true, startScale: SCALE, maxScale: 1.6, minScale: 0.4, scaleSpeed: 1.15 }, move: { scrollbars: true, drag: true, wheel: true } });
   flyouts();
-  Blockly.ContextMenuRegistry.registry.register({ id: "bk_try", weight: 0, scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK, displayText: () => "▶ Try only this", preconditionFn: (s) => (s.block.isInFlyout || s.block.isShadow() ? "hidden" : "enabled"), callback: (s) => tryBlock(s.block) });
+  canvasMenus(); initZoom(); initBin();
   BK.ws.addChangeListener((e) => {
-    undoButtons();
+    undoButtons(); if (e.type === Blockly.Events.VIEWPORT_CHANGE) showZoom(); else if (!e.isUiEvent) showEmpty();
     if (e.isUiEvent || BK.loading) return;
     if (e.type === Blockly.Events.BLOCK_CHANGE && e.element === "field") refreshDependent(e.blockId, e.name);
     changed();
   });
-  $("#bkRun").onclick = () => runProgram(); $("#bkStop").onclick = stopProgram; $("#bkCheck").onclick = toggleCheck;
+  $("#bkRun").onclick = () => runProgram(); $("#bkCheck").onclick = toggleCheck;
   $("#bkUndo").onclick = () => BK.ws.undo(false); $("#bkRedo").onclick = () => BK.ws.undo(true);
-  $("#bkProgram").onclick = (e) => programMenu(e.currentTarget);
-  $("#bkAdvanced").onclick = () => { if (!S.connected) return toast("Connect a robot first", "The advanced tools (files, terminal, ROS) work on the robot itself.", { actions: [{ label: "Connect", run: goHome }] }); S.ui.advanced = true; post("/api/ui", { advanced: true }).catch(() => {}); goAdvanced(); };
-  $("#bkChip").onclick = (e) => chipMenu(e.currentTarget);
-  $$("#bkMode button").forEach((b) => b.onclick = () => setMode(b.dataset.mode, true));
+  $("#bkProgram").onclick = (e) => programMenu(e.currentTarget); $("#bkChip").onclick = (e) => runsOnMenu(e.currentTarget); initName();
   $$("#bkTabs button").forEach((b) => b.onclick = () => blocksTab(b.dataset.tab));
   $("#bkWords").oninput = () => { BK.wordsEdited = !!$("#bkWords").value.trim(); $("#bkToBlocks").disabled = !BK.wordsEdited; checkWords(); };
   $("#bkToBlocks").onclick = wordsToBlocks; $("#bkPython").onclick = showPython;
-  initQuick(); initWorld(); initProgramFiles();
-  new ResizeObserver(() => { Blockly.svgResize(BK.ws); drawMap(); }).observe($(".bk-work"));
+  initQuick(); initWorld();
+  new ResizeObserver(() => { BK.ws.getToolbox()?.handleToolboxItemResize(); Blockly.svgResize(BK.ws); drawMap(); }).observe($(".bk-work"));
   blocksTab("live");
 }
-function undoButtons() { $("#bkUndo").disabled = !BK.ws.getUndoStack().length; $("#bkRedo").disabled = !BK.ws.getRedoStack().length; }
-async function enterBlocks() {
-  showScreen("blocks");
-  if (!BK.ws) { initBlocks(); await openLast(); } else Blockly.svgResize(BK.ws);
-  await syncRunning();
-  setMode(BK.running ? BK.runMode : S.connected && BK.wantMode !== "practice" ? "robot" : "practice"); updateBkChip();
+/* ---------- the canvas: zoom, menus, throwing blocks away ---------- */
+function initZoom() { for (const [a, fn] of [["out", () => BK.ws.zoomCenter(-1)], ["all", showAll], ["in", () => BK.ws.zoomCenter(1)]]) $(`.bk-zoom [data-z=${a}]`).onclick = fn; showZoom(); }
+function showZoom() { const z = BK.ws.scale, o = BK.ws.options.zoomOptions; $(".bk-zoom [data-z=all]").textContent = `${Math.round((z / SCALE) * 100)} %`; $(".bk-zoom [data-z=out]").disabled = z <= o.minScale + 0.001; $(".bk-zoom [data-z=in]").disabled = z >= o.maxScale - 0.001; }
+/** Every block in view, but a small program does not become huge. */
+function showAll() { BK.ws.zoomToFit(); if (BK.ws.scale > SCALE) { BK.ws.setScale(SCALE); viewStart(); } }
+/** The first block stands at the top left of the canvas. */
+function viewStart() { const b = BK.ws.getBlocksBoundingBox(), z = BK.ws.scale; BK.ws.scroll(40 - b.left * z, 34 - b.top * z); }
+/** Nothing in the program yet: say what to do. */
+function showEmpty() { const all = BK.ws.getAllBlocks(false).filter((b) => !b.isShadow()); $("#bkEmpty").hidden = !(!all.length || (all.length === 1 && all[0].type === "when_start")) || !!missionActive(); }
+const anyRemoved = () => !!BK.ws?.trashcan?.hasContents();
+function showRemoved() { if (anyRemoved()) BK.ws.trashcan.openFlyout(); else toast("No blocks removed yet", "Blocks you remove from this program are kept here while it is open."); }
+const Removed = { kept: [], skip: new Set() };
+/** Before all blocks are exchanged. That is no "removing", so Blockly's list of removed blocks stays as it was. fresh: another program, with an empty list. */
+function exchanging(fresh) { for (const b of BK.ws.getTopBlocks(false)) Removed.skip.add(b.id); if (fresh) { Removed.kept = []; BK.ws.trashcan.emptyContents(); } }
+function initBin() {
+  const work = $(".bk-work"), box = $("#bkDiv .blocklyToolbox, #bkDiv .blocklyToolboxDiv"); let fresh = "";
+  new MutationObserver(() => work.classList.toggle("drop-now", box.classList.contains("blocklyToolboxDelete"))).observe(box, { attributes: true, attributeFilter: ["class"] });
+  BK.ws.addChangeListener((e) => {
+    if (e.type === Blockly.Events.BLOCK_DELETE && !e.wasShadow) { const l = BK.ws.trashcan.contents; if (Removed.skip.delete(e.blockId) || !e.recordUndo) l.splice(0, l.length, ...Removed.kept); else Removed.kept = [...l]; }
+    else if (e.type === Blockly.Events.BLOCK_CREATE) { fresh = e.blockId; setTimeout(() => { fresh = ""; }, 400); }      // just pulled out of a group: nobody wants to throw it away yet
+    else if (e.type === Blockly.Events.BLOCK_DRAG) work.classList.toggle("dropping", e.isStart && e.blockId !== fresh);
+  });
 }
-/** After a reload or a lost message: is a program running? */
+const BLOCK_WORDS = { ADD_COMMENT: "Add a note", REMOVE_COMMENT: "Remove the note", DUPLICATE_BLOCK: "Make a copy", COLLAPSE_BLOCK: "Fold it up", EXPAND_BLOCK: "Unfold it", EXTERNAL_INPUTS: "Spread it out", INLINE_INPUTS: "Put it on one line" };
+/** Right click: our words, an icon on every row, and nothing that needs explaining. */
+function canvasMenus() {
+  Object.assign(Blockly.Msg, BLOCK_WORDS);
+  const reg = Blockly.ContextMenuRegistry.registry, { BLOCK, WORKSPACE } = Blockly.ContextMenuRegistry.ScopeType;
+  const row = (i, text, cls = "") => { const d = document.createElement("span"); d.className = "bk-mrow " + cls; d.innerHTML = ic(i); d.append(text); return d; }, yes = (x) => (x ? "enabled" : "disabled");
+  for (const id of ["undoWorkspace", "redoWorkspace", "cleanWorkspace", "collapseWorkspace", "expandWorkspace", "workspaceDelete"]) if (reg.getItem(id)) reg.unregister(id);
+  [["undo", "Undo", () => yes(BK.ws.getUndoStack().length), () => BK.ws.undo(false)], ["redo", "Redo", () => yes(BK.ws.getRedoStack().length), () => BK.ws.undo(true)], ["broom", "Tidy up the blocks", () => yes(BK.ws.getTopBlocks(false).length), layout],
+    ["maximize", "Show all blocks", () => yes(BK.ws.getTopBlocks(false).length), showAll], ["trash", "Blocks I removed", () => yes(anyRemoved()), showRemoved]].forEach(([i, text, on, fn], n) =>
+    reg.register({ id: "bk_" + i, weight: n + 1, scopeType: WORKSPACE, displayText: () => row(i, text), preconditionFn: (s) => (s.workspace === BK.ws ? on() : "hidden"), callback: fn }));
+  reg.register({ id: "bk_try", weight: 0, scopeType: BLOCK, displayText: () => row("play", "Try only this"), preconditionFn: (s) => (s.block.isInFlyout || s.block.isShadow() ? "hidden" : "enabled"), callback: (s) => tryBlock(s.block) });
+  const real = (b) => b.getDescendants(false).filter((x) => !x.isShadow()).length, del = reg.getItem("blockDelete");
+  del.displayText = ({ block: b }) => { const n = real(b) - (b.getNextBlock() ? real(b.getNextBlock()) : 0); return row("trash", n > 1 ? `Remove these ${n} blocks` : "Remove this block", "bad"); };      // Blockly also counts the numbers inside a block
+  for (const [id, i, cls] of [["blockDuplicate", "copy"], ["blockComment", "edit"], ["blockInline", "list"], ["blockCollapseExpand", "collapse"], ["blockDisable", "power"], ["commentDelete", "trash", "bad"]]) {
+    const it = reg.getItem(id), text = it?.displayText; if (it) it.displayText = (s) => row(i, typeof text === "function" ? text(s) : text, cls);
+  }
+}
+function undoButtons() { $("#bkUndo").disabled = !BK.ws.getUndoStack().length; $("#bkRedo").disabled = !BK.ws.getRedoStack().length; }
+/** The program editor exists, and a program is in it (open: false leaves it empty when there is none yet). It does not change the screen:
+    #blocks is only invisible on the other screens, so Blockly measures every word right. */
+let opening = null;
+async function ensureEditor({ open = true } = {}) {
+  if (!BK.ws) { initBlocks(); syncToolbox(); updateBkChip(); }
+  if (open && !BK.name) await (opening ||= openLast().finally(() => { opening = null; }));
+  while (BK.loading) await new Promise((r) => setTimeout(r, 20));      // until then a new block counts as part of the opening: not saved, no undo
+}
+/** The same, and the open program is as another window has saved it. */
+async function freshEditor() { await ensureEditor(); if (await changedElsewhere()) { await openProgram(BK.name, { keepWords: true }); await ensureEditor(); } }
+window.addEventListener("focus", () => { if (screenNow() === "program" && BK.name && !$("#modalRoot").firstChild) freshEditor(); });
+const enterBlocks = () => showScreen("program");
+/** Called by showScreen(). */
+async function programShown() {
+  await freshEditor(); BK.ws.getToolbox()?.handleToolboxItemResize(); Blockly.svgResize(BK.ws);
+  await syncRunning();
+  setMode(BK.running && !["setup", TRY_NAME].includes(BK.runName) ? BK.runMode : BK.wantMode === "practice" ? "practice" : "robot");
+}
+const askRunning = () => api("/api/blocks/programs").catch(() => null);
+/** After a reload or a lost message: is a program running? Its Stop button must be there on every screen. */
 async function syncRunning() {
-  if (!BK.ws) return;
-  try { const r = await api("/api/blocks/programs"); if (r.running) BK.runMode = r.mode; if (r.running !== BK.running) setRunning(r.running); } catch (e) {}
+  const was = BK.running, ask = askRunning; let r = await ask(); if (!r || BK.running !== was) return;      // it started or ended while asking: that is newer
+  if (r.running) { BK.runMode = r.mode; BK.runName = r.name; }
+  if (r.running && !BK.name) {      // the editor opens the running program first, and only then hears that it runs: opening another one would stop it
+    BK.resuming = true; updateStop(); try { await ensureEditor(); r = (await ask()) || r; } finally { BK.resuming = false; }
+  }
+  if (r.running !== BK.running) setRunning(r.running); else updateStop();
+  if (r.starting && !r.running && !BK.launching) waitForStart(r);
+}
+/** This page was loaded while a program starts, or another window starts one: it is busy until that is over. BK.starts: its name */
+async function waitForStart(r) {
+  BK.launching = 1; BK.runMode = r.mode; BK.runName = BK.starts = r.starting; runButton();
+  while (r?.starting && !BK.running) { await sleep(400); r = await askRunning(); }
+  BK.starts = ""; BK.launching--; runButton();
 }
 document.addEventListener("studio:events", syncRunning);
 window.addEventListener("pagehide", () => {      // don't lose the last change when the window closes
@@ -221,29 +308,24 @@ window.addEventListener("pagehide", () => {      // don't lose the last change w
   const body = JSON.stringify({ name: BK.name, data: bkSave(), reason: BK.reason || undefined });
   fetch("/api/blocks/program", { method: "POST", keepalive: body.length < 60000, headers: { "Content-Type": "application/json" }, body }).catch(() => {});
 });
-function goAdvanced() { showScreen("ide"); setTimeout(() => { fitAll(); terms.forEach((t) => t.closed && t.reconnect()); }, 30); }
-async function leaveBlocks() { if (BK.running || BK.launching) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; BK.wantMode = ""; }
-async function goHome() { if (S.connected) return disconnect(); await leaveBlocks(); renderBoards(); showScreen("home"); }
+async function leaveBlocks() { if (BK.running || BK.launching || BK.starting) await stopProgram(); if (BK.saveTimer) await saveProgram(); BK.inv = null; }
+/** Where the program runs: "robot" (also when none is connected yet) or "practice". byUser: a choice that stays, also after a reconnect. */
 function setMode(m, byUser) {
-  if (byUser) BK.wantMode = m;       // someone who chose Practice stays in Practice, also after a reconnect
-  if (m === "robot" && !S.connected) { if (byUser) toast("No robot connected", "Connect to your ODROID to run the program on the real robot.", { type: "warn", actions: [{ label: "Connect", run: goHome }] }); m = "practice"; }
-  if (byUser && m !== BK.mode) stopProgram();      // also cancels a program that is just starting
-  BK.mode = m; refreshAll(); missionShow();
-  $$("#bkMode button").forEach((b) => { b.classList.toggle("on", b.dataset.mode === m); b.setAttribute("aria-pressed", b.dataset.mode === m); });
-  renderLive();
+  if (byUser) { BK.wantMode = m; BK.chosen = (BK.chosen || 0) + 1; MissionView.held = false; }
+  const stopped = byUser && m !== BK.mode ? stopProgram() : null;      // also cancels a program that is just starting. Wait for it before running again
+  BK.mode = m; updateBkChip(); if (!BK.ws) return stopped;
+  syncToolbox(); refreshAll(); missionShow(); renderLive(); return stopped;
 }
-function updateBkChip() { const c = $("#bkChip"); $(".dot", c).className = "dot " + (S.connected ? "on" : S.board ? "off" : ""); $("#bkChipText").textContent = S.connected ? S.board?.name || S.info.host : S.board ? "Reconnecting…" : "No robot"; }
-function chipMenu(btn) {
-  menuFor(btn, S.connected ? [{ label: "Devices", icon: "usb", action: () => blocksTab("devices") }, { label: "Set up my robot…", icon: "wrench", action: () => robotWizard() }, { label: "ROS settings…", icon: "gear", action: openSettings }, { label: "Check the setup", icon: "doctor", action: () => runBoardCheck({ popup: true, force: true }) }, "-", { label: "Keys and version…", icon: "info", action: showAbout }, { label: "Disconnect", icon: "logout", action: () => disconnect() }]
-    : [{ label: "Connect a robot…", icon: "plug", action: goHome }, { label: "Keys and version…", icon: "info", action: showAbout }]);
-}
-function showAbout() {
-  const k = (a, b) => `<tr><td><kbd>${a}</kbd></td><td>${b}</td></tr>`;
-  modal({ icon: "info", title: `ODROID ROS Studio ${APP()}`, subtitle: "What is new: github.com/ioannis-madimenos/odroid-ros-studio/releases", body: `<table class="bk-keys">${k("F5", "Run")}${k("Shift F5", "Stop")}${k("Space", "Stop, while the real robot is running")}${k("Ctrl Z", "Undo")}${k("Ctrl Shift Z", "Do it again")}${k("Ctrl K", "Tell the robot what to do")}${k("Ctrl C / Ctrl V", "Copy and paste blocks")}${k("Delete", "Remove the selected block")}</table>` });
+/** #bkChip, "Runs on". */
+function updateBkChip() {
+  const c = $("#bkChip"), b = myRobot(), state = b ? linkOf(b) : "off", sim = BK.mode === "practice", t = sim ? "Practice" : state === "busy" ? "Connecting" : state === "lost" ? "Reconnecting" : S.connected ? robotLabel() : "No robot";
+  c.innerHTML = `<em>Runs on</em>${sim ? ic("screen", "ic scr") : linkDot(state)}<span id="bkChipText">${esc(t)}</span>${ic("chevdown")}`; c.disabled = !!(BK.running || BK.launching); c.setAttribute("aria-haspopup", "menu");
+  $("#bkTabs [data-tab=live]").textContent = sim ? "Practice" : S.connected || state === "lost" ? robotLabel() : "Robot";
 }
 function blocksTab(t) {
-  BK.tab = t; $$("#bkTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t)); $$(".bk-tab").forEach((x) => x.hidden = x.dataset.tab !== t);
-  if (t === "words" && !BK.wordsEdited) refreshWords(); if (t === "devices") renderDevices(); if (t === "live") renderLive();
+  if (t === "devices") return showScreen("robot");
+  BK.tab = t; $$("#bkTabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-selected", String(b.dataset.tab === t)); }); $$(".bk-tab").forEach((x) => x.hidden = x.dataset.tab !== t);
+  if (t === "words" && !BK.wordsEdited) refreshWords(); if (t === "live") renderLive();
 }
 
 /* =====================================================================
@@ -251,18 +333,19 @@ function blocksTab(t) {
    ===================================================================== */
 async function openLast() {
   let list = []; try { list = (await api("/api/blocks/programs")).programs; } catch (e) { toastErr(e); }
-  const last = store.get("bkLast", "");
+  const last = BK.runMode && list.some((p) => p.name === BK.runName) && (BK.running || BK.resuming) ? BK.runName : store.get("bkLast", "");
   if (list.length) {
-    await openProgram(list.some((p) => p.name === last) ? last : list[0].name); if (BK.name) return;
+    await openProgram(list.some((p) => p.name === last) ? last : list[0].name, { stop: false }); if (BK.name) return;      // nothing was open, so nothing of it can run
     loadProgram(await freeName("My program"), LangProgram("when the program starts")); return changed();      // damaged: never leave the user without a program that can be saved
   }
   loadProgram("My program", LangProgram(`when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); if (!BK.noGallery) gallery(true);
 }
 const LangProgram = (text) => Lang.program(text, { smart: smartValue }).program;
 function loadProgram(name, data, tidyUp = true) {
-  BK.loading = true; BK.wordsEdited = false; clearTimeout(BK.saveTimer); BK.saveTimer = 0; BK.reason = "";
   const { studio, ...tree } = splitKnown(data).program; let broken = null;
-  try { BK.ws.clear(); Blockly.serialization.workspaces.load(tree, BK.ws); if (tidyUp) layout(); }
+  BK.loading = true; BK.wordsEdited = BK.wordsOld = false; clearTimeout(BK.saveTimer); BK.saveTimer = 0; BK.reason = "";
+  BK.moreUsed = false; exchanging(true);
+  try { BK.ws.clear(); Blockly.serialization.workspaces.load(tree, BK.ws); BK.moreUsed = BK.ws.getAllBlocks(false).some((b) => !b.isShadow() && b.type !== "compare" && !DEF[b.type]?.literal && CAT_MORE.includes(DEF[b.type]?.cat)); const tops = tree.blocks?.blocks || []; if (tidyUp || (tops.length > 1 && tops.some((b) => b.x === undefined))) layout(); viewStart(); }      // without places the stacks would lie on top of each other
   catch (e) { broken = e; }
   BK.readOnly = !!broken; BK.meta = { ...(studio || {}) };      // a program that did not open completely is never saved over
   finishLoad(name);
@@ -270,32 +353,39 @@ function loadProgram(name, data, tidyUp = true) {
 }
 function finishLoad(name) {
   setTimeout(() => { BK.loading = false; BK.ws.clearUndo(); undoButtons(); refreshAll(); checkAutostartCopy().catch(() => {}); }, 30);
-  BK.unsaved = false; BK.name = name; $("#bkName").textContent = name; if (!BK.readOnly) store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); BK.ending = BK.hitBlock = null; $("#bkLog").innerHTML = ""; $("#bkSaved").textContent = ""; hideError(); hideCheck();
-  resetWorld(); missionLoaded(); controlsKey = ""; renderLive();
+  BK.unsaved = false; BK.disk = ""; BK.name = name; showName(); if (!BK.readOnly) store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); BK.ending = BK.hitBlock = null; $("#bkLog").innerHTML = ""; $("#bkCam").hidden = true; showSaved(BK.readOnly ? "" : "saved"); hideError(); hideCheck();
+  resetWorld(); missionLoaded(); syncToolbox(); showEmpty(); controlsKey = ""; renderLive();
 }
-function layout() { let y = 24; for (const b of BK.ws.getTopBlocks(true)) { const p = b.getRelativeToSurfaceXY(); b.moveBy(28 - p.x, y - p.y); y += b.getHeightWidth().height + 40; } BK.ws.scroll(8, 8); }
-async function openProgram(name) {
+function layout() { let y = 24; for (const b of BK.ws.getTopBlocks(true)) { const p = b.getRelativeToSurfaceXY(); b.moveBy(28 - p.x, y - p.y); y += b.getHeightWidth().height + 34; } viewStart(); }
+/** keepWords: loaded again because another window has saved it. Words that are not blocks yet stay. */
+async function openProgram(name, { stop = true, keepWords = false } = {}) {
   if (!(await mayLeave())) return;
-  if (BK.running || BK.launching) await stopProgram();
+  if (stop) await stopForAnother();
   try {
-    const data = await api("/api/blocks/program?" + qs({ name })), { unknown, reset } = splitKnown(data);
-    if (!unknown.length && !reset?.length) return loadProgram(name, data, false);
+    const data = await api("/api/blocks/program?" + qs({ name })), disk = JSON.stringify(data), { unknown, reset } = splitKnown(data);
+    if (!unknown.length && !reset?.length) { const typed = keepWords && BK.name === name && BK.wordsEdited; loadProgram(name, data, false); BK.disk = disk; BK.wordsEdited = BK.wordsOld = typed; return; }
     const copy = await freeName([...name].slice(0, 50).join("") + " (copy)"); loadProgram(copy, data, false); await saveProgram();
     toast("Made with a newer version", `This program uses ${unknown.length ? (unknown.length === 1 ? "a block" : unknown.length + " blocks") : "a choice in a block"} this version doesn't know. I opened a copy without ${unknown.length > 1 ? "them" : "it"}. Your original is untouched.`, { type: "warn", timeout: 12000 });
   } catch (e) {
-    if (e.data?.last_good) return toast("This program file is damaged", "An earlier version is still fine.", { type: "error", timeout: 0, actions: [{ label: "Open the last good version", run: async () => { try { const d = await api("/api/blocks/version?" + qs({ name, id: e.data.last_good })); await settleProgram(); loadProgram(await freeName([...name].slice(0, 50).join("") + " (repaired)"), d, false); await saveProgram(); } catch (x) { toastErr(x); } } }] });
+    if (e.data?.last_good) return toast("This program file is damaged", "An earlier version is still fine.", { type: "error", timeout: 0, actions: [{ label: "Open the last good version", run: async () => { try { const d = await api("/api/blocks/version?" + qs({ name, id: e.data.last_good })); await settleProgram(); loadProgram(await freeName([...name].slice(0, 50).join("") + " (repaired)"), d, false); await saveProgram(); if (!blocksActive()) await showScreen("program"); } catch (x) { toastErr(x); } } }] });
     toastErr(e, "Could not open it");
   }
 }
 function changed(reason) {
   if (BK.readOnly) return;
   if (reason) BK.reason = reason;
-  clearTimeout(BK.saveTimer); $("#bkSaved").textContent = "saving…"; BK.saveTimer = setTimeout(saveProgram, 700); refreshAll();
+  clearTimeout(BK.saveTimer); showSaved("saving…"); BK.saveTimer = setTimeout(saveProgram, 700); refreshAll();
 }
+function showSaved(t) { const e = $("#bkSaved"); e.textContent = t; e.classList.toggle("bad", t === "not saved"); }
 async function saveProgram(reason) {
-  clearTimeout(BK.saveTimer); BK.saveTimer = 0; if (BK.readOnly) return;
+  clearTimeout(BK.saveTimer); BK.saveTimer = 0; if (BK.readOnly || !BK.name) return;
   reason = reason || BK.reason || undefined; BK.reason = ""; const name = BK.name;
-  try { await post("/api/blocks/program", { name, data: bkSave(), reason }); $("#bkSaved").textContent = "saved"; if (BK.name === name) BK.unsaved = false; } catch (e) { $("#bkSaved").textContent = ""; if (BK.name === name) BK.unsaved = true; toastErr(e, "Could not save"); }
+  try { const data = bkSave(); BK.disk = ""; await post("/api/blocks/program", { name, data, reason }); showSaved("saved"); if (BK.name === name) { BK.unsaved = false; BK.disk = JSON.stringify(data); } programsChanged(); } catch (e) { showSaved("not saved"); if (BK.name === name) BK.unsaved = true; toastErr(e, "Could not save"); }
+}
+/** Another window saved the open program since it was loaded or saved here (BK.disk: the file as this window knows it, "" while that is not sure). */
+async function changedElsewhere() {
+  const had = BK.disk, idle = () => had && BK.disk === had && !BK.saveTimer && !BK.unsaved && !programBusy(); if (!idle()) return false;
+  try { return JSON.stringify(await api("/api/blocks/program?" + qs({ name: BK.name }))) !== had && !!idle(); } catch (e) { return false; }
 }
 /** Before another program comes on the screen. false: the last changes could not be saved, and the user wants to keep them. */
 async function mayLeave() {
@@ -304,43 +394,89 @@ async function mayLeave() {
   BK.unsaved = false; return true;
 }
 let refreshT = 0;
-function refreshAll() { clearTimeout(refreshT); refreshT = setTimeout(() => { markLoose(); refreshCheck(); if (BK.tab === "words" && !BK.wordsEdited) refreshWords(); if (BK.tab === "live") renderControls(); }, 120); }
+function refreshAll() { clearTimeout(refreshT); refreshT = setTimeout(() => { if (!BK.ws) return; markLoose(); refreshCheck(); if (BK.tab === "words" && !BK.wordsEdited) refreshWords(); if (BK.tab === "live") renderControls(); }, 120); }
 function refreshDependent(id, name) { const b = BK.ws.getBlockById(id); if (b?.type === "topic_val" && name === "T") { const o = smartOptions("field", b); if (!o.some((x) => x[1] === b.getFieldValue("F"))) b.setFieldValue(o[0][1], "F"); } if (b?.type === "sense" && name === "Q") b.setFieldValue("auto", "SRC"); }
 function markLoose() {   // stacks that are not under a "when" block don't run: show that
   const tops = BK.ws.getTopBlocks(false), hats = tops.some((b) => DEF[b.type]?.hat);
   for (const b of tops) b.getSvgRoot().classList.toggle("bk-loose", !!DEF[b.type] && !DEF[b.type].hat && (hats || !!DEF[b.type].out));
 }
 async function freeName(base) { const have = new Set((await api("/api/blocks/programs")).programs.map((p) => p.name)); let n = base, i = 2; while (have.has(n)) n = `${base} ${i++}`; return n; }
-async function programMenu(btn) {
-  const { programs } = await api("/api/blocks/programs");
-  menuFor(btn, [{ label: "New program…", icon: "plus", action: () => gallery(false) }, { label: "Missions…", icon: "school", action: missionsDialog }, "-", { label: "Rename…", icon: "edit", action: renameProgram }, { label: "Make a copy", icon: "copy", action: copyProgram },
-    S.connected && { label: BK.inv?.autostart === BK.name ? "Don't start with the robot" : "Start by itself with the robot", icon: "power", action: toggleAutostart },
-    S.connected && BK.inv?.autostart && BK.inv.autostart !== BK.name && { label: `Stop starting “${BK.inv.autostart}” with the robot`, icon: "power", action: autostartOff },
-    S.connected && BK.inv?.autostart && { label: "What it said when it started by itself…", icon: "list", action: autostartLog },
-    { label: "Tidy up the blocks", icon: "broom", action: layout }, "-", ...programMenuItems(), "-", { header: "My programs" },
-    ...programs.map((p) => ({ label: p.name + (p.name === BK.inv?.autostart ? "  (starts with the robot)" : ""), icon: p.name === BK.name ? "check" : "puzzle", action: () => p.name !== BK.name && openProgram(p.name) })), "-",
-    { label: "Delete this program…", icon: "trash", danger: true, action: deleteProgram }]);
+function programMenu(btn) {
+  menuFor(btn, [{ label: "New program", icon: "plus", kbd: inWindow ? "Ctrl N" : "", action: () => gallery(false) }, { label: "Open another", icon: "folderOpen", kbd: inWindow ? "Ctrl O" : "", action: () => openFinder({ only: "programs" }) }, "-",
+    { label: "Rename", icon: "edit", kbd: "F2", action: editName }, { label: "Make a copy", icon: "copy", action: () => copyProgram() }, { label: "Tidy up the blocks", icon: "broom", action: layout }, { label: "Earlier versions", icon: "clock", action: showHistory }, { label: "Save as a file", icon: "download", action: () => exportProgram() }, "-",
+    autostartItem(BK.name), "-", { label: "Move to the bin", icon: "trash", danger: true, action: () => deleteProgram() }], { label: "Program menu" });
 }
-async function renameProgram() {
-  await saveProgram();
-  await formModal({ title: "Rename program", icon: "edit", submitLabel: "Rename", fields: [{ key: "n", label: "Name", value: BK.name }], onSubmit: async (v) => { if (v.n === BK.name) return; await post("/api/blocks/op", { op: "rename", name: BK.name, to: v.n }); BK.name = v.n; $("#bkName").textContent = v.n; store.set("bkLast", v.n); } });
+/** The switch "Start with Robbie" of both program menus; false without a robot. */
+function autostartItem(name) {
+  const now = BK.inv?.autostart; return S.connected && !!BK.inv && { label: `Start with ${robotLabel()}`, icon: "power", on: now === name, sub: now && now !== name ? `Instead of ${now}` : "", action: () => toggleAutostart(name) };
 }
-async function copyProgram() {
-  try { await saveProgram(); const n = await freeName([...BK.name].slice(0, 50).join("") + " copy"); await post("/api/blocks/program", { name: n, data: bkSave() }); await openProgram(n); toast("Copied", `You are now working on “${n}”.`); }
+/** The blocks of a program by name; the open one as it is on the screen. */
+async function programData(name = BK.name) {
+  if (name === BK.name && BK.ws) return bkSave();
+  const { program, unknown } = splitKnown(await api("/api/blocks/program?" + qs({ name }))); if (unknown.length) throw new Error("It was made with a newer version of the app. Open it first."); return program;
+}
+
+/* ---------- the name, in place ---------- */
+/** The name field is as wide as its text. */
+function fitName() { const el = $("#bkName"), f = getComputedStyle(el), c = (fitName.c ||= document.createElement("canvas").getContext("2d")); c.font = `${f.fontWeight} ${f.fontSize} ${f.fontFamily}`; el.style.width = Math.ceil(c.measureText(el.value || "Name").width) + 24 + "px"; }
+function showName() { $("#bkName").value = BK.name; nameError(""); fitName(); }
+function editName() { const el = $("#bkName"); el.focus(); el.select(); }
+function nameError(msg) {
+  const el = $("#bkName"); let e = $("#bkNameWhy"); if (!msg) { e?.remove(); el.removeAttribute("aria-invalid"); return; }
+  if (!e) { e = document.createElement("div"); e.id = "bkNameWhy"; e.setAttribute("role", "alert"); $("#blocks").append(e); } e.textContent = msg; el.setAttribute("aria-invalid", "true");
+}
+function initName() {
+  const el = $("#bkName"); let busy = false;
+  const keep = async () => {
+    const to = el.value.trim(), from = BK.name; if (busy) return; if (to === from) return showName(); if (!to) return nameError("Please type a name.");
+    busy = true; try { await renameTo(from, to); if (BK.name === to) showName(); } catch (e) { nameError(e.status === 409 ? "You already have a program called that." : e.message); } finally { busy = false; }
+  };
+  el.oninput = () => { nameError(""); fitName(); }; el.onblur = keep; window.addEventListener("resize", fitName);
+  el.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); keep(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); showName(); el.blur(); } };
+}
+async function renameTo(from, to) {
+  if (from === BK.name) await saveProgram();
+  await post("/api/blocks/op", { op: "rename", name: from, to }); if (from === BK.name) { BK.name = to; store.set("bkLast", to); showName(); }
+  if (autoRuns() === from) setAuto(to); if (BK.runName === from) { BK.runName = to; updateStop(); } if (S.connected && BK.inv?.autostart === from) { BK.inv.autostart = to; RP.oldAt = 0; } programsChanged();      // the server tells the robot the new name
+}
+
+/* ---------- what can be done with a program. name: the open one when it is left out ---------- */
+async function renameProgram(name = BK.name) {
+  await formModal({ title: "Rename program", icon: "edit", submitLabel: "Rename", fields: [{ key: "n", label: "Name", value: name }], onSubmit: async (v) => { if (v.n !== name) await renameTo(name, v.n); } });
+}
+/** The open program continues as the copy; from another screen the copy only appears in the list. */
+async function copyProgram(name = BK.name) {
+  try { if (name === BK.name) await saveProgram(); const n = await freeName([...name].slice(0, 50).join("") + " copy"); await post("/api/blocks/program", { name: n, data: await programData(name) }); if (name === BK.name && blocksActive()) await openProgram(n); programsChanged(); return n; }
   catch (e) { toastErr(e, "Could not copy it"); }
 }
-async function deleteProgram() {
-  if (!(await confirmModal(`Delete “${BK.name}”?`, "You can get it back: program menu, Deleted programs.", { okLabel: "Delete", danger: true }))) return;
-  if (BK.running || BK.launching) await stopProgram();
-  clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); if (S.connected && BK.inv?.autostart === BK.name) await autostartOff(); await post("/api/blocks/op", { op: "delete", name: BK.name }); BK.name = ""; BK.unsaved = false; await openLast();
+/** Into the bin, without a question, because the message brings it back. Only when the robot starts it by itself, or something that is not here any more (maybe this program under an older name), it asks. */
+async function deleteProgram(name = BK.name) {
+  const start = S.connected && BK.inv?.autostart, mine = name === BK.name, robot = robotLabel(); let auto = !!start && start === name;
+  if (auto && !(await confirmModal(`${name} starts with ${robot}`, "Stop that and move it to the bin?", { okLabel: "Move to the bin", danger: true }))) return;
+  try {
+    if (start && !auto && !(await api("/api/blocks/programs")).programs.some((p) => p.name === start)) {
+      const v = await modal({ icon: "warn", title: `${robot} still starts “${start}” by itself`, body: `<p>There is no program called “${esc(start)}” here. Maybe “${esc(name)}” had that name before.</p>`, actions: [{ label: "Cancel", value: null }, { label: "Only move to the bin", value: "bin" }, { label: "Stop that, move to the bin", primary: true, value: "stop" }] });
+      if (!v) return; auto = v === "stop";
+    }
+    if (mine) { if (programBusy()) await stopProgram(); clearTimeout(BK.saveTimer); BK.saveTimer = 0; await saveProgram(); }
+    if (auto && !(await autostartOff())) return;
+    await post("/api/blocks/op", { op: "delete", name });
+  } catch (e) { return toastErr(e, "Could not move it to the bin"); }
+  if (mine) { BK.name = ""; BK.unsaved = false; if (blocksActive()) await openLast(); } programsChanged();
+  toast(`${name} is in the bin`, "", { timeout: 12000, actions: [{ label: "Undo", run: async () => {
+    try { const f = (await api("/api/blocks/bin")).files.find((x) => x.name === name); if (!f) throw new Error("It is not in the bin any more."); const back = (await post("/api/blocks/op", { op: "undelete", file: f.file })).name || name, open = mine && blocksActive() && !programBusy(); if (open) await openProgram(back); programsChanged();
+      if (auto) toast(`${back} is back`, `It does not start with ${robot} any more.`); else if (!open && blocksActive()) toast(`${back} is back in your programs`); }
+    catch (e) { toastErr(e, "Could not bring it back"); }
+  } }] });
 }
 async function autostartOff() {
-  try { await post("/api/blocks/autostart", { on: false }); if (BK.inv) BK.inv.autostart = ""; toast("Switched off", "The robot waits for you again.", { type: "success" }); } catch (e) { toastErr(e, "That didn't work"); }
+  try { await post("/api/blocks/autostart", { on: false }); if (BK.inv) BK.inv.autostart = ""; setAuto(""); refreshPage(); return true; } catch (e) { toastErr(e, "That didn't work"); return false; }
 }
-async function toggleAutostart() {
-  const on = BK.inv?.autostart !== BK.name;
-  try { const r = await post("/api/blocks/autostart", { name: BK.name, code: pythonOf(bkSave(), "robot"), on }); if (BK.inv) { BK.inv.autostart = r.name; BK.inv.autostart_hash = r.hash || ""; } toast(on ? "It starts by itself now" : "Switched off", on ? `“${BK.name}” runs whenever the robot is switched on, even without this computer.` : "The robot waits for you again.", { type: "success" }); }
-  catch (e) { toastErr(e, "That didn't work"); }
+/** Resolves with true when the program starts with the robot now. */
+async function toggleAutostart(name = BK.name) {
+  const on = BK.inv?.autostart !== name; if (!on) return !(await autostartOff());      // needs no blocks: the program may be damaged
+  try { const r = await post("/api/blocks/autostart", { name, code: pythonOf(await programData(name), "robot"), on }); if (BK.inv) { BK.inv.autostart = r.name; BK.inv.autostart_hash = r.hash || ""; } refreshPage(); return on; }
+  catch (e) { toastErr(e, "That didn't work"); return !on; }
 }
 async function autostartLog() {
   try { const r = await api("/api/blocks/autostart_log"); modal({ icon: "list", title: "The program that starts by itself", subtitle: "The last lines it wrote.", wide: true, body: `<pre class="bk-pre">${esc(r.text || "It has not run by itself yet.")}</pre>` }); } catch (e) { toastErr(e); }
@@ -354,12 +490,13 @@ async function checkAutostartCopy() {
 }
 async function gallery(first) {
   const body = document.createElement("div"); body.className = "bk-gallery";
-  body.innerHTML = `<button data-ex="__missions" class="wide"><i class="gx">★</i><b>Missions</b><span>Eight small challenges that check themselves. The best way to start.</span></button><button data-ex=""><i class="gx">＋</i><b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}"><i class="gx">${e.icon}</i><b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
-  const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: true, body, actions: [{ label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
-  const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog();
-  if (!(await mayLeave())) return; if (BK.running || BK.launching) await stopProgram();
+  body.innerHTML = `<button data-ex="">${plainTile("plus")}<b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}">${groupTile(e.cat)}<b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
+  const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: "more", body, actions: [{ label: "Learn with missions", value: "__missions", left: true, ghost: true }, { label: "Open a file", value: "__file", ghost: true }, { label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
+  const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog(); if (id === "__file") return pickFile();
+  await ensureEditor({ open: false });
+  if (!(await mayLeave())) return; await stopForAnother();
   const e = BLOCK_EXAMPLES.find((x) => x.id === id);
-  loadProgram(await freeName(e ? e.title : "My program"), LangProgram(e ? e.text : "when the program starts")); setTimeout(saveProgram, 80);
+  loadProgram(await freeName(e ? e.title : "My program"), LangProgram(e ? e.text : "when the program starts")); setTimeout(saveProgram, 80); if (!blocksActive()) await showScreen("program");
 }
 
 /* =====================================================================
@@ -368,16 +505,22 @@ async function gallery(first) {
 const NEED_WORDS = { camera: ["a camera", (i) => i.cameras.length], lidar: ["a laser scanner (LiDAR)", (i) => i.lidars.length], analog: ["an analog input", (i) => i.analog.length], display: ["a small display", (i) => i.displays.length],
   serial: ["an Arduino or other USB device that sends values", (i) => i.serial.some((s) => ["values", "serial"].includes(s.kind))], ros: ["ROS 2", (i) => i.ros], pins: ["the pin header", (i) => i.pins.length] };
 const NEED_PKG = { camera: "python3-opencv", display: "python3-pil", speech: "espeak-ng" };
-async function runProgram(program = null) {
-  hideError(); hideMenu();
-  let p = program || bkSave(); const name = BK.name, stops = BK.stops;
+/** Reads what the robot has before a run; Stop works meanwhile. false: Stop was pressed, or another mode, program or robot came. */
+async function lookToRun(announce) {
+  const name = BK.name, stops = BK.stops, robot = S.board?.id, turn = (stops || 0) + 1; if (BK.starting === turn) return false;      // a Run after Stop counts again
+  BK.starting = turn; runButton();
+  try { await loadInventory(announce); } finally { if (BK.starting === turn) BK.starting = 0; runButton(); }
+  return S.connected && S.board?.id === robot && BK.mode === "robot" && BK.name === name && BK.stops === stops;
+}
+/** program: other blocks than the open ones ("Try only this"). btn: the pressed button, where it asks for the robot. */
+async function runProgram(program = null, btn = $("#bkRun")) {
+  const stops = BK.stops; await ensureEditor(); if (BK.stops !== stops) return; hideError(); hideMenu();
+  if (BK.mode === "robot" && !S.connected) return whereToRun(btn, () => runProgram(program, btn));
+  let p = program || bkSave();
   if (!(p.blocks?.blocks || []).length) return toast("Nothing to run yet", "Drag a block in from the left, or type what the robot should do.", { type: "warn" });
   if (BK.mode === "robot") {
     if (!BK.inv) {
-      const turn = (stops || 0) + 1; if (BK.starting === turn) return;      // a Run after Stop counts again
-      BK.starting = turn; $("#bkRun").disabled = true; $("#bkStop").disabled = false; $("#bkRun span").textContent = "Looking…";
-      try { await loadInventory(); } finally { BK.starting = false; $("#bkRun").disabled = false; $("#bkStop").disabled = !BK.running; $("#bkRun span").textContent = "Run"; }
-      if (BK.mode !== "robot" || BK.name !== name || BK.stops !== stops) return;     // connection lost, Stop pressed, or another mode or program meanwhile
+      if (!(await lookToRun())) return;
       if (!program) p = bkSave();          // the blocks may have been edited meanwhile
     }
     const { needs } = programNeeds(p), inv = BK.inv;
@@ -387,21 +530,22 @@ async function runProgram(program = null) {
       const lack = [...needs].filter((n) => (NEED_WORDS[n] ? !NEED_WORDS[n][1](inv) : n.startsWith("q:") && !BOARD_Q.includes(n.slice(2)) && !inv.sources[n.slice(2)]?.length)).map((n) => (NEED_WORDS[n] ? NEED_WORDS[n][0] : `a sensor for ${qInfo(n.slice(2))[0]}`));
       const noWheels = needs.has("wheels") && !hasWheels(p, inv); if (noWheels) lack.push("wheels: I don't know yet how your robot drives");
       if (lack.length) {
-        const v = await modal({ icon: "warn", title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">Plug it in and press “Look again”, or try the program in Practice, where it is pretended.</p>`,
-          actions: [{ label: "Run anyway", value: "go", left: true }, noWheels ? { label: "Set up my robot", value: "setup" } : { label: "Look again", value: "scan" }, { label: "Try in Practice", primary: true, value: "practice" }] });
+        const v = await modal({ icon: "warn", ...(noWheels && lack.length === 1 ? { title: "How does your robot drive?", body: "<p>Tell me once how it drives, or try the program on the screen.</p>" }
+          : { title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">${noWheels ? "Set up your robot" : "Plug it in and press “Look again”"}, or try the program on the screen, where it is pretended.</p>` }),
+          actions: [{ label: "Run anyway", value: "go", left: true }, { label: "Practice on the screen", value: "practice" }, noWheels ? { label: "Set up my robot", primary: true, value: "setup" } : { label: "Look again", primary: true, value: "scan" }] });
         if (v === "setup") return robotWizard();
-        if (v === "scan") { await loadInventory(true); return runProgram(program); }
-        if (v === "practice") { BK.wantMode = "practice"; setMode("practice"); } else if (v !== "go") return;
+        if (v === "scan") return (await lookToRun(true)) ? runProgram(program, btn) : undefined;
+        if (v === "practice") await setMode("practice", true); else if (v !== "go") return;
       }
     }
   }
   if (BK.mode === "robot" && !(await safeToDrive(p, program))) return;
   $("#bkLog").innerHTML = ""; BK.values.clear(); BK.hist.clear(); BK.hitBlock = null; BK.ending = null; BK.waitTold = false; BK.trail = []; BK.robot = null; $("#bkCam").hidden = true; blocksTab("live");
-  $("#bkRun").disabled = true; $("#bkStop").disabled = false;      // Stop works while it is still starting
-  BK.launching = (BK.launching || 0) + 1; BK.partial = !!program; BK.ran = p;      // "try only this" is no attempt at a mission
+  BK.launching = (BK.launching || 0) + 1; runButton();      // Stop works while it is still starting
+  BK.partial = !!program; BK.ran = p;      // "try only this" is no attempt at a mission
   try { await post("/api/blocks/run", { name: BK.name, mode: BK.mode, code: pythonOf(p), ...(BK.mode === "practice" ? { world: { ...currentWorld(), fakes: { ...(currentWorld().fakes || {}), ...(BK.meta.fakes || {}) } } } : {}) }); }
-  catch (e) { toastErr(e, "Could not start"); $("#bkRun").disabled = false; }
-  finally { if (!--BK.launching) $("#bkStop").disabled = !BK.running; }
+  catch (e) { toastErr(e, "Could not start"); }
+  finally { BK.launching--; runButton(); }
 }
 /** Real wheels: ask once per robot, and never start with two things on one pin. */
 async function safeToDrive(p, single) {
@@ -418,7 +562,13 @@ async function safeToDrive(p, single) {
 }
 /** Runs a small program of the app itself (set-up wizard). */
 async function runCode(code, { mode = "robot", name = "setup" } = {}) { BK.ending = null; await post("/api/blocks/run", { name, mode, code }); }
-async function stopProgram() { BK.stops = (BK.stops || 0) + 1; try { await post("/api/blocks/stop"); } catch (e) { toastErr(e); } }
+/** all: the user pressed Stop, see stopNow(). Resolves with true when the server has done it. */
+async function stopProgram(all = false) {
+  BK.stops = (BK.stops || 0) + 1; if (BK.connecting || BK.starting) { BK.connecting = BK.starting = 0; runButton(); }      // what waits for the robot sees the new number and does not start
+  try { await post("/api/blocks/stop", all === true ? { all } : {}); return true; } catch (e) { toastErr(e); return false; }
+}
+/** Another program comes on the screen: the one that runs ends, and the user is told. */
+async function stopForAnother() { if (!BK.running && !BK.launching) return; const ran = BK.running && runningName(); if (await stopProgram() && ran) toast(`${ran} was stopped`, ""); }
 function tryBlock(block) {
   const j = Blockly.serialization.blocks.save(block, { addNextBlocks: false }); delete j.x; delete j.y;
   const d = DEF[block.type], motors = robotOf()?.drive && robotOf().drive.kind !== "none" ? [] : wheelBlocks(bkSave()).map(({ next, ...x }) => x),
@@ -427,9 +577,11 @@ function tryBlock(block) {
   if (d.hat) return j.inputs?.DO ? runProgram(start(j.inputs.DO.block)) : null;
   runProgram(d.out ? start({ type: "for_time", id: "t", inputs: { N: { shadow: { type: "num", fields: { NUM: 20 } } }, DO: { block: { type: "show", id: block.id, inputs: { X: { block: j }, L: { shadow: { type: "txt", fields: { TEXT: "result" } } } } } } } }) : start(j));
 }
+/** Run, Stop and "Runs on" show what is going on. */
+function runButton() { $("#bkRun").disabled = programBusy(); $("#bkRun span:last-child").textContent = BK.starting ? "Looking…" : "Run"; updateStop(); updateBkChip(); refreshPage(); }
 function setRunning(on) {
-  BK.running = on; $("#bkRun").disabled = false; $("#bkStop").disabled = !on && !BK.launching; $("#bkRun span").textContent = on ? "Restart" : "Run"; $("#blocks").classList.toggle("is-running", on);
-  if (!on) { glow([]); BK.robotMoving = false; clearTimeout(BK.waitT); refreshAll(); } else hideCheck(); renderLive();
+  BK.running = on; $("#blocks").classList.toggle("is-running", on); runButton();
+  if (!on) { glow([]); BK.robotMoving = false; clearTimeout(BK.waitT); refreshCheck(); refreshAll(); } else hideCheck(); runningNote(); renderLive();
 }
 function glow(ids) { const want = new Set(ids); for (const id of BK.active) if (!want.has(id)) BK.ws.getBlockById(id)?.getSvgRoot().classList.remove("bk-now"); for (const id of want) BK.ws.getBlockById(id)?.getSvgRoot().classList.add("bk-now"); BK.active = want; }
 function hideError() { $("#bkError").hidden = true; $$("#bkDiv .bk-bad").forEach((x) => x.classList.remove("bk-bad")); }
@@ -440,7 +592,7 @@ function showError(msg, id, details, opts = {}) {
   if (b) { b.getSvgRoot().classList.add("bk-bad"); BK.ws.centerOnBlock(b.id); add("Show the block", () => { BK.ws.centerOnBlock(b.id); Blockly.common?.setSelected?.(b); }); }
   if (/Install helpers/.test(msg) && S.connected) add("Install helpers", () => installHelpers(BK.inv?.missing || [], false));
   if (opts.copy) add("Open as a copy", async () => { const n = await freeName([...BK.name].slice(0, 50).join("") + " (copy)"); BK.readOnly = false; finishLoad(n); await saveProgram(); });
-  else if (BK.runMode === "robot") add("Try in Practice", () => { BK.wantMode = "practice"; setMode("practice"); runProgram(); });
+  else if (BK.runMode === "robot") add("Practice on the screen", async () => { await setMode("practice", true); runProgram(); });
   if (details) add("Details", () => modal({ icon: "info", title: "Technical details", wide: true, body: `<pre class="bk-pre">${esc(details)}</pre>` }));
   if (BK.tab !== "live") blocksTab("live");
 }
@@ -469,11 +621,13 @@ function watchWaiting(ids) {
   BK.waitT = setTimeout(() => { const v = [...BK.values].find(([, x]) => x.v == null); if (!BK.running || !v) return; BK.waitTold = true; logHint(`Still waiting: ${v[0]} has no reading.`, [["Show the block", () => showBlock(id)]]); }, 8000);
 }
 onEvent("blk", (m) => {
-  if (!BK.ws) return;
+  if (m.t === "starting") { if (!BK.running && !BK.launching) waitForStart({ starting: m.name, mode: m.mode }); return; }      // by another window
+  if (m.t === "run" && m.mode === "robot") setAuto("");      // it has ended the one that started with the robot
+  if (!BK.ws) { if (m.t === "run") syncRunning(); else if (m.t === "ended") setRunning(false); return; }      // started from another window
   if (["world", "robot", "bump", "brake", "log"].includes(m.t)) worldEvent(m);
   missionEvent(m);
   ({
-    run() { $("#bkLog").innerHTML = ""; BK.runMode = m.mode; BK.failed = false; BK.ending = null; BK.startTh = null; setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
+    run() { $("#bkLog").innerHTML = ""; BK.runMode = m.mode; BK.runName = m.name; BK.failed = false; BK.ending = null; BK.startTh = null; BK.since = Date.now(); setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
     bump() { BK.hitBlock = (m.blocks || [])[m.blocks.length - 1] || null; }, brake() { if (m.text) logLine(m.text, "warn"); }, notify() { toast(m.text, "", { timeout: 8000 }); logLine(m.text, "msg"); },
     robot() { BK.startTh ??= m.th; },
     live() { for (const [k, [v, u]] of Object.entries(m.values)) { BK.values.set(k, { v, u }); if (typeof v === "number") { const h = BK.hist.get(k) || []; h.push([Date.now(), v]); if (h.length > 90) h.shift(); BK.hist.set(k, h); } } renderValues(); },
@@ -488,10 +642,54 @@ onEvent("blk", (m) => {
    ===================================================================== */
 function renderLive() {
   if (!BK.ws) return;
-  const sim = BK.mode === "practice"; $("#bkMap").hidden = $("#bkRooms").hidden = !sim; if (sim) drawMap();
-  $("#bkIdle").hidden = BK.running || BK.values.size > 0 || !!$("#bkLog").children.length;
-  $("#bkIdle").innerHTML = sim ? `<b>This is your practice robot.</b>Press Run and watch it follow your blocks.${missionActive() ? "" : " You can drag the robot, the balls and the boxes."}` : `<b>Ready to run on ${esc(S.board?.name || "the robot")}.</b>Put the robot on the floor with free space around it. Stop, or closing this window, stops the wheels.`;
+  const sim = BK.mode === "practice", m = $(".bk-main"), big = sim && store.get("bigMap", false); $("#bkMap").hidden = $("#bkRooms").hidden = !sim;
+  if (m.classList.contains("big") !== big) { m.classList.toggle("big", big); Blockly.svgResize(BK.ws); roomBar(); }      // the bigger map belongs to Practice
+  if (sim) drawMap();
+  $("#bkValues").classList.toggle("old", !sim && !S.connected);      // the connection is gone: the last values, in grey
+  $("#bkIdle").hidden = !sim || BK.running || BK.values.size > 0 || !!$("#bkLog").children.length || !!missionActive();
+  $("#bkIdle").innerHTML = `You are practicing on the screen. Press Run and watch.<button class="btn line">${ic("robot")}Use my robot instead</button>`; $("#bkIdle button").onclick = () => setMode("robot", true);
+  renderNoRobot(); renderParts();
   renderControls(); renderValues();
+}
+const qIcon = (q) => Q_ICONS[q] || (BOARD_Q.includes(q) ? "cpu" : "activity");
+/** What the robot has, for the side panel: [icon, name, small line, block, its fields] */
+function usableParts(inv) {
+  const d = inv.robot?.drive, speed = d?.measured ? `${Math.round(d.top_cm_s)} cm per second` : "speed not measured yet", first = (l) => (l || []).slice(0, 1);
+  return [...connectedQuantities().filter((q) => !BOARD_Q.includes(q)).map((q) => [qIcon(q), cap(qInfo(q)[0]), [...new Set(inv.sources[q].map((x) => x.label))].join(", "), q === "color" ? "color_is" : "sense", q === "color" ? {} : { Q: q }]),
+    ...first(inv.cameras).map(() => ["camera", "Camera", "colours, faces, movement", "cam_sees", {}]), ...first(inv.lidars).map((x) => ["radar", "Laser scanner", x.label, "lidar", {}]), ...first(inv.pads).map((x) => ["gamepad", "Controller", x.label, "pad_drive", {}]),
+    ...first(inv.displays).map((x) => ["screen", "Display", x.label, "display", {}]), ...inv.serial.filter((x) => x.kind === "values").flatMap((x) => x.names.map((n) => ["usb", n, x.label, "serial", { V: n, P: x.path }])), ...first(inv.servos).map((x) => ["cpu", "Servo board", x.label, "servo", { P: x.id }]),
+    d && d.kind !== "none" && ["wheel", "Wheels", speed, "drive_cm", {}], ...(inv.robot?.parts || []).filter((x) => +x.pin > 0).map((x) => ["power", cap(x.name), `pin ${x.pin}`, "pin_set", { P: String(x.pin) }])].filter(Boolean);
+}
+const Parts = { all: false, pins: false };
+/** "What Robbie has", while nothing runs. + puts a block into the program. */
+function renderParts() {
+  const box = $("#bkParts"), inv = BK.inv; box.hidden = !(BK.mode === "robot" && S.connected && !BK.running); if (box.hidden) return;
+  redraw(box, () => {
+    box.innerHTML = `<div class="cap"><h3>What ${esc(robotLabel())} has</h3></div>`; if (!inv) return box.append(html("hint", invBusy ? spin("Looking at what it has") : "I could not see what it has."), ...(invBusy ? [] : [again()]));
+    const parts = usableParts(inv), short = parts.length > 9 && !Parts.all, free = freePins(inv).length;
+    for (const [i, name, sub, id, fields] of short ? parts.slice(0, 8) : parts) {
+      const row = html("bk-val", `${ic(i)}<span class="grow">${esc(name)}<small>${esc(sub)}</small></span><button class="icon-btn" data-keep="use-${esc(name)}" aria-label="Use ${esc(name)} in the program" title="Use it in the program">${ic("plus")}</button>`); $("button", row).onclick = () => useBlock(id, fields); box.append(row);
+    }
+    if (!parts.some((p) => p[3] !== "drive_cm" && p[3] !== "pin_set")) box.append(html("hint", "No sensors found. Plug one in, then look again."), again());
+    if (short) { const b = html("link", `Show all ${parts.length}`, "button"); b.dataset.keep = "all"; b.onclick = () => { Parts.all = true; renderParts(); }; box.append(b); }
+    if (!inv.robot) { const row = html("bk-val", `${ic("wheel")}<span class="grow">Wheels<small>not set up yet</small></span><button class="btn sm" data-keep="setup">Set up</button>`); $("button", row).onclick = () => robotWizard(); box.append(row); }
+    if (inv.pins.length) {
+      const f = html("bk-val fold", `${ic("cpu")}<span class="grow">Pins</span><small>${free} free</small>${ic("chevdown")}`, "button"); f.dataset.keep = "pins"; f.setAttribute("aria-expanded", String(Parts.pins)); f.onclick = () => { Parts.pins = !Parts.pins; renderParts(); }; box.append(f);
+      if (Parts.pins) { const m = html("bk-pins", pinFacts(inv).map((p) => { const w = p.kind === "power", off = w || p.kind === "taken", say = `Pin ${p.n}: ${p.text}`; return `<button data-keep="pin-${p.n}" title="${esc(say)}" aria-label="${esc(say)}" ${off ? 'disabled class="pw"' : `data-pin="${p.n}"${p.kind === "free" ? "" : ` class="mine" style="background:${catColor(p.kind)}"`}`}><b>${p.n}</b>${w ? `<small>${esc(p.text)}</small>` : ""}</button>`; }).join("")); $$("[data-pin]", m).forEach((b) => b.onclick = () => pinMenu(b, +b.dataset.pin)); box.append(m); }
+    }
+    if (parts.length) box.append(html("hint", "Press + to use it in your program.", "p"));
+  });
+  function again() { const b = html("btn line", `${ic("refresh")}Look again`, "button"); b.dataset.keep = "again"; b.disabled = !!invBusy; b.onclick = () => scanHardware().then(() => loadInventory(true)); return b; }
+}
+/** The side panel without a robot: the saved ones with Connect. */
+function renderNoRobot() {
+  const box = $("#bkNoRobot"), off = BK.mode === "robot" && !S.connected; box.hidden = !off; if (!off) return;
+  const list = savedRobots(), lost = !!S.board && S.retrying;
+  redraw(box, () => {
+    box.innerHTML = `<div class="lone">${robotFace()}<h2>${lost ? `Reconnecting to ${esc(robotLabel())}` : "No robot connected"}</h2><p>Keep building. Your program is saved here.</p></div>`; if (lost) return;
+    if (!list.length) { const b = html("btn line", `${ic("plug")}Connect a robot`, "button"); b.style.width = "100%"; b.onclick = addRobot; return box.append(b); }
+    box.append(...list.map((b, i) => robotRow(b, { primary: !i, sub: b.id === S.cfg.last ? "Last used" : "" })), addRobotRow());
+  });
 }
 /** A button that does something for as long as it is held. */
 function holdButton(b, fn) {
@@ -549,8 +747,8 @@ function renderValues() {
     for (const l of $$("#bkControls .auto[data-fake]")) { const x = BK.values.get(qInfo(l.dataset.fake)[0])?.v; if (typeof x === "number") l.follow(x); }
     for (const [k, { v, u }] of BK.values) {
       let el = [...box.children].find((x) => x.dataset.k === k);
-      if (!el) { el = document.createElement("div"); el.className = "bk-val"; el.dataset.k = k; el.innerHTML = "<span></span><b></b><em></em>"; $("span", el).textContent = k; box.appendChild(el); }
-      $("b", el).textContent = text2(v); if (!["var", "list", "show", "pin", "sent"].includes(u) && typeof v === "number") $("b", el).insertAdjacentHTML("beforeend", `<small> ${esc(u)}</small>`);
+      if (!el) { el = document.createElement("div"); el.className = "bk-val"; el.dataset.k = k; const q = QUANTITIES.find((x) => x[0] === k), known = q ? qIcon(q[1]) : /^(pin|servo) /.test(k) ? "power" : u === "var" || u === "list" ? "box" : k === "driving" ? "move" : new RegExp(`\\b(${COLORS.map((c) => c[0]).join("|")}|faces?)\\b`).test(k) ? "camera" : ""; el.innerHTML = `${ic(known || "activity")}<span class="grow"></span><em></em><b></b>`; $(".grow", el).textContent = known && known !== "box" ? cap(k) : k; $(".grow", el).title = k; box.appendChild(el); }
+      const unit = typeof v === "number" && !["var", "list", "show", "pin", "sent"].includes(u); $("b", el).textContent = unit ? `${text2(u === "cm" || Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10)} ${u || ""}`.trim() : text2(v);
       const h = BK.hist.get(k), pin = /^pin \d+$/.test(k), servo = /^servo /.test(k) && typeof v === "number"; el.classList.toggle("lit", pin && (v === "on" || v === true || v > 0));
       $("em", el).innerHTML = pin ? '<i class="led"></i>' : servo ? `<svg class="servo" viewBox="0 0 60 34" aria-hidden="true"><path d="M6 30a24 24 0 0 1 48 0"/><line x1="30" y1="30" x2="${(30 - 22 * Math.cos((v * Math.PI) / 180)).toFixed(1)}" y2="${(30 - 22 * Math.sin((v * Math.PI) / 180)).toFixed(1)}"/></svg>` : h && h.length > 2 ? spark(h) : "";
     }
@@ -561,21 +759,21 @@ function logLine(t, level = "say") {
   const box = $("#bkLog"), d = document.createElement("div"); d.className = "l-" + level; d.textContent = t; box.appendChild(d); while (box.children.length > 200) box.firstChild.remove(); box.scrollTop = box.scrollHeight; $("#bkIdle").hidden = true;
 }
 /* =====================================================================
-   Devices: what is connected, and blocks for it
+   What is connected (shown on the Robot page)
    ===================================================================== */
 let invBusy = null;
 async function loadInventory(announce = false) {
   if (!S.connected) return null; if (invBusy) return invBusy;
   invBusy = (async () => {
-    const before = BK.inv ? new Set(connectedQuantities()) : null; renderDevices();
+    const before = BK.inv ? new Set(connectedQuantities()) : null; refreshPage();
     try {
-      BK.inv = await api("/api/blocks/inventory"); refreshAll(); checkAutostartCopy().catch(() => {}); offerSetup();
+      const no = autoNo; BK.inv = BK.lastInv = await api("/api/blocks/inventory"); setAuto(BK.inv.autostart_running, no); rememberFace(BK.inv); refreshAll(); checkAutostartCopy().catch(() => {}); offerSetup();
       const fresh = before ? connectedQuantities().filter((q) => !before.has(q) && !BOARD_Q.includes(q)) : [];
       if (fresh.length) toast(`New: ${fresh.map((q) => qInfo(q)[0]).join(", ")}`, `Found ${BK.inv.sources[fresh[0]][0].label}. Its blocks are under “My robot”.`, { type: "success", actions: [{ label: "Show the blocks", run: showMyRobot }] });
       else if (announce) toast("Looked again", connectedQuantities().length ? `Connected: ${connectedQuantities().map((q) => qInfo(q)[0]).join(", ")}.` : "No new sensors. Check the wires and that the sensor has power.", { type: "success" });
       if (BK.ws) { BK.ws.refreshToolboxSelection(); BK.ws.getAllBlocks(false).forEach((b) => { for (const f of b.getFields()) if (SmartField && f instanceof SmartField) f.forceRerender(); }); }
     } catch (e) { if (S.connected) toastErr(e, "Could not look at the robot's devices"); }
-    finally { invBusy = null; renderDevices(); }
+    finally { invBusy = null; linkChanged(); }
     return BK.inv;
   })();
   return invBusy;
@@ -586,50 +784,24 @@ function offerSetup() {
   S.ui.seen = { ...seen, [key]: 1 }; post("/api/ui", { seen: S.ui.seen }).catch(() => {});
   toast("Tell me about your robot once", "Then every program knows its wheels and sensors.", { timeout: 20000, actions: [{ label: "Set up my robot", run: () => robotWizard() }] });
 }
-function showMyRobot() { const t = BK.ws.getToolbox(); t.setSelectedItem(t.getToolboxItems()[0]); }
-document.addEventListener("studio:connected", () => { BK.inv = null; updateBkChip(); setTimeout(() => loadInventory(), 2600); });
-onEvent("hardware", (m) => { if ((m.added?.length || m.removed?.length) && !(BK.running && BK.runMode === "robot")) setTimeout(() => loadInventory(), 800); if (BK.tab === "devices") renderDevices(); });
-onEvent("status", () => { if (BK.ws) { updateBkChip(); if (!S.connected && BK.mode === "robot") { BK.inv = null; setMode("practice"); } } });
+async function showMyRobot() { await showScreen("program"); const t = BK.ws.getToolbox(), it = t.getToolboxItems().find((x) => x.getName?.() === MY_ROBOT[1]); if (it) t.setSelectedItem(it); }
+document.addEventListener("studio:connected", () => { BK.inv = null; syncToolbox(); renderLive(); linkChanged(); setTimeout(() => loadInventory(), 2600); });
+onEvent("hardware", (m) => { if ((m.added?.length || m.removed?.length) && !(BK.running && BK.runMode === "robot")) setTimeout(() => loadInventory(), 800); renderDevices(); });
+onEvent("status", () => { if (S.connected) return; if (BK.inv) { BK.inv = null; syncToolbox(); refreshAll(); } renderLive(); });      // the place to run stays the robot
 document.addEventListener("studio:exit", (e) => { if (["blocks_deps", "install_ros"].includes(e.detail.kind) && e.detail.code === 0) loadInventory(); });
 async function installHelpers(packages, thenRun) {
-  const j = await startJob({ kind: "blocks_deps", packages }); if (!j) return;
+  if (installBusy()) return; S.installing = true; let j; try { j = await startJob({ kind: "blocks_deps", packages }); } finally { S.installing = false; } if (!j) return;
   const r = await waitForJob(j.id); if (r.code === 0) { await loadInventory(); toast("Helpers installed", "", { type: "success", actions: thenRun ? [{ label: "Run the program", run: () => runProgram() }] : undefined }); }
 }
-function renderDevices() {
-  const box = $("#bkDevices"); if (!box || BK.tab !== "devices") return;
-  if (!S.connected) { box.innerHTML = `<div class="bk-idle"><b>No robot connected</b>Connect your ODROID and this list fills itself: sensors, cameras, pins, controllers and microcontrollers.<br><button class="btn primary sm" id="bdConnect" style="margin-top:12px">Connect a robot</button></div>`; $("#bdConnect").onclick = goHome; return; }
-  const inv = BK.inv; let h = "";
-  const bad = (S.check?.checks || []).filter((c) => ["fail", "warn"].includes(c.status) && (c.fix || c.id === "ros"));
-  if (bad.length) h += `<div class="bk-dev warn">${ic("wrench")}<div><b>The robot needs ${bad.length === 1 ? "one small fix" : bad.length + " small fixes"}</b><span>${esc(bad.map((c) => c.title).join(", "))}</span></div><button class="btn sm primary" data-a="fix">Fix</button></div>`;
-  if (inv?.missing?.length) h += `<div class="bk-dev">${ic("download")}<div><b>Helpers for camera, voice and displays</b><span>${esc(inv.missing.join(", "))}</span></div><button class="btn sm" data-a="helpers">Install</button></div>`;
-  h += `<div class="row" style="margin:12px 2px 6px"><div class="h-sub grow" style="margin:0">Connected</div><button class="btn sm" data-a="again" ${invBusy ? "disabled" : ""}>${invBusy ? '<span class="spinner"></span>Looking…' : "Look again"}</button></div>`;
-  if (inv) {
-    const by = new Map(); for (const q of connectedQuantities()) for (const s of inv.sources[q]) { if (!by.has(s.label)) by.set(s.label, []); by.get(s.label).push([q, s.id]); }
-    for (const [name, qs_] of by) h += `<div class="bk-dev">${ic("activity")}<div><b>${esc(name)}</b><span class="chips">${qs_.map(([q, id]) => `<button class="chip-b" data-q="${q}" data-id="${esc(id)}" title="Add this block">+ ${esc(qInfo(q)[0])}</button>`).join("")}</span></div></div>`;
-    const simple = (list, icon, blocks) => list.forEach((x) => { h += `<div class="bk-dev">${ic(icon)}<div><b>${esc(x.label)}</b><span class="chips">${blocks.map(([id, t]) => `<button class="chip-b" data-b="${id}">+ ${esc(t)}</button>`).join("")}</span></div></div>`; });
-    simple(inv.cameras, "camera", [["cam_sees", "sees a colour"], ["cam_faces", "faces"], ["follow_color", "follow"]]); simple(inv.lidars, "radar", [["lidar", "distance"], ["explore", "avoid things"]]);
-    simple(inv.pads, "gamepad", [["pad_drive", "drive"], ["when_pad", "button"]]); simple(inv.displays, "list", [["display", "write"]]); if (inv.servos.length) simple([{ label: "Servo board (16 servos)" }], "cpu", [["servo", "move servo"]]);
-    for (const s of inv.serial.filter((x) => !["lidar", "gps", "microros"].includes(x.kind))) h += `<div class="bk-dev">${ic("usb")}<div><b>${esc(s.label)}</b>${s.kind === "values" ? `<span class="chips">${s.names.map((n) => `<button class="chip-b" data-sv="${esc(n)}" data-p="${esc(s.path)}">+ ${esc(n)}</button>`).join("")}</span>` : `<span>${s.kind === "busy" ? "Used by another program right now." : "Quiet. Let it print lines like temp:21.5 and they become blocks."}</span>`}</div></div>`;
-    for (const b of inv.boards || []) h += `<div class="bk-dev">${ic("cpu")}<div><b>${esc(b.label)}</b><span>${b.microros ? `Part of ROS${b.microros.node ? ` as “${esc(b.microros.node)}”` : ""}. Its values are under “My robot”.` : b.group === "mcu" ? "Can become part of the robot with micro-ROS." : "Can send its sensor values as blocks."}</span></div>${b.microros ? "" : `<button class="btn sm" data-mcu="${esc(b.key)}">Set up</button>`}</div>`;
-    if (![...by].length && !inv.cameras.length && !inv.serial.length) h += `<div class="bk-idle" style="padding:14px">No sensors found. Plug in a USB device, or connect an I2C sensor to pins 1 (3.3V), 3 (data), 5 (clock) and 6 (GND), then press “Look again”.</div>`;
-    if (inv.pins.length || /N2/i.test(inv.model)) h += `<div class="h-sub" style="margin-top:16px">Pins (click one to use it)</div><div class="bk-pins">${Array.from({ length: 40 }, (_, i) => { const n = i + 1, p = inv.pins.find((x) => x.n === n), w = HEADER[n]; return `<button ${p && !p.used ? `data-pin="${n}"` : "disabled"} class="${w ? "pw" : p ? (p.used || pinNotes(inv.robot)[n] ? "mine" : p.note ? "sp" : "io") : ""}" title="${esc(w ? `Pin ${n}: ${w}` : p ? `Pin ${n}${pinNotes(inv.robot)[n] || p.note ? ": " + (pinNotes(inv.robot)[n] || p.note) : ""}${p.used ? " (in use)" : ""}` : `Pin ${n}`)}"><b>${n}</b>${w ? `<small>${w}</small>` : ""}</button>`; }).join("")}</div>`;
-  }
-  box.innerHTML = h; if (inv) box.prepend(robotCard());
-  const on = (sel, fn) => $$(sel, box).forEach((b) => b.onclick = () => fn(b));
-  on("[data-a=fix]", () => runBoardCheck({ popup: true, force: true })); on("[data-a=helpers]", () => installHelpers(inv.missing, false)); on("[data-a=again]", () => scanHardware().then(() => loadInventory(true)));
-  on("[data-q]", (b) => addNode(newBlock("sense", { Q: b.dataset.q, SRC: b.dataset.id }))); on("[data-b]", (b) => addNode(newBlock(b.dataset.b))); on("[data-sv]", (b) => addNode(newBlock("serial", { V: b.dataset.sv, P: b.dataset.p })));
-  on("[data-mcu]", (b) => { const d = S.hw?.devices.find((x) => x.key === b.dataset.mcu); if (d) d.info.group === "mcu" ? microRosWizard(d) : bridgeWizard(d); });
-  on("[data-pin]", (b) => menuFor(b, [["Turn it on or off", "pin_set"], ["Blink it", "pin_blink"], ["Dim it", "pin_dim"], ["Servo", "servo"], ["Buzzer", "buzzer"], ["Button is pressed", "pin_button"], ["When the button is pressed", "when_pinbutton"]].map(([l, id]) => ({ label: l, icon: "puzzle", action: () => addNode(newBlock(id, { P: b.dataset.pin })) }))));
-}
-
 /* =====================================================================
    Type what the robot should do
    ===================================================================== */
-/** Put a block where it makes sense: under the selected block, else at the end of the start stack. */
+const INTO_GAP = "Drop it into a gap of another block";
+/** Put a block where it makes sense: under the selected block, else at the end of the start stack. A value waits below everything. */
 function addNode(json) {
   const d = DEF[json.type], ws = BK.ws; Blockly.Events.setGroup(true);
   try {
-    const m = ws.getMetricsManager().getViewMetrics(true), low = ws.getTopBlocks(false).length ? ws.getBlocksBoundingBox().bottom + 36 : 24, b = Blockly.serialization.blocks.append({ ...json, x: d.hat ? 28 : m.left + m.width / 3, y: d.hat ? low : m.top + m.height / 3 }, ws, { recordUndo: true });
+    const m = ws.getMetricsManager().getViewMetrics(true), low = ws.getTopBlocks(false).length ? ws.getBlocksBoundingBox().bottom + 36 : 24, b = Blockly.serialization.blocks.append({ ...json, x: d.hat || d.out ? 28 : m.left + m.width / 3, y: d.hat || d.out ? low : m.top + m.height / 3 }, ws, { recordUndo: true });
     if (!d.hat && !d.out) {
       let sel = Blockly.getSelected(); sel = sel && sel.type && DEF[sel.type] && sel.workspace === ws && sel !== b ? sel : null; while (sel && DEF[sel.type].out) sel = sel.getParent();
       let c = null;
@@ -638,36 +810,55 @@ function addNode(json) {
       if (!c) { let hat = ws.getTopBlocks(true).find((x) => x.type === "when_start"); if (!hat) hat = Blockly.serialization.blocks.append({ type: "when_start", x: 28, y: 24 + (ws.getTopBlocks(false).length > 1 ? ws.getBlocksBoundingBox().bottom : 0) }, ws, { recordUndo: true }); c = deepest(hat.getInput("DO").connection); }
       if (c) c.connect(b.previousConnection);
     }
-    Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40); return b;
+    Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40);
+    if (d.out && blocksActive()) toast(INTO_GAP, "", { timeout: 5000 }); return b;
   } catch (e) { toastErr(e, "Could not add that block"); } finally { Blockly.Events.setGroup(false); }
+}
+const chainWords = (n) => { const out = []; for (let b = n; b; b = b.next?.block) out.push(oneLine(toWords({ blocks: { blocks: [{ ...b, next: undefined }] } }))); return out.join("  +  "); };
+const oneLine = (w) => w.trim().replace(/\b(then|else)\n\s*/g, "$1 ").replace(/\n\s*/g, "  ›  ");
+/** The blocks somebody may mean, best first. #bkSay and the search both use it, so they give the same answers.
+    {sure, head: a line above the list, node: what the whole sentence says or null, list: [{n: the block, t: its words, cat: its group}]} */
+function ideasFor(q) {
+  q = q.trim(); if (!q) return { sure: false, head: "", node: null, list: [] };
+  const u = Lang.understand(q, langOpts()), list = [], add = (n, t) => { if (!list.some((x) => x.t === t)) list.push({ n, t, cat: DEF[n.type]?.cat }); };
+  if (u.node) add(u.node, chainWords(u.node)); for (const x of (u.ideas || []).slice(0, 6)) add(x.node, oneLine(x.words));
+  if (u.sure && !/\s/.test(q)) for (const d of Lang.search(q)) if (list.length < 5 && !d.op && !d.hideWords && !["def", "call", "motor_pins"].includes(d.id)) { const n = newBlock(d.id); add(n, chainWords(n)); }      // one word: show what else there is
+  const head = u.node ? [u.sure ? "" : u.readAs ? "I read this as" : "I'm not sure. Did you mean", u.note].filter(Boolean).join(". ") : "I'm not sure. Did you mean";
+  return { sure: !!(u.node && u.sure), head: list.length && head ? head + (/[.?!]$/.test(head) ? "" : ":") : "", node: u.node || null, list };
+}
+/** Three sentences this robot can do, for the empty field. */
+function trySentences() {
+  const inv = BK.mode === "robot" ? BK.inv : null, wheels = !inv || (inv.robot ? inv.robot.drive?.kind !== "none" : inv.ros), has = (q) => !inv || !!inv.sources[q]?.length;
+  return [wheels && "drive forward 30 cm", has("distance") && (wheels ? "if distance is less than 20 then stop driving" : 'if distance is less than 20 then say "Stop"'), 'say "Hello"', has("temperature") && "show temperature", (!inv || inv.cameras.length) && "wait until the camera sees red", `turn pin ${freePins(inv)[0] || 11} on`, "beep"].filter(Boolean).slice(0, 3);
 }
 function initQuick() {
   const inp = $("#bkSay"), box = $("#bkIdeas"); let ideas = [], sel = 0;
-  const words = (n) => toWords({ blocks: { blocks: [n] } }).trim().replace(/\n\s*/g, "  ›  ");
-  const show = () => {
-    const q = inp.value.trim(); ideas = []; sel = -1; let head = "", make = "";
-    if (q) {
-      const u = Lang.understand(q, langOpts());
-      if (u.node) { ideas.push({ n: u.node, t: chainWords(u.node), hint: u.sure ? "Enter adds this" : "" }); if (u.sure) sel = 0; head = [u.sure ? "" : u.readAs ? "I read this as" : "I'm not sure. Did you mean", u.note].filter(Boolean).join(". "); }
-      else head = "I'm not sure. Did you mean";
-      const ex = BLOCK_EXAMPLES.find((e) => q.length > 3 && e.title.toLowerCase().includes(q.toLowerCase())); if (ex) ideas.push({ ex, t: ex.title, hint: "example program" });
-      for (const x of (u.ideas || []).slice(0, 6)) { const c = CATS.find((y) => y[0] === DEF[x.node.type]?.cat); if (!ideas.some((y) => y.t === x.words.trim().replace(/\n\s*/g, "  ›  "))) ideas.push({ n: x.node, t: x.words.trim().replace(/\n\s*/g, "  ›  "), hint: c?.[1] || "", c: c?.[2] }); }
-      if (!u.node && /^[a-z][\w ]{1,20}$/i.test(q) && q.split(" ").length <= 3 && okName(q)) make = q;
-    }
-    box.hidden = !q; box.innerHTML = q && !ideas.length ? `<div class="none">I don't know that yet. Try words like drive, turn, wait, if, distance, camera, pin…</div>` : q && head ? `<div class="none">${esc(head)}${/[.?!]$/.test(head) ? "" : ":"}</div>` : "";
-    if (make) ideas.push({ make, t: `Make a new block called “${make}”`, hint: "My blocks" });
-    ideas.forEach((x, i) => { const d = document.createElement("button"); d.dataset.i = i; d.className = i === sel ? "on" : ""; d.innerHTML = `<i style="background:${x.c || "var(--accent2)"}"></i><span></span><small></small>`; $("span", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d); });
+  const row = (x, i) => {
+    const d = document.createElement("button"); d.dataset.i = i; d.id = "bkIdea" + i; d.className = "mi" + (i === sel ? " on" : ""); d.setAttribute("role", "option"); d.tabIndex = -1;
+    d.innerHTML = `${x.n ? groupTile(x.cat) : plainTile(x.ex ? "blocks" : "puzzle")}<span class="grow t"></span><small></small>`; $(".t", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d);
   };
-  const mark = () => $$("button", box).forEach((c) => c.classList.toggle("on", +c.dataset.i === sel));
-  const chainWords = (n) => { const out = []; for (let b = n; b; b = b.next?.block) out.push(words({ ...b, next: undefined })); return out.join("  +  "); };
-  const take = (x) => { if (x.ex) loadExample(x.ex); else if (x.make) { addNode({ type: "def", fields: { F: x.make } }); addNode(newBlock("call", { F: x.make })); } else addNode(x.n); inp.value = ""; show(); inp.focus(); };
+  const show = () => {
+    const q = inp.value.trim(), a = ideasFor(q); ideas = a.list.map((x, i) => ({ ...x, hint: !i && a.sure ? "Enter adds it" : CATS.find((c) => c[0] === x.cat)?.[1] || "" })); sel = a.sure ? 0 : -1; let head = a.head;
+    if (!q) { ideas = trySentences().map((t) => { const n = Lang.understand(t, langOpts()).node; return n && { n, t, cat: DEF[n.type]?.cat, hint: "" }; }).filter(Boolean); head = "Try"; }
+    else {
+      const ex = BLOCK_EXAMPLES.find((e) => q.length > 3 && e.title.toLowerCase().includes(q.toLowerCase())); if (ex) ideas.splice(a.node ? 1 : 0, 0, { ex, t: ex.title, hint: "example program" });
+      if (!a.node && /^[a-z][\w ]{1,20}$/i.test(q) && q.split(" ").length <= 3 && okName(q)) ideas.push({ make: q, t: `Make a new block called “${q}”`, hint: "My blocks" });
+    }
+    box.hidden = false; box.innerHTML = !ideas.length ? `<div class="none">I don't know that yet. Try words like drive, turn, wait, if, distance, camera, pin.</div>` : head ? `<div class="none">${esc(head)}</div>` : "";
+    ideas.forEach(row); if (q && q.split(/\s+/).length < 3) box.insertAdjacentHTML("beforeend", '<div class="none">Or a whole sentence: if distance is less than 20 then stop</div>'); mark();
+  };
+  const hide = () => { box.hidden = true; ideas = []; sel = -1; mark(); };
+  const mark = () => { for (const c of $$("button", box)) { const on = +c.dataset.i === sel; c.classList.toggle("on", on); c.setAttribute("aria-selected", String(on)); if (on) c.scrollIntoView({ block: "nearest" }); } inp.setAttribute("aria-expanded", String(!box.hidden)); sel >= 0 ? inp.setAttribute("aria-activedescendant", "bkIdea" + sel) : inp.removeAttribute("aria-activedescendant"); };
+  const take = (x) => { if (x.ex) loadExample(x.ex); else if (x.make) { addNode({ type: "def", fields: { F: x.make } }); addNode(newBlock("call", { F: x.make })); } else addNode(x.n); inp.value = ""; inp.focus(); hide(); };
   const loadExample = async (ex) => { if (!(await mayLeave())) return; if (BK.running || BK.launching) await stopProgram(); loadProgram(await freeName(ex.title), LangProgram(ex.text)); setTimeout(saveProgram, 80); };
-  inp.oninput = show; inp.onfocus = show; inp.onblur = () => { box.hidden = true; };
-  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (ideas[sel]) take(ideas[sel]); else if (ideas.length) { sel = 0; mark(); box.classList.remove("nudge"); void box.offsetWidth; box.classList.add("nudge"); } } else if (e.key === "Escape") { inp.value = ""; show(); } else if (["ArrowDown", "ArrowUp"].includes(e.key) && ideas.length) { e.preventDefault(); sel = sel < 0 ? (e.key === "ArrowDown" ? 0 : ideas.length - 1) : (sel + (e.key === "ArrowDown" ? 1 : ideas.length - 1)) % ideas.length; mark(); } };
+  inp.setAttribute("role", "combobox"); inp.setAttribute("aria-controls", "bkIdeas"); inp.setAttribute("aria-autocomplete", "list"); box.setAttribute("role", "listbox"); box.setAttribute("aria-label", "Ideas");
+  const wide = (on) => { inp.closest(".bk-quick").classList.toggle("open", on); inp.placeholder = on ? "Find a block, or say what the robot should do" : "Find or say it"; };
+  inp.oninput = show; inp.onfocus = () => { wide(true); show(); }; inp.onblur = () => { hide(); wide(false); };
+  inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (ideas[sel]) take(ideas[sel]); else if (ideas.length) { sel = 0; mark(); box.classList.remove("nudge"); void box.offsetWidth; box.classList.add("nudge"); } } else if (e.key === "Escape") { inp.value = ""; inp.blur(); } else if (["ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); if (box.hidden) show(); if (!ideas.length) return; sel = sel < 0 ? (e.key === "ArrowDown" ? 0 : ideas.length - 1) : (sel + (e.key === "ArrowDown" ? 1 : ideas.length - 1)) % ideas.length; mark(); } };
 }
 
 /* ---------- the program in words ---------- */
-function refreshWords() { BK.wordsEdited = false; $("#bkToBlocks").disabled = true; $("#bkWordErrors").innerHTML = ""; $("#bkWords").value = toWords(bkSave()); }
+function refreshWords() { BK.wordsEdited = BK.wordsOld = false; $("#bkToBlocks").disabled = true; $("#bkWordErrors").innerHTML = ""; $("#bkWords").value = toWords(bkSave()); }
 function checkWords() {
   const r = Lang.program($("#bkWords").value, langOpts()), box = $("#bkWordErrors"); box.innerHTML = "";
   for (const e of r.errors.slice(0, 4)) {
@@ -680,7 +871,7 @@ function checkWords() {
 function replaceLine(no, words) { const t = $("#bkWords"), l = t.value.split("\n"), ind = l[no - 1].match(/^\s*/)[0]; l[no - 1] = words.split("\n").map((x) => ind + x).join("\n"); t.value = l.join("\n"); t.oninput(); }
 /** Swap all blocks for another version of the program, as one step that Undo takes back. */
 function replaceTree(program, reason, tidyUp) {
-  const old = bkSave(), sx = BK.ws.scrollX, sy = BK.ws.scrollY; Blockly.Events.setGroup(true);
+  const old = bkSave(), sx = BK.ws.scrollX, sy = BK.ws.scrollY; exchanging(); Blockly.Events.setGroup(true);
   try { Blockly.serialization.workspaces.load(program, BK.ws, { recordUndo: true }); if (tidyUp) layout(); else BK.ws.scroll(sx, sy); }
   catch (e) { Blockly.serialization.workspaces.load(old, BK.ws); toastErr(e, "Could not change the blocks"); return false; } finally { Blockly.Events.setGroup(false); }
   changed(reason); return true;
@@ -688,24 +879,31 @@ function replaceTree(program, reason, tidyUp) {
 
 /* ---------- program check: usual mistakes, with one-click fixes ---------- */
 const noteKey = (n) => `${n.rule}:${n.block || ""}`;
-function checkNow(p = bkSave()) { try { return check(p, { inv: BK.mode === "robot" ? BK.inv : null, mode: BK.mode, world: currentWorld(), brake: brakeFor() }).filter((n) => n.level === "danger" || !(BK.meta.hush || []).includes(noteKey(n))); } catch (e) { console.error(e); return []; } }
+function checkNow(p = bkSave()) { try { const real = BK.mode === "robot" && !!BK.inv; return check(p, { inv: real ? BK.inv : null, mode: real ? "robot" : "practice", world: currentWorld(), brake: brakeFor() }).filter((n) => n.level === "danger" || !(BK.meta.hush || []).includes(noteKey(n))); } catch (e) { console.error(e); return []; } }
 function refreshCheck() {
   if (!BK.ws || BK.running || BK.ws.isDragging()) return;
   for (const n of BK.notes) BK.ws.getBlockById(n.block)?.setWarningText(null, "check");
   const empty = !BK.ws.getAllBlocks(false).length; BK.notes = empty ? [] : checkNow();
   const real = BK.notes.filter((n) => n.level !== "tip"), b = $("#bkCheck");
   for (const n of real) BK.ws.getBlockById(n.block)?.setWarningText(n.text, "check");
-  b.className = "btn bk-check " + (real.length ? "warn" : BK.notes.length ? "tips" : "ok"); b.innerHTML = `${ic(real.length ? "warn" : BK.notes.length ? "bulb" : "checkCircle")}<span>${BK.notes.length ? `${BK.notes.length} ${BK.notes.length === 1 ? "tip" : "tips"}` : "Looks good"}</span>`; b.hidden = empty;
+  const bad = BK.notes.filter((n) => n.level === "danger").length, t = !BK.notes.length ? "Looks good" : bad ? `${bad} problem${bad === 1 ? "" : "s"}` : `${BK.notes.length} tip${BK.notes.length === 1 ? "" : "s"}`;
+  b.disabled = false; b.setAttribute("aria-label", t); b.className = (real.length ? "warn" : BK.notes.length ? "tips" : "ok"); b.innerHTML = `${ic(real.length ? "warn" : BK.notes.length ? "bulb" : "checkCircle")}<span>${t}</span>`; b.hidden = empty;
   if (!$("#bkNotes").hidden) renderNotes();
+}
+/** While it runs the same place says so, with the time from the first minute on. */
+function runningNote() {
+  const b = $("#bkCheck"); clearInterval(BK.clock); if (!BK.running) return;
+  const show = () => { const s = BK.since ? Math.floor((Date.now() - BK.since) / 1000) : 0, t = "Running" + (s >= 60 ? ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""); $("span + span", b).textContent = t; b.setAttribute("aria-label", t); };
+  b.className = "run"; b.hidden = false; b.disabled = true; b.innerHTML = '<span class="spinner go"></span><span></span>'; show(); BK.clock = setInterval(show, 1000);
 }
 function toggleCheck() { const b = $("#bkNotes"); if (!b.hidden) return hideCheck(); b.hidden = false; renderNotes(); }
 function hideCheck() { $("#bkNotes").hidden = true; }
 function renderNotes() {
-  const box = $("#bkNotes"); box.innerHTML = `<div class="row"><b class="grow">${BK.notes.length ? "I looked at your program" : "I looked at your program and found no mistakes."}</b><button class="icon-btn sm" title="Close">${icon("x")}</button></div>`; $(".icon-btn", box).onclick = hideCheck;
+  const box = $("#bkNotes"); box.innerHTML = `<div class="row"><b class="grow">${BK.notes.length ? "I looked at your program" : "I looked at your program and found no mistakes."}</b><button class="icon-btn sm" title="Close" aria-label="Close">${icon("x")}</button></div>`; $(".icon-btn", box).onclick = hideCheck;
   for (const n of BK.notes) {
     const d = document.createElement("div"); d.className = "bk-note " + n.level; d.innerHTML = `${ic(n.level === "tip" ? "bulb" : "warn")}<div><p></p><div class="row gap"></div></div>`; $("p", d).textContent = n.text;
     const add = (l, fn, cls = "") => { const b = document.createElement("button"); b.className = "btn sm " + cls; b.textContent = l; b.onclick = fn; $(".row", d).appendChild(b); };
-    if (n.fix) add(n.fix.label, () => fixNote(n), "primary"); if (n.block) add("Show", () => showBlock(n.block)); if (n.level !== "danger") add("Don't tell me this again", () => { BK.meta.hush = [...(BK.meta.hush || []), noteKey(n)]; changed(); }, "ghost"); box.appendChild(d);
+    if (n.fix) add(n.fix.label, () => fixNote(n), "primary"); if (n.block) add("Show", () => showBlock(n.block)); if (n.level !== "danger") add("Leave it", () => { BK.meta.hush = [...(BK.meta.hush || []), noteKey(n)]; changed(); }, "ghost"); box.appendChild(d);
   }
 }
 function fixNote(n) {
@@ -713,8 +911,9 @@ function fixNote(n) {
   if (replaceTree(applyFix(bkSave(), n.fix.ops), "fix")) { hideError(); setTimeout(() => showBlock(n.block), 60); }
 }
 
-function wordsToBlocks() {
+async function wordsToBlocks() {
   const r = checkWords(); if (r.errors.length) return toast("Some lines are not clear yet", "See the notes under the text.", { type: "warn" });
+  if (BK.wordsOld && !(await confirmModal("Replace the newer blocks?", "This program was changed in another window. Your text does not have those changes. The blocks you replace are kept under Earlier versions.", { okLabel: "Replace" }))) return;
   if (!replaceTree(r.program, "words", true)) return; refreshWords(); toast("Turned into blocks", (r.notes || []).join(" "), { type: "success", timeout: r.notes?.length ? 7000 : 1800 });
 }
 function showPython() { modal({ icon: "fileCode", title: "The Python behind your blocks", subtitle: "For the curious. The blocks write this for you.", wide: true, body: `<pre class="bk-pre">${esc(pythonOf(bkSave()).replace(/^ *at\(.*\)\n/gm, ""))}</pre>`, actions: [{ label: "Close", primary: true, value: 1 }] }); }
@@ -725,13 +924,13 @@ onEvent("start", (m) => { if (blocksActive()) showTask(m.job, "starting…"); })
 onEvent("out", (m) => { if (!blocksActive()) return; const j = S.jobs.get(m.job); if (!j) return; const l = stripAnsi(new TextDecoder().decode(unb64(m.data))).split("\n").map((x) => x.trim()).filter(Boolean).pop(); if (l) { taskText[j.id] = l; showTask(j, l); } });
 document.addEventListener("studio:exit", (e) => { const j = e.detail, b = $("#bkTask"); if (b.dataset.id !== String(j.id)) return; if (j.code === 0) setTimeout(() => { if (b.dataset.id === String(j.id)) b.hidden = true; }, 2500); showTask(j, j.code === 0 ? "Done" : "It didn't work: " + (S.hintsByJob.get(j.id)?.[0]?.text || taskText[j.id] || `code ${j.code}`), true); });
 function showTask(j, line, ended) {
-  const b = $("#bkTask"); b.hidden = false; b.dataset.id = j.id; b.innerHTML = `${ended ? ic(j.code === 0 ? "checkCircle" : "alert", "ic", `color:var(--${j.code === 0 ? "good" : "bad"})`) : '<span class="spinner"></span>'}<div><b></b><span></span></div><button class="btn sm ghost" data-a="d">Details</button><button class="icon-btn sm" data-a="x" title="Hide">${icon("x")}</button>`;
-  $("b", b).textContent = j.title; $("div span", b).textContent = line; $("[data-a=x]", b).onclick = () => b.hidden = true; $("[data-a=d]", b).onclick = () => { selectJob(j.id); goAdvanced(); showPanel("output"); };
+  const b = $("#bkTask"); b.hidden = false; b.dataset.id = j.id; b.innerHTML = `${ended ? ic(j.code === 0 ? "checkCircle" : "alert", "ic", `color:var(--${j.code === 0 ? "good" : "bad"})`) : '<span class="spinner"></span>'}<div><b></b><span></span></div><button class="btn sm ghost" data-a="d">Details</button><button class="icon-btn sm" data-a="x" title="Hide" aria-label="Hide">${icon("x")}</button>`;
+  $("b", b).textContent = j.title; $("div span", b).textContent = line; $("[data-a=x]", b).onclick = () => b.hidden = true; $("[data-a=d]", b).onclick = () => { selectJob(j.id); showScreen("tools"); showPanel("output"); };
 }
 
-window.addEventListener("keydown", (e) => { if (!blocksActive() || $(".modal-back")) return; 
-  if (e.key === "F5") { e.preventDefault(); e.shiftKey ? stopProgram() : runProgram(); }
-  else if (e.key === "k" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); $("#bkSay").focus(); }
-  else if (e.key === " " && BK.running && BK.runMode === "robot" && !e.target.closest?.("input:not([type=range], [type=checkbox]), textarea, select, [contenteditable], #bkControls button")) { e.preventDefault(); e.stopPropagation(); stopProgram(); } }, true);
-$("#btnPractice").onclick = () => enterBlocks();
-$("#btnMissions").onclick = () => missionsDialog();
+/** Keys of this screen, called by the key handler in shell.js. Returns what to do, or nothing. */
+function programKey(e, typing) {
+  if (e.key === "F5") return () => { if (!e.repeat) runProgram(); };      // a held key is one Run
+  if (e.key === "F2") return editName;
+  if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) return () => $("#bkSay").focus();
+}

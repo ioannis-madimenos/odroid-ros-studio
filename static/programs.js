@@ -53,10 +53,6 @@ const versionLine = (v, now) => [whenWords(v.time, now), v.blocks != null && `${
 /* =====================================================================
    Dialogs
    ===================================================================== */
-function programMenuItems() {
-  return [{ label: "Earlier versions…", icon: "clock", action: () => showHistory() }, { label: "Deleted programs…", icon: "trash", action: () => showBin() },
-    { label: "Save as a file…", icon: "download", action: () => exportProgram() }, { label: "Open a file…", icon: "folderOpen", action: () => pickFile() }];
-}
 /** Nothing unsaved and nothing running, before another program comes on the screen. */
 async function settleProgram() { if (!(await mayLeave())) throw new Error("Your program stays open."); if (BK.running || BK.launching) await stopProgram(); }
 /** Puts a program on the screen under a free name and saves it. */
@@ -96,43 +92,44 @@ async function showBin() {
   let files = []; try { files = (await api("/api/blocks/bin")).files; } catch (e) { return toastErr(e, "Could not look into the bin"); }
   const body = document.createElement("div"); body.className = "pf-bin";
   const draw = () => {
-    body.innerHTML = files.length ? files.map((f, i) => `<div class="bk-dev">${ic("puzzle")}<div><b>${esc(f.name)}</b><span>deleted ${esc(whenWords(f.time).replace(/^(Today|Yesterday)/, (x) => x.toLowerCase()))}</span></div><button class="btn sm" data-i="${i}">Bring back</button></div>`).join("") : `<p>The bin is empty. When you delete a program, you find it here.</p>`;
+    body.innerHTML = files.length ? files.map((f, i) => `<div class="bk-dev">${ic("puzzle")}<div><b>${esc(f.name)}</b><span>deleted ${esc(whenWords(f.time).replace(/^(Today|Yesterday)/, (x) => x.toLowerCase()))}</span></div><button class="btn sm" data-i="${i}">Bring back</button></div>`).join("") : `<p>The bin is empty. A program you move to the bin is found here.</p>`;
     $$("[data-i]", body).forEach((b) => b.onclick = async () => {
       b.disabled = true; const f = files[+b.dataset.i];
-      try { const r = await post("/api/blocks/op", { op: "undelete", file: f.file }), name = r.name || f.name; files = files.filter((x) => x !== f); draw(); toast("It is back", `“${name}” is in your programs again.`, { type: "success", actions: [{ label: "Open it", run: () => { ctl?.close(null); openProgram(name); } }] }); }
+      try { const r = await post("/api/blocks/op", { op: "undelete", file: f.file }), name = r.name || f.name; files = files.filter((x) => x !== f); draw(); programsChanged(); toast("It is back", `“${name}” is in your programs again.`, { type: "success", actions: [{ label: "Open it", run: () => { ctl?.close(null); openFromHome(name); } }] }); }
       catch (e) { b.disabled = false; toastErr(e, "Could not bring it back"); }
     });
   };
   let ctl = null; draw();
-  return modal({ icon: "trash", title: "Deleted programs", body, actions: [{ label: "Close", primary: true, value: null }], onOpen: (c) => ctl = c });
+  return modal({ icon: "trash", title: "Bin", body, actions: [{ label: "Close", primary: true, value: null }], onOpen: (c) => ctl = c });
 }
 
-function exportProgram() {
-  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([toExchange(BK.name, bkSave(), S.cfg?.version || "3.1.0")], { type: "application/json" }));
-  a.href = url; a.download = BK.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") + ".robot"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+async function exportProgram(name = BK.name) {
+  let data; try { data = await programData(name); } catch (e) { return toastErr(e, "Could not save it as a file"); }
+  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([toExchange(name, data, APP())], { type: "application/json" }));
+  a.href = url; a.download = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") + ".robot"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
   toast("Saved as a file", `“${a.download}” is in your downloads. Send it to a friend, or open it on another computer.`, { type: "success" });
 }
 function pickFile() { const i = document.createElement("input"); i.type = "file"; i.accept = ".robot,.json"; i.onchange = () => i.files[0] && importFile(i.files[0]); i.click(); }
-/** Shows what is in the file first. It opens in Practice and never runs by itself. */
+/** Shows what is in the file first. It never runs by itself. */
 async function importFile(file) {
   try {
     if (file.size > SHARE_MAX) throw new Error("This file is too big to be a program.");
     const r = fromExchange(await file.text()), n = r.unknown.length;
-    const ok = await modal({ icon: "puzzle", title: `Open “${r.name}”?`, subtitle: "This is what the program does. It opens in Practice and does not start by itself.", wide: true,
+    const ok = await modal({ icon: "puzzle", title: `Open “${r.name}”?`, subtitle: "This is what the program does. It does not start by itself.", wide: true,
       body: `${n ? `<div class="bk-werr">It uses ${n === 1 ? "a block" : n + " blocks"} this version doesn't know. ${n === 1 ? "It is" : "They are"} left out.</div>` : ""}<div class="pf-words">${wordsHtml(markLines(toWords(r.data), toWords(r.data)))}</div>`,
       actions: [{ label: "Cancel", value: null }, { label: "Open it", primary: true, value: 1 }] });
     if (!ok) return;
-    await settleProgram(); BK.wantMode = "practice"; setMode("practice");
-    await openAs(r.name, r.data);
+    await ensureEditor({ open: false }); await openAs(r.name, r.data); if (!blocksActive()) await showScreen("program");
   } catch (e) { toastErr(e, "Could not open this file"); }
 }
-/** Files can be dropped anywhere on the blocks screen. */
-function initProgramFiles() {
-  const box = $("#blocks"), has = (e) => [...(e.dataTransfer?.types || [])].includes("Files"); let hint = null;
+/** Files can be dropped anywhere on a screen. */
+function initProgramFiles(box) {
+  const has = (e) => [...(e.dataTransfer?.types || [])].includes("Files"); let hint = null;
   const hide = () => { hint?.remove(); hint = null; };
-  box.addEventListener("dragover", (e) => { if (!has(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!hint) { hint = document.createElement("div"); hint.className = "pf-drop"; hint.innerHTML = `${icon("download")}<b>Drop the program here</b>`; box.appendChild(hint); } });
+  box.addEventListener("dragover", (e) => { if (!has(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!hint) { hint = document.createElement("div"); hint.className = "pf-drop"; hint.innerHTML = `${icon("download")}<b>Drop the program here</b>`; box.parentElement.appendChild(hint); } });
   box.addEventListener("dragleave", (e) => { if (!e.relatedTarget || !box.contains(e.relatedTarget)) hide(); });
   box.addEventListener("drop", (e) => { hide(); if (!has(e)) return; e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) importFile(f); });
 }
 
+if (typeof document !== "undefined") for (const id of ["#blocks", "#home"]) initProgramFiles($(id));
 if (typeof module !== "undefined") module.exports = { toExchange, fromExchange, markLines, whenWords, versionLine, fileSafeName };

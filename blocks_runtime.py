@@ -447,7 +447,7 @@ def speak(x):
         return
     exe = next((e for e in ("espeak-ng", "espeak", "spd-say") if shutil.which(e)), None)
     if not exe:
-        raise BlockError("The board can't speak yet: the program “espeak-ng” is missing. Press “Install helpers” in the app.")
+        raise BlockError("The robot can't speak yet: the program “espeak-ng” is missing. Press “Install helpers” in the app.")
     subprocess.run([exe, text(x)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=False)
 
 
@@ -457,7 +457,7 @@ def beep(freq, seconds):
         emit("beep", freq=freq, seconds=seconds)
         return wait(seconds)
     if not shutil.which("aplay"):
-        raise BlockError("The board has no sound player (aplay). Press “Install helpers” in the app, or use a buzzer block.")
+        raise BlockError("The robot has no sound player (aplay). Press “Install helpers” in the app, or use a buzzer block.")
     path = os.path.join(tempfile.gettempdir(), "studio_beep.wav")
     with wave.open(path, "wb") as w:
         w.setnchannels(1), w.setsampwidth(2), w.setframerate(22050)
@@ -727,7 +727,7 @@ class Pins:
             self.map = find_pins()
         if pin not in self.map:
             if not self.map:
-                raise BlockError("I can't reach the board's pins. Open Devices and fix “Access to USB devices and sensors”, then reconnect.")
+                raise BlockError("I can't reach the robot's pins. Open Robot and fix “Access to USB devices and sensors”, then reconnect.")
             raise BlockError(f"Pin {pin} can't be switched (it may be power, ground or analog). Usable pins: "
                              + ", ".join(str(p) for p in sorted(self.map)))
         return pin, self.map[pin]
@@ -866,7 +866,7 @@ def pin_is_on(pin):
 
 
 def button_pressed(pin):
-    """A push button between the pin and ground (the board's internal resistor pulls the pin up)."""
+    """A push button between the pin and ground (the computer's internal resistor pulls the pin up)."""
     x = not pins.read(pin, "button")
     show_live(f"button on pin {int(num(pin))}", "pressed" if x else "not pressed", "")
     return x
@@ -1007,7 +1007,7 @@ def _ultra_distance(source):
 
 
 def analog(source):
-    """0-100 % from an analog input (the board's own ADC pins or an ADS1115 module)."""
+    """0-100 % from an analog input (the computer's own ADC pins or an ADS1115 module)."""
     if source == "auto" and not SIM:
         source = next((a["id"] for a in inventory()["analog"]), "")
     if SIM:
@@ -1341,7 +1341,7 @@ class Ssd1306(Sensor):
         try:
             from PIL import Image, ImageDraw, ImageFont
         except ImportError:
-            raise BlockError("Writing on the display needs “python3-pil” on the board. Press “Install helpers” in the app.") from None
+            raise BlockError("Writing on the display needs “python3-pil” on the robot. Press “Install helpers” in the app.") from None
         self.lines[line] = txt
         img = Image.new("1", (128, 64))
         draw, font = ImageDraw.Draw(img), ImageFont.load_default()
@@ -1574,7 +1574,7 @@ class Ros:
             elif self.alone is None:
                 self.alone = now
             elif now - self.alone > 4:                           # a driver that starts later must not make the robot jump off
-                raise BlockError(f"Nothing listens for drive commands on {self.topic}. Start the robot's driver first (Advanced, Packages).")
+                raise BlockError(f"Nothing listens for drive commands on {self.topic}. Start the robot's driver first (Tools, Packages).")
             if self.stamped is None:
                 return                                           # nobody listens yet: Robot.loop calls again in 50 ms
             kind = TwistStamped if self.stamped else Twist
@@ -1749,7 +1749,7 @@ def serial_port(path):
         if path in ("auto", "", None):
             path = next((s["path"] for s in inventory()["serial"] if s["kind"] in ("values", "serial")), None)
             if not path:
-                raise BlockError("No Arduino or other USB device that sends values was found. Plug it into the board's USB port.")
+                raise BlockError("No Arduino or other USB device that sends values was found. Plug it into the robot's USB port.")
         if path not in _serial:
             baud = next((s.get("baud") for s in inventory()["serial"] if s["path"] == path), None)
             _serial[path] = SerialLines(path, baud or 115200)
@@ -1825,7 +1825,7 @@ def lidar_scan(source="auto"):
     if source == "auto":
         source = next((s["id"] for s in inventory()["lidars"]), None)
         if not source:
-            raise BlockError("No laser scanner (LiDAR) was found. Plug it into the board's USB port.")
+            raise BlockError("No laser scanner (LiDAR) was found. Plug it into the robot's USB port.")
     if source.startswith("topic:"):
         m = ros.message(source[6:], max_age=1.0)
         if m is None:
@@ -1876,7 +1876,7 @@ QUANTITIES = {
     "shake": ("shaking", "%"), "heading": ("compass direction", "°"), "voltage": ("voltage", "V"), "current": ("current", "mA"),
     "latitude": ("latitude", ""), "longitude": ("longitude", ""), "gps_speed": ("GPS speed", "km/h"), "satellites": ("satellites", ""),
     "altitude": ("altitude", "m"), "battery": ("battery", "%"),
-    "cpu_temp": ("board temperature", "°C"), "cpu_load": ("board load", "%"), "memory": ("memory used", "%"), "wifi": ("Wi-Fi signal", "%"),
+    "cpu_temp": ("computer temperature", "°C"), "cpu_load": ("computer load", "%"), "memory": ("memory used", "%"), "wifi": ("Wi-Fi signal", "%"),
 }
 # ROS message type -> what it measures
 TOPIC_SENSE = {
@@ -1983,7 +1983,7 @@ def front_source():
         return "lidar:" + chosen
     if chosen in others:
         return chosen
-    raise BlockError("The front distance sensor you chose for this robot isn't connected. Plug it in, or choose another one under Devices, My robot.")
+    raise BlockError("The front distance sensor you chose for this robot isn't connected. Plug it in, or choose another one on the Robot page.")
 
 
 def sense(q, source="auto"):
@@ -1996,7 +1996,7 @@ def sense(q, source="auto"):
         if source == "auto":
             options = inventory()["sources"].get(q)
             if not options:
-                raise BlockError(f"No sensor for {label} is connected. Plug one in, or switch to Practice to try the program without it.")
+                raise BlockError(f"No sensor for {label} is connected. Plug one in, or choose Runs on, Practice on the screen to try the program without it.")
             source = front_source() if q == "distance" and _chosen_front() != "auto" else options[0]["id"]
         x = _read_source(q, source)
     if isinstance(x, float) and not math.isfinite(x):            # ROS says "not measured" with NaN
@@ -2020,7 +2020,7 @@ class Camera:
         try:
             import cv2
         except ImportError:
-            raise BlockError("Camera blocks need “python3-opencv” on the board. Press “Install helpers” in the app.") from None
+            raise BlockError("Camera blocks need “python3-opencv” on the robot. Press “Install helpers” in the app.") from None
         self.cv2, self.frame, self.stamp, self.prev, self.marks = cv2, None, 0, None, []
         self.cap = cv2.VideoCapture(int(re.sub(r"\D", "", source) or 0))
         self.cap.set(3, 640), self.cap.set(4, 480)
@@ -2079,7 +2079,7 @@ def camera(source="auto"):
     if source == "auto":
         source = next((c["id"] for c in inventory()["cameras"]), None)
         if source is None:
-            raise BlockError("No camera was found. Plug one into the board's USB port.")
+            raise BlockError("No camera was found. Plug one into the robot's USB port.")
     with _cam_lock:
         if source not in _cams:
             _cams[source] = Camera(source)
@@ -2121,7 +2121,7 @@ def see_faces():
             dirs = [getattr(getattr(c.cv2, "data", None), "haarcascades", ""), "/usr/share/opencv4/haarcascades/", "/usr/share/opencv/haarcascades/"]
             path = next((p for p in (os.path.join(d, "haarcascade_frontalface_default.xml") for d in dirs if d) if os.path.exists(p)), None)
             if not path:
-                raise BlockError("Finding faces needs “opencv-data” on the board. Press “Install helpers” in the app.")
+                raise BlockError("Finding faces needs “opencv-data” on the robot. Press “Install helpers” in the app.")
             c.face = c.cv2.CascadeClassifier(path)
         c.marks = list(c.face.detectMultiScale(c.cv2.cvtColor(c.small(), c.cv2.COLOR_BGR2GRAY), 1.2, 5, minSize=(28, 28)))
         n = len(c.marks)
@@ -2389,9 +2389,9 @@ class Robot:
             return
         begun = time.monotonic()
         if not self.motors and self.kind == "none":
-            raise BlockError("You told me this robot has no wheels. Change it under Devices, My robot.")
+            raise BlockError("You told me this robot has no wheels. Change it on the Robot page.")
         if not self.motors and not ros.start():
-            raise BlockError("I don't know how to drive yet: tell me about the wheels under Devices, My robot, or add the block "
+            raise BlockError("I don't know how to drive yet: tell me about the wheels on the Robot page, or add the block "
                              "“my robot's motors are on pins …”. A ROS robot needs ROS 2.")
         if SERVICE and not self.motors:
             ros.wait_for_driver(180)
@@ -2955,7 +2955,7 @@ def profile():
             if d is not None:
                 _profile["robot"] = check_profile(d)
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
-            _profile["problem"] = "The settings of this robot are damaged, so I don't use them. Please check them under Devices, My robot."
+            _profile["problem"] = "The settings of this robot are damaged, so I don't use them. Please check them on the Robot page."
     return _profile["robot"]
 
 
@@ -3269,7 +3269,7 @@ def run():
         if _why[:1] in (["done"], ["stop"], ["block"]):
             finished, _why[:] = False, ["error"]
             report_error(BlockError(), f"Nothing listened for drive commands on {ros.topic}, so the robot did not move. "
-                                       "Start the robot's driver first (Advanced, Packages).")
+                                       "Start the robot's driver first (Tools, Packages).")
     names, _changed = list(_changed_live), _changed_live.clear()
     if names:
         emit("live", values={n: _live[n] for n in names})

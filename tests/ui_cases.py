@@ -14,6 +14,7 @@ window.fakeRobot = (over = {}) => {
       const s = b.code.match(/drive_for\(.*, (\d+)\)/); if (s) { if (R.brake) R.to = setTimeout(() => ev({ t: "brake", on: true, d: 20 }), 100); else R.to = setTimeout(() => R.end(true), 250); }
       if (/ultrasonic/.test(b.code)) R.iv = setInterval(() => ev({ t: "live", values: { front: [R.live, "show"] } }), 60);
       return ok({ ok: true }); }
+    if (u === "/api/blocks/programs") { const r = await (await __fetch(u, o)).json(); return ok(R.on ? { ...r, running: true, mode: "robot", name: R.runs.at(-1)?.name } : r); }
     if (u === "/api/blocks/send") { if (b.jog) R.jogs.push([Date.now(), ...b.jog]); return ok({ ok: true }); }
     if (u === "/api/blocks/stop") { R.stops++; R.end(false); return ok({ ok: true }); }
     return __fetch(u, o);
@@ -149,12 +150,12 @@ def remember_motors_once():
 
 @case
 def new_card():
-    r"""fakeRobot({ robot_copy: true }); blocksTab("devices"); must(/Set up my robot/.test($("#bkRobot").textContent) && /saved on this computer/.test($("#bkRobot").textContent), "both"); await sleep(150);"""
+    r"""fakeRobot({ robot_copy: true }); blocksTab("devices"); must(/Set up Robbie/.test($("#bkRobot").textContent) && /saved on this computer/.test($("#bkRobot").textContent), "both"); await sleep(150);"""
 
 
 @case
 def card_changes():
-    r"""BK.inv.robot = defaultRobot("R", null); renderDevices(); clickText("+ name a pin"); await until(() => w$("input[name=name]")); w$("input[name=name]").value = "lamp"; w$("select").value = "12"; clickText("OK", $("#modalRoot")); await until(() => R.robot?.parts.length); same(R.robot.parts, [{ name: "lamp", pin: 12 }]); await until(() => /lamp: pin 12/.test($("#bkRobot").textContent)); BK.inv = null; S.connected = false; setMode("practice");"""
+    r"""BK.inv.robot = defaultRobot("R", null); renderDevices(); $(".pins [data-pin='12']").click(); menuItem("Give it a name"); await until(() => w$("input[name=name]")); w$("input[name=name]").value = "lamp"; w$("select").value = "12"; clickText("OK", $("#modalRoot")); await until(() => R.robot?.parts.length); same(R.robot.parts, [{ name: "lamp", pin: 12 }]); await until(() => /Lamppin 12/.test($("#bkDevices").textContent)); BK.inv = null; S.connected = false; setMode("practice");"""
 
 
 @case
@@ -187,7 +188,7 @@ def drop_and_import():
 @case
 def import_opens():
     r"""clickText("Open it", $("#modalRoot")); await until(() => BK.name === "a b"); await sleep(100); same([BK.running, BK.mode, typesNow().includes("wait"), BK.meta.world], [false, "practice", true, undefined]); $("#toasts").innerHTML = ""; await importFile(new File(["{}"], "y.json")); must(/not a program from/.test($("#toasts").textContent), "told"); await importFile(new File([new Uint8Array(3e6)], "y.json")); must(/too big/.test($("#toasts").textContent), "big");
-    let got = null; const c = URL.createObjectURL; URL.createObjectURL = (b) => (got = b, c.call(URL, b)); exportProgram(); URL.createObjectURL = c; same(JSON.parse(await got.text()).name, "a b");"""
+    let got = null; const c = URL.createObjectURL; URL.createObjectURL = (b) => (got = b, c.call(URL, b)); await exportProgram(); URL.createObjectURL = c; same(JSON.parse(await got.text()).name, "a b");"""
 
 
 @case
@@ -279,7 +280,7 @@ case = _case("wizard")
 @case
 def trust_question_is_plain():
     r"""const real = api; api = async (p, o) => { if (p !== "/api/connect") return real(p, o); const e = new Error("x"); e.data = { need_trust: true, fingerprint: "SHA256:abc", algorithm: "ssh-ed25519" }; throw e; };
-    const r = connectFlow({ host: "a", user: "b" }).catch((e) => e.message); await until(() => modalText().includes("your own board")); must(!$(".modal .fp").closest("details").open, "fingerprint is under Details"); clickText("Cancel", $("#modalRoot")); same(await r, "Connection cancelled."); api = real;"""
+    const r = connectFlow({ host: "a", user: "b" }).catch((e) => e.message); await until(() => modalText().includes("your own robot")); must(!$(".modal .fp").closest("details").open, "fingerprint is under Details"); clickText("Cancel", $("#modalRoot")); same(await r, "Connection cancelled."); api = real;"""
 
 
 @case
@@ -306,7 +307,7 @@ def damaged_program_at_start():
     r'''await openText("Bad","when the program starts\n    beep"); const real=api; api=async(p,o)=>{ if(p.startsWith("/api/blocks/program?")&&p.includes("Bad")){const e=new Error("This program file is damaged.");e.data={};throw e;} return real(p,o);};
 BK.name=""; store.set("bkLast","Bad"); await openLast(); await sleep(100); must(/^My program/.test(BK.name),"name "+BK.name); addNode(newBlock("say")); await until(()=>!BK.saveTimer); await sleep(200); must((await server(BK.name)).includes('"say"'),"saved");
 await openText("Zed","when the program starts\n    beep"); store.set("bkLast","Zed"); const l=(await api("/api/blocks/programs")).programs.map(p=>p.name); api=async(p,o)=>{ if(p.startsWith("/api/blocks/program?")){const e=new Error("This program file is damaged.");e.data={};throw e;} return real(p,o);};
-const d=deleteProgram(); await until(()=>/Delete/.test(modalText())); clickText("Delete",$("#modalRoot .modal footer")||$("#modalRoot")); await d; api=real; must(BK.name!=="Zed"&&BK.name,"new: "+BK.name); await sleep(900); must(!(await api("/api/blocks/programs")).programs.some(p=>p.name==="Zed"),"stays deleted");'''
+$("#toasts").innerHTML=""; await deleteProgram(); api=real; must(!$("#modalRoot").children.length,"no question"); must(BK.name!=="Zed"&&BK.name,"new: "+BK.name); await sleep(900); const names=async()=>(await api("/api/blocks/programs")).programs.map(p=>p.name); must(!(await names()).includes("Zed"),"stays deleted"); clickText("Undo",$("#toasts")); await until(async()=>(await names()).includes("Zed"),3000,"Undo brings it back");'''
 
 
 @case
@@ -316,7 +317,7 @@ def newer_program_at_start():
 
 @case
 def space_bar_stops_after_any_click():
-    r'''fakeRobot(); BK.mode="robot"; await openText("Sp","when the program starts\n    forever\n        if screen button \"go\" is pressed\n            drive forward"); S.ui.seen={["wheels:b1"]:1}; const go=async()=>{ BK.stops0=R.stops; runProgram("x"&&null); await sleep(200); if(/isn't connected/.test(modalText())) clickText("Run anyway",$("#modalRoot")); await until(()=>R.on&&BK.running); await sleep(200); };
+    r'''fakeRobot(); BK.mode="robot"; await openText("Sp","when the program starts\n    forever\n        if screen button \"go\" is pressed\n            drive forward"); S.ui.seen={["wheels:b1"]:1}; const go=async()=>{ BK.stops0=R.stops; runProgram("x"&&null); await sleep(200); if(/How does your robot drive/.test(modalText())) clickText("Run anyway",$("#modalRoot")); await until(()=>R.on&&BK.running); await sleep(200); };
 const sp=(el)=>{ el.focus(); const e=new KeyboardEvent("keydown",{key:" ",bubbles:true,cancelable:true}); el.dispatchEvent(e); return e.defaultPrevented; };
 for (const q of ['#bkTabs [data-tab=words]','#bkStop','#bkRun','#bkProgram']) { await go(); sp($(q)); await until(()=>!R.on,1500,"stop from "+q); }
 await go(); $("#bkSay").focus(); must(!sp($("#bkSay")),"typing"); await sleep(100); must(R.on,"still on"); const b=$("#bkControls .bk-btns button"); must(b,"screen button"); b.focus(); press(b,"pointerdown"); press(b,"pointerup"); must(document.activeElement!==b,"no focus after a click"); sp(document.body); await until(()=>!R.on,1500,"after a click"); 
@@ -326,17 +327,17 @@ await go(); const c=$("#bkControls .bk-btns button"); sp(c); await sleep(100); m
 @case
 def nothing_runs_on_under_another_program():
     r'''setMode("practice"); await openText("RUN1","when the program starts\n    forever\n        turn left 20 degrees"); await runProgram(); await until(()=>BK.running); const ex=BLOCK_EXAMPLES[2], i=$("#bkSay"); i.value=ex.title; i.oninput(); const b=[...document.querySelectorAll("#bkIdeas button")].find(x=>/example program/.test(x.textContent)); b.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true})); await until(()=>BK.name.startsWith(ex.title)); await sleep(300); same((await api("/api/blocks/programs")).running,false); same(BK.running,false);
-await openText("RUN2","when the program starts\n    forever\n        turn left 20 degrees"); await runProgram(); await until(()=>BK.running); const real=api; api=async(p,o)=>p==="/api/blocks/programs"?{...(await real(p,o)),programs:[]}:real(p,o); const d=deleteProgram(); await until(()=>/Delete/.test(modalText())); clickText("Delete",$("#modalRoot")); await d; api=real; same((await api("/api/blocks/programs")).running,false,"delete stops"); $("#modalRoot").innerHTML="";'''
+await openText("RUN2","when the program starts\n    forever\n        turn left 20 degrees"); await runProgram(); await until(()=>BK.running); const real=api; api=async(p,o)=>p==="/api/blocks/programs"?{...(await real(p,o)),programs:[]}:real(p,o); await deleteProgram(); api=real; same((await api("/api/blocks/programs")).running,false,"delete stops"); $("#modalRoot").innerHTML="";'''
 
 
 @case
 def free_pins_in_the_pins_group():
-    r'''await openText("Pi","when the button on pin 11 is pressed\n    beep"); const t=BK.ws.getToolbox(), it=t.getToolboxItems().find(x=>/Pins/.test(x.getName?.()||"")); t.setSelectedItem(it); await sleep(200); const fl=BK.ws.getFlyout().getWorkspace().getTopBlocks(false), ps=fl.find(b=>b.type==="pin_set"); same(ps.getFieldValue("P"),"7"); const n={}; for(const x of t.getToolboxItems()){ t.setSelectedItem(x); await sleep(60); const k=BK.ws.getFlyout().getWorkspace().getTopBlocks(false).length; n[x.getName()]=k; must(k>0,"empty "+x.getName()); } t.clearSelection(); return JSON.stringify(n);'''
+    r'''await openText("Pi","when the button on pin 11 is pressed\n    beep"); const t=BK.ws.getToolbox(), it=t.getToolboxItems().find(x=>/Pins/.test(x.getName?.()||"")); t.setSelectedItem(it); await sleep(200); const fl=BK.ws.getFlyout().getWorkspace().getTopBlocks(false), ps=fl.find(b=>b.type==="pin_set"); same(ps.getFieldValue("P"),"7"); const n={}; for(const x of t.getToolboxItems().filter(x=>x.getName&&x.getName()!=="More blocks")){ t.setSelectedItem(x); await sleep(60); const k=BK.ws.getFlyout().getWorkspace().getTopBlocks(false).length; n[x.getName()]=k; must(k>0,"empty "+x.getName()); } t.clearSelection(); return JSON.stringify(n);'''
 
 
 @case
 def a_tip_is_applied_once():
-    r'''setMode("practice"); await openText("Br","when the program starts\n    drive forward\n    stop driving"); await runProgram(); await until(()=>BK.running); same(getComputedStyle($("#bkCheck")).visibility,"hidden","tips while running"); same($("#bkNotes").hidden,true); await until(()=>!BK.running); await until(()=>$("#bkLog .btn.sm"),2000,"hint in "+$("#bkLog").textContent+BK.ending); await sleep(200); const bs=[...document.querySelectorAll("#bkLog .btn.sm")]; const b=bs.at(-1); const lbl=b.textContent; b.click(); await sleep(300); const a=toWords(bkSave()); b.click(); await sleep(300); same(toWords(bkSave()),a,"second click ("+lbl+")");
+    r'''setMode("practice"); await openText("Br","when the program starts\n    drive forward\n    stop driving"); await runProgram(); await until(()=>BK.running); same($("#bkCheck").textContent,"Running","no tips while running"); same($("#bkNotes").hidden,true); await until(()=>!BK.running); await until(()=>$("#bkLog .btn.sm"),2000,"hint in "+$("#bkLog").textContent+BK.ending); await sleep(200); const bs=[...document.querySelectorAll("#bkLog .btn.sm")]; const b=bs.at(-1); const lbl=b.textContent; b.click(); await sleep(300); const a=toWords(bkSave()); b.click(); await sleep(300); same(toWords(bkSave()),a,"second click ("+lbl+")");
 await openText("Br2","when the program starts\n    drive forward\n    turn left 90 degrees"); await sleep(300); $("#bkCheck").click(); await sleep(50); const c=$("#bkNotes .btn.primary"); const w0=toWords(bkSave()); c.click(); const w1=toWords(bkSave()); must(w0!==w1,"first works"); c.click(); same(toWords(bkSave()),w1,"double click"); return a+w1;'''
 
 

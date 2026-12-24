@@ -1,4 +1,4 @@
-/* ODROID ROS Studio - hardware: board setup check, device detection with hot-plug,
+/* ODROID ROS Studio - hardware: setup check, device detection with hot-plug,
    micro-ROS on microcontrollers, serial bridges and ready-made sensor drivers.
    Uses helpers and state from app.js and learn.js. */
 "use strict";
@@ -15,52 +15,58 @@ const jobsFor = (d) => [...S.jobs.values()].filter((j) => j.status === "running"
 const agentFor = (d) => jobsFor(d).find((j) => j.kind === "microros_agent");
 
 /* =====================================================================
-   Board setup check
+   Setup check
    ===================================================================== */
-const dismissKey = () => "checkDismissed:" + (S.board?.id || "");
+/** popup: offers to fix what it finds. force: somebody asked for it, so it says how it went. */
 async function runBoardCheck({ popup = false, force = false } = {}) {
-  if (!S.connected) return null;
-  try { S.check = await api("/api/board/check"); } catch (e) { if (force) toastErr(e, "Board check failed"); return null; }
+  if (!S.connected || (popup && S.checking === "asked")) return null;      // its answer is on the way
+  S.checking = force ? "asked" : S.checking || "by itself"; refreshPage();
+  try { S.check = await api("/api/board/check"); } catch (e) { if (force) toastErr(e, "Could not check the setup"); return null; } finally { if (force || S.checking !== "asked") S.checking = ""; refreshPage(); }
   updateHwBadge(); if (S.view === "hardware") renderHardware();
   const todo = S.check.checks.filter((c) => ["fail", "warn"].includes(c.status) && (c.fix || c.id === "ros"));
-  const dismissed = new Set(store.get(dismissKey(), []));
-  const fresh = todo.filter((c) => force || !dismissed.has(c.id));
-  if (popup && fresh.some((c) => force || c.id !== "ros")) setupPopup(todo);
-  else if (force && !todo.length) toast("The board is ready", "Everything needed for ROS and hardware is set up.", { type: "success" });
+  if (popup && todo.length) setupPopup(todo);
+  else if (force && !todo.length && screenNow() !== "robot") toast("The robot is ready", "Everything needed for ROS and hardware is set up.", { type: "success" });
   return S.check;
 }
 function updateHwBadge() {
   const n = (S.check?.checks || []).filter((c) => ["fail", "warn"].includes(c.status)).length;
   const b = $("#hwBadge"); if (!b) return;
-  b.hidden = !n; b.textContent = n; b.style.background = (S.check?.checks || []).some((c) => c.status === "fail") ? "var(--bad)" : "var(--warn)";
+  b.hidden = !n; b.textContent = n; b.style.background = (S.check?.checks || []).some((c) => c.status === "fail") ? "var(--bad)" : "var(--warn)"; linkChanged();
 }
 const statusIcon = (st) => ({ ok: ["checkCircle", "var(--good)"], warn: ["warn", "var(--warn)"], fail: ["alert", "var(--bad)"], info: ["info", "var(--muted)"] })[st];
 
+/** Something is being fixed or installed: a second one would only get in its way. Says so. */
+function installBusy() {
+  const j = [...S.jobs.values()].find((x) => x.status === "running" && ["fix", "blocks_deps", "install_ros"].includes(x.kind)); if (!j && !S.installing) return false;
+  toast("One moment", `“${j?.title || "Install"}” is still running. Try again when it is done.`, { type: "warn" }); return true;
+}
 async function setupPopup(items) {
-  const body = document.createElement("div");
-  body.innerHTML = `<p>A few things on <b>${esc(S.board?.name || S.info.host)}</b> should be set up before building robots. Tick what to fix: the app does it in one go${S.check.checks.some((c) => c.id === "sudo") ? " (the board will ask for your password once)" : ""}.</p>
+  const body = document.createElement("div"), onlyRos = items.every((c) => c.id === "ros");
+  body.innerHTML = `<p>${onlyRos ? "Your programs need nothing more. This one is only for experts." : `A few things on <b>${esc(S.board?.name || S.info.host)}</b> should be set up.`} Tick what to fix: the app does it in one go${S.check.checks.some((c) => c.id === "sudo") ? " (the robot asks for your password once)" : ""}.</p>
     <div class="fix-list">${items.map((c) => {
       const [ico, col] = statusIcon(c.status);
-      return `<label class="fix-item"><input type="checkbox" value="${esc(c.fix || c.id)}" ${c.id === "ros" ? "" : "checked"}>${ic(ico, "ic", `color:${col}`)}<div><b>${esc(c.title)}</b><span>${esc(c.detail)}</span>${c.why ? `<em>${esc(c.why)}</em>` : ""}</div></label>`;
+      return `<label class="fix-item"><input type="checkbox" value="${esc(c.fix || c.id)}" ${c.id === "ros" ? "" : "checked"}>${ic(ico, "ic", `color:${col}`)}<div><b>${esc(c.title)}${c.id === "ros" ? " (optional)" : ""}</b><span>${esc(c.detail)}</span>${c.why ? `<em>${esc(c.why)}</em>` : ""}</div></label>`;
     }).join("")}</div>`;
-  const v = await modal({ icon: "wrench", title: "Let's get your board ready", wide: true, body,
+  const ticked = () => { $(".btn.primary", body.closest(".modal")).disabled = !$("input:checked", body); }; body.onchange = ticked;
+  const v = await modal({ icon: "wrench", title: onlyRos ? `${robotLabel()} is ready` : `Let’s get ${robotLabel()} ready`, wide: true, body, onOpen: ticked,
     actions: [{ label: "Not now", value: "later" }, { label: "Fix selected", icon: "wrench", primary: true, run: async () => $$("input:checked", body).map((i) => i.value) }] });
-  if (v === "later" || v === null) { store.set(dismissKey(), items.map((c) => c.id)); toast("No problem", "You can fix these any time in the Hardware panel.", { actions: [{ label: "Open Hardware", run: () => showView("hardware") }] }); return; }
+  if (v === "later" || v === null) { if (screenNow() !== "robot") toast("No problem", "You can fix these any time on the Robot page.", { actions: [{ label: "Show", run: () => showScreen("robot") }] }); return; }
   if (Array.isArray(v) && v.length) fixChecks(v);
 }
 
 async function fixChecks(ids) {
+  if (installBusy()) return;
   const installRosToo = ids.includes("install_ros");
   ids = ids.filter((i) => i !== "install_ros" && i !== "ros");
   if (ids.length) {
     try {
-      const r = await post("/api/board/fix", { ids, cols: jobX.term.cols, rows: jobX.term.rows });
+      S.installing = true; let r; try { r = await post("/api/board/fix", { ids, cols: jobX.term.cols, rows: jobX.term.rows }); } finally { S.installing = false; }
       showPanel("output");
       const done = await waitForJob(r.id);
       if (done.code === 0) {
         if (r.reconnect) toast("Reconnect to finish", "Device access changes only apply to a new connection.", { type: "success", timeout: 0,
           actions: [{ label: "Reconnect now", run: reconnectNow }] });
-        else toast("Board fixed", "", { type: "success" });
+        else toast("The robot is fixed", "", { type: "success" });
       }
     } catch (e) { toastErr(e, "Could not start the fixes"); }
   }
@@ -83,7 +89,7 @@ async function scanHardware({ initial = false } = {}) {
   hwScanning = true;
   if (S.view === "hardware" && !S.hw) renderHardware();
   try { S.hw = await api("/api/hardware"); }
-  catch (e) { toastErr(e, "Could not scan the board's hardware"); }
+  catch (e) { toastErr(e, "Could not look for devices on the robot"); }
   finally { hwScanning = false; }
   if (!S.hw) return;
   if (S.view === "hardware") renderHardware();
@@ -109,9 +115,9 @@ onEvent("hardware", (m) => {
   }
 });
 document.addEventListener("studio:connected", () => {
-  S.hw = null; S.check = null; updateHwBadge();
+  S.hw = null; S.check = null; S.checking = ""; updateHwBadge();
   setTimeout(async () => {
-    await runBoardCheck({ popup: true });
+    await runBoardCheck();      // Home and the Robot page say what needs a fix
     await scanHardware({ initial: true });
   }, 1500);
 });
@@ -142,13 +148,13 @@ async function smartNewDevice(d, initial) {
       renderHardware();
       return;
     }
-    toast(`${titleOf(d)} ${initial ? "found on the board" : "plugged in"}`, `${d.chip} · ${shortPath(d.path)}. Install micro-ROS to make it a ROS node.`, {
+    toast(`${titleOf(d)} ${initial ? "found on the robot" : "plugged in"}`, `${d.chip} · ${shortPath(d.path)}. Install micro-ROS to make it a ROS node.`, {
       timeout: 20000, actions: [{ label: "Install micro-ROS", run: () => microRosWizard(d) }, { label: "Serial monitor", run: () => deviceAction(d, "monitor") }] });
     return;
   }
   if (initial && !["arduino"].includes(g)) return;   // on connect, only microcontrollers get a popup
   if (g === "arduino" && d.remembered?.bridge) return;
-  toast(`${titleOf(d)} ${initial ? "found on the board" : "plugged in"}`, `${d.chip || d.name || ""}${d.path ? " · " + shortPath(d.path) : ""}`, { timeout: 15000, actions: deviceQuickActions(d) });
+  toast(`${titleOf(d)} ${initial ? "found on the robot" : "plugged in"}`, `${d.chip || d.name || ""}${d.path ? " · " + shortPath(d.path) : ""}`, { timeout: 15000, actions: deviceQuickActions(d) });
 }
 
 /* ---------- sensors wired to micro-ROS boards (reported on /<node>/sensors) ---------- */
@@ -227,7 +233,7 @@ async function startAgent(d) {
   }
   await stopJobsFor(d);
   const j = await startJob({ kind: "microros_agent", dev: d.path });
-  if (j && d.remembered?.microros) setTimeout(() => toast(`Agent running for “${d.remembered.microros.node}”`, "If topics don't appear within ~10 s, press the reset/EN button on the board.", {
+  if (j && d.remembered?.microros) setTimeout(() => toast(`Agent running for “${d.remembered.microros.node}”`, "If topics don't appear within ~10 s, press the reset/EN button on the microcontroller.", {
     actions: [{ label: "Show its topics", run: () => showTopicsOf(d.remembered.microros.node) }] }), 1500);
 }
 async function showTopicsOf(node) {
@@ -257,7 +263,7 @@ async function identify(d) {
 async function pickMicrocontroller() {
   if (!S.hw) await scanHardware();
   const mcus = (S.hw?.devices || []).filter((d) => d.kind === "serial");
-  if (!mcus.length) return toast("No microcontroller found", "Plug it into one of the board's USB ports with a data cable (some cables only charge). It shows up here by itself.", { type: "warn", actions: [{ label: "Open Hardware", run: () => showView("hardware") }] });
+  if (!mcus.length) return toast("No microcontroller found", "Plug it into one of the robot's USB ports with a data cable (some cables only charge). It shows up here by itself.", { type: "warn", actions: [{ label: "Open Hardware", run: () => showView("hardware") }] });
   if (mcus.length === 1) return microRosWizard(mcus[0]);
   quickPick({ placeholder: "Which device?", getItems: (q) => rankItems(mcus.map((d) => ({ label: `${titleOf(d)} — ${shortPath(d.path)}`, icon: "cpu", run: () => microRosWizard(d) })), q) });
 }
@@ -269,7 +275,7 @@ function uniqueNode(base) {
 }
 async function microRosWizard(d) {
   if (!S.connected) return;
-  if (!(S.info.ros_distros || []).length) return toast("Install ROS 2 first", "micro-ROS needs ROS 2 on the board.", { type: "warn", actions: [{ label: "Install ROS 2", run: installRos }] });
+  if (!(S.info.ros_distros || []).length) return toast("Install ROS 2 first", "micro-ROS needs ROS 2 on the robot.", { type: "warn", actions: [{ label: "Install ROS 2", run: installRos }] });
   const guess = MCU_TYPES.includes(d.type) ? d.type : "esp32";
   const mr = d.remembered?.microros;
   const v = await formModal({
@@ -289,7 +295,7 @@ async function microRosWizard(d) {
         <li>Build the micro-ROS firmware <em>(first time 10–30 min on the N2, then seconds)</em></li>
         <li>Upload it through the USB cable</li>
         <li>${S.check?.agent ? "Start" : "Install <em>(once, 15–40 min)</em> and start"} the micro-ROS agent on the ODROID</li></ol>
-        <div class="hint">You can keep working while it runs; progress is in the Output panel. If the board asks for your password, a box pops up.</div></div>` },
+        <div class="hint">You can keep working while it runs; progress is in the Output panel. If the robot asks for your password, a box pops up.</div></div>` },
     ],
     extra: (form) => { const n = $("[name=type]", form), note = document.createElement("div"); note.className = "hint"; n.parentElement.appendChild(note);
       const upd = () => { note.textContent = typeInfo(n.value)?.note || ""; }; n.onchange = upd; upd(); },
@@ -400,12 +406,12 @@ function renderHardware() {
   let html = "";
   // setup card
   const checks = S.check?.checks;
-  if (!checks) html += `<div class="hw-card"><div class="row gap"><span class="spinner"></span><span class="muted">Checking the board setup…</span></div></div>`;
+  if (!checks) html += `<div class="hw-card"><div class="row gap"><span class="spinner"></span><span class="muted">Checking the setup</span></div></div>`;
   else {
     const bad = checks.filter((c) => ["fail", "warn"].includes(c.status));
     const fixable = bad.filter((c) => c.fix);
     html += `<div class="hw-card setup ${bad.length ? "todo" : "ok"}"><div class="hw-head">${ic(bad.length ? "wrench" : "checkCircle", "ic", `color:${bad.length ? "var(--warn)" : "var(--good)"}`)}
-      <b>${bad.length ? `Board setup: ${bad.length} to fix` : "Board setup: all good"}</b>
+      <b>${bad.length ? `Setup: ${bad.length} to fix` : "Setup: all good"}</b>
       ${fixable.length ? `<button class="btn sm primary" data-a="fixall">Fix ${fixable.length > 1 ? "all" : "it"}</button>` : ""}<button class="icon-btn sm" data-a="recheck" title="Check again">${icon("refresh")}</button></div>
       <div class="checks">${checks.filter((c) => c.status !== "ok" || bad.length < 4).map((c) => {
         const [ico, col] = statusIcon(c.status);
@@ -414,7 +420,7 @@ function renderHardware() {
   }
   // devices
   const hw = S.hw;
-  if (!hw) html += `<div class="hw-card"><div class="row gap"><span class="spinner"></span><span class="muted">Looking for devices on the board…</span></div></div>`;
+  if (!hw) html += `<div class="hw-card"><div class="row gap"><span class="spinner"></span><span class="muted">Looking for devices on the robot</span></div></div>`;
   else {
     const groups = [["Microcontrollers", (d) => ["mcu", "arduino"].includes(d.info.group)], ["Sensors & devices", (d) => d.info.group === "sensor"],
                     ["Other USB-serial devices", (d) => ["serial", "other"].includes(d.info.group)]];
@@ -425,7 +431,7 @@ function renderHardware() {
       any = true;
       html += `<div class="h-sub hw-sub">${esc(title)}</div>` + ds.map(deviceCard).join("");
     }
-    if (!any) html += `<div class="hw-empty">${ic("usb", "ic", "width:28px;height:28px;color:#3b4560")}<b>Nothing plugged in</b>Plug a microcontroller, camera, LiDAR or game controller into the board's USB ports: it appears here by itself.</div>`;
+    if (!any) html += `<div class="hw-empty">${ic("usb", "ic", "width:28px;height:28px;color:var(--muted)")}<b>Nothing plugged in</b>Plug a microcontroller, camera, LiDAR or game controller into the robot's USB ports: it appears here by itself.</div>`;
     // I2C
     const buses = hw.i2c.filter((b) => !/hdmi|ddc|aux/i.test(b.name));
     if (buses.length) {
@@ -527,7 +533,7 @@ HINTS.unshift(
     text: "Another program is using it (a micro-ROS agent, serial monitor or bridge). Stop it in the Output panel, then try again." },
   { re: /Permission denied: '\/dev\/|Permission denied.*tty/,
     title: "No permission to use the USB device",
-    text: "Your user needs to be in the “dialout” group. Use Hardware → Board setup → Fix, then reconnect.",
+    text: "Your user needs to be in the “dialout” group. Use Hardware, Setup, Fix, then reconnect.",
     action: () => ({ label: "Fix access", run: () => fixChecks(["groups"]) }) },
   { re: /Unknown board ID|UnknownBoard/,
     title: "Wrong board type",

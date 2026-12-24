@@ -90,6 +90,12 @@ check("the small programs are valid and only use what the runtime has", () => {
   const rt = fs.readFileSync(path.join(ROOT, "blocks_runtime.py"), "utf8"); for (const c of Object.values(codes)) for (const m of c.matchAll(/(?<!def )\b([a-z_]\w*)\(/g)) assert.match(rt, new RegExp(`^def ${m[1]}\\(`, "m"), "missing in the runtime: " + m[1]);
   assert.match(codes.wheels, /motor_pins\(29, 31, 32, 35, 36, 26\)/); assert.ok(!/drive/.test(codes.wheels.replace(/^#.*/gm, ""))); assert.match(codes.drive, /brake_before\(25\)/); assert.ok(!/motor_pins/.test(codes.ros)); assert.match(codes.ros, /top_speed\(40\)/);
 });
+const oddName = 'x"; import os #\n\\', tryCode = R.sensorsCode([{ key: "distance", q: "distance", id: "ultra:13:15", unit: "cm" }, { key: oddName, q: "temperature", id: oddName, unit: "°C" }, { key: "temp", port: "/dev/x", name: "t" }]);
+check("trying the sensors only reads", () => { assert.ok(!/drive|pin_set|motor|servo/.test(tryCode)); assert.match(tryCode, /doing_for\(60\)/); assert.match(tryCode, /except BlockError/); });
+check("the sensor in front is the one the runtime takes", () => {
+  const inv = (front, lidars, distance) => ({ robot: { front }, lidars: lidars.map((id) => ({ id })), sources: { distance: distance.map((id) => ({ id })) } });
+  same([["auto", [], []], ["auto", [], ["ultra:13:15"]], ["auto", ["a"], ["ultra:13:15", "lidar:a"]], ["a", ["a"], ["lidar:a"]], ["ultra:13:15", ["a"], ["ultra:13:15"]], ["gone", [], ["i2c:1"]]].map((x) => R.frontId(inv(...x))), ["", "ultra:13:15", "lidar:a", "lidar:a", "ultra:13:15", ""]); same(R.frontId(null), "");
+});
 check("nothing but pin numbers gets into the Python", () => { for (const p of ["1); import os; print(1", 41, -1, 2.5, "x", undefined]) { assert.throws(() => W.sensorTestCode({ trig: p, echo: 15 })); assert.throws(() => W.wheelTestCode({ left: [p, 31, 32], right: [35, 36, 26] })); } });
 check("the server takes the profiles the page makes", () => {
   const list = [pinsRobot, R.defaultRobot("Bot"), R.defaultRobot("Bot", { ros: true }), R.mergeRobot(R.defaultRobot("B"), { drive: { kind: "pins", left: [29, 31, 0], right: [35, 36, 0] } }), R.mergeRobot(pinsRobot, { drive: { kind: "ros", topic: "/a/cmd_vel" } }), R.mergeRobot(pinsRobot, { ultra: null, brake_cm: 0 })];
@@ -124,7 +130,7 @@ const sim = (name, code, world) => new Promise((done, no) => {
   const dir = fs.mkdtempSync(path.join(tmp, "sim-")), ev = []; fs.writeFileSync(path.join(dir, "p.py"), code); fs.writeFileSync(path.join(dir, "world.json"), JSON.stringify(world));
   const p = spawn(PY, ["-u", "p.py", "--sim", "--world", "world.json"], { cwd: dir, env: { ...process.env, PYTHONPATH: ROOT, PYTHONIOENCODING: "utf-8", PYTHONDONTWRITEBYTECODE: "1" } }); let out = "", err = "";
   const t = setTimeout(() => p.kill(), 20000); p.stdout.on("data", (d) => out += d); p.stderr.on("data", (d) => err += d);
-  p.on("close", () => { clearTimeout(t); for (const l of out.split("\n")) if (l[0] === "\x1e") ev.push(JSON.parse(l.slice(1))); const r = ev.filter((e) => e.t === "robot"); r.length && ev.some((e) => e.t === "stopped" && e.finished) ? done(r) : no(new Error(name + ": " + err.slice(-600) + ev.map((e) => e.t + (e.message || "")).slice(-5))); });
+  p.on("close", () => { clearTimeout(t); for (const l of out.split("\n")) if (l[0] === "\x1e") ev.push(JSON.parse(l.slice(1))); const r = ev.filter((e) => e.t === "robot"); r.length && ev.some((e) => e.t === "stopped" && e.finished) ? done(Object.assign(r, { ev })) : no(new Error(name + ": " + err.slice(-600) + ev.map((e) => e.t + (e.message || "")).slice(-5))); });
 });
 const world = { v: 1, id: "t", name: "T", w: 900, h: 600, start: [100, 300, 0], boxes: [], balls: {}, zones: [], real: { lin: 1.4, ang: 0.7 } };
 const turned = (r) => { let a = 0; for (let i = 1; i < r.length; i++) { let d = r[i].th - r[i - 1].th; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; a += d; } return Math.abs(a) * 180 / Math.PI; };
@@ -135,5 +141,9 @@ const turned = (r) => { let a = 0; for (let i = 1; i < r.length; i++) { let d = 
     const [c, d] = await Promise.all([sim("40 cm", `${head}robot.top_lin = ${top / 100}\n@when_started\ndef s():\n    drive_cm("forward", 40, 50)\nrun()\n`, world), sim("90 degrees", `${head}robot.top_ang = ${spin * Math.PI / 180}\n@when_started\ndef s():\n    turn_deg("left", 90)\nrun()\n`, world)]);
     const drove = Math.hypot(c.at(-1).x - 100, c.at(-1).y - 300), t = turned(d); assert.ok(Math.abs(drove - 40) <= 2, `40 cm became ${drove}`); assert.ok(Math.abs(t - 90) <= 5, `90 degrees became ${t}`);
   } catch (e) { fail("measured speeds make distances right", e); }
+  try {      // the first sensor does not answer
+    const { ev } = await sim("sensors", tryCode.replace("doing_for(60)", "doing_for(0.7)").replace('sense("distance"', 'sense("nonsense"').replace("except BlockError", "except KeyError"), world), live = Object.assign({}, ...ev.filter((e) => e.t === "live").map((e) => e.values));
+    same(live.distance, [null, "cm"]); same([typeof live[oddName][0], live[oddName][1], typeof live.temp[0]], ["number", "°C", "number"]);
+  } catch (e) { fail("a silent sensor does not stop the others", e); }
   fs.rmSync(tmp, { recursive: true, force: true }); console.log(bad ? `${bad} failed` : "all robot tests pass"); process.exit(bad ? 1 : 0);
 })();

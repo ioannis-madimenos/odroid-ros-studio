@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" class="boot">
 <head>
 <meta charset="utf-8">
 <title>ODROID ROS Studio</title>
@@ -10,99 +10,67 @@
 <link rel="stylesheet" href="/static/blocks.css">
 <link rel="stylesheet" href="/static/world.css">
 <link rel="stylesheet" href="/static/setup.css">
+<link rel="stylesheet" href="/static/home.css">
+<link rel="stylesheet" href="/static/robotpage.css">
+<link rel="stylesheet" href="/static/pages.css">
+<link rel="stylesheet" href="/static/finder.css">
+<link rel="stylesheet" href="/static/shell.css">
 </head>
 <body>
 
-<!-- ======================= HOME / CONNECT ======================= -->
-<section id="home" class="screen">
-  <div class="home-bg"></div>
-  <div class="home-wrap">
-    <header class="home-hero">
-      <img src="/static/icon.svg" alt="" class="home-logo">
-      <div>
-        <h1>ODROID ROS Studio</h1>
-        <p>Build robot programs from blocks. No coding needed.</p>
-      </div>
-    </header>
+<div id="shell">
+<nav id="rail" aria-label="Main">
+  <img src="/static/icon.svg" alt="ODROID ROS Studio">
+  <button id="railSearch" aria-keyshortcuts="Control+K"><i class="ic" data-icon="search"></i>Search</button>
+  <hr>
+  <button data-screen="home"><i class="ic" data-icon="home"></i>Home</button>
+  <button data-screen="program"><i class="ic" data-icon="blocks"></i>Program</button>
+  <button data-screen="robot"><i class="ic" data-icon="robot"></i>Robot</button>
+  <div class="spacer"></div>
+  <button data-screen="tools"><i class="ic" data-icon="terminal"></i>Tools</button>
+  <button data-screen="help"><i class="ic" data-icon="help"></i>Help</button>
+  <button data-screen="settings"><i class="ic" data-icon="gear"></i>Settings</button>
+</nav>
+<main id="screens">
 
-    <div class="home-start"><button class="guide-banner practice-banner" id="btnPractice"><div class="gi"><i data-icon="puzzle"></i></div><div><b>Try it now, without a robot</b><span>Snap blocks together and watch a practice robot drive around on the screen.</span></div><i data-icon="chev"></i></button>
-    <button class="guide-banner practice-banner" id="btnMissions"><div class="gi"><i data-icon="school"></i></div><div><b>Missions</b><span>Eight small challenges that check themselves. No robot needed.</span></div><i data-icon="chev"></i></button></div>
-    <div class="home-grid">
-      <div class="card">
-        <div class="card-head">
-          <h2>Your boards</h2>
-          <span class="muted small" id="boardsHint"></span>
-        </div>
-        <div id="boardList" class="board-list"></div>
-      </div>
+<!-- ======================= HOME (home.js) ======================= -->
+<section id="home" class="screen page" hidden></section>
 
-      <div class="card">
-        <div class="seg" id="homeSeg">
-          <button data-tab="scan" class="on"><i data-icon="wifi"></i>Find on network</button>
-          <button data-tab="manual"><i data-icon="plus"></i>Add manually</button>
-        </div>
-
-        <div class="home-tab" id="tab-scan">
-          <p class="muted">Power on the board, plug it into your network (or straight into this computer), then scan.
-            Boards that look like an ODROID are marked.</p>
-          <div class="row gap">
-            <button class="btn primary" id="btnScan"><i data-icon="wifi"></i><span>Scan network</span></button>
-            <div class="progress grow" id="scanProg" hidden><div></div></div>
-          </div>
-          <div id="scanResults" class="scan-results"></div>
-        </div>
-
-        <div class="home-tab" id="tab-manual" hidden>
-          <form id="manualForm" autocomplete="off">
-            <label class="field"><span>Name or address of the board</span><input name="host" placeholder="odroid.local or 192.168.1.50" required></label>
-            <label class="field"><span>User name on the board</span><input name="user" placeholder="odroid" required></label>
-            <label class="field"><span>Password <em>(leave empty if you use an SSH key)</em></span><input name="password" type="password" placeholder="••••••••"></label>
-            <details class="more"><summary>More options</summary><div class="grid2"><label class="field"><span>Nickname <em>(optional)</em></span><input name="name" placeholder="My ODROID N2"></label><label class="field small-field"><span>SSH port</span><input name="port" value="22" inputmode="numeric"></label></div></details>
-            <div class="row gap end"><button class="btn primary" type="submit"><i data-icon="plug"></i>Connect</button></div>
-          </form>
-        </div>
-      </div>
-    </div>
-    <footer class="home-foot muted small">
-      Your password is only kept in memory while the app is open.
-    </footer>
-  </div>
-</section>
-
-<!-- ======================= BLOCKS (the main screen) ======================= -->
+<!-- ======================= PROGRAM (blocks.js) ======================= -->
 <section id="blocks" class="screen" hidden>
-  <header class="bk-top">
-    <div class="bk-l"><img src="/static/icon.svg" alt="" class="bk-logo">
-    <button class="btn" id="bkProgram" title="Your programs"><i data-icon="puzzle"></i><span id="bkName">My program</span><i data-icon="chevdown"></i></button>
-    <button class="icon-btn" id="bkUndo" title="Undo (Ctrl Z)" aria-label="Undo" disabled>↶</button><button class="icon-btn" id="bkRedo" title="Do it again (Ctrl Shift Z)" aria-label="Redo" disabled>↷</button>
-    <span class="muted small" id="bkSaved"></span></div>
-    <div class="bk-c">
-    <div class="seg bk-mode" id="bkMode" title="Where the program runs">
-      <button data-mode="practice"><i data-icon="school"></i>Practice</button>
-      <button data-mode="robot"><i data-icon="cpu"></i>Robot</button>
-    </div>
-    <button class="btn success bk-run" id="bkRun" title="Run (F5)"><i data-icon="play"></i><span>Run</span></button>
-    <button class="btn danger bk-run" id="bkStop" title="Stop (Shift F5)" disabled><i data-icon="stop"></i><span>Stop</span></button>
-    <button class="btn bk-check ok" id="bkCheck" title="What the app noticed in your program" hidden></button></div>
-    <div class="bk-r">
-    <button class="board-chip" id="bkChip"><span class="dot"></span><span id="bkChipText"></span></button>
-    <button class="btn" id="bkAdvanced" title="Files, terminal, ROS tools">Advanced</button></div>
+  <header class="top">
+    <input id="bkName" aria-label="Name of the program" title="Rename (F2)" maxlength="50" autocomplete="off" spellcheck="false">
+    <button class="icon-btn" id="bkProgram" aria-label="Program menu" title="Program menu"><i data-icon="more"></i></button>
+    <span class="vl"></span>
+    <button class="icon-btn" id="bkUndo" title="Undo (Ctrl Z)" aria-label="Undo" disabled><i data-icon="undo"></i></button>
+    <button class="icon-btn" id="bkRedo" title="Redo (Ctrl Shift Z)" aria-label="Redo" disabled><i data-icon="redo"></i></button>
+    <span id="bkSaved"></span>
+    <span class="grow"></span>
+    <button id="bkCheck" class="ok" title="What the app noticed in your program" hidden></button>
+    <button id="bkChip" title="Where the program runs"></button>
+    <button class="btn success" id="bkRun" title="Run (F5)"><i data-icon="play"></i><span>Run</span></button>
   </header>
   <div class="bk-main">
     <div class="bk-work">
       <div id="bkDiv"></div>
       <div class="bk-quick">
+        <label class="bk-say field"><i class="ic" data-icon="search"></i><input id="bkSay" autocomplete="off" spellcheck="false" placeholder="Find or say it" aria-label="Find a block, or say what the robot should do"></label>
         <div id="bkIdeas" class="bk-ideas" hidden></div>
-        <label class="bk-say"><i data-icon="sparkle"></i><input id="bkSay" autocomplete="off" spellcheck="false" placeholder="Say what the robot should do, e.g.  if distance is less than 20 then stop"></label>
+      </div>
+      <p id="bkEmpty" class="bk-empty" hidden>Drag a block here, or type what the robot should do.</p>
+      <div class="bk-drop" aria-hidden="true"><i class="ic" data-icon="trash"></i><span>Drop here to remove</span></div>
+      <div class="bk-zoom" role="group" aria-label="Zoom">
+        <button class="icon-btn" data-z="out" aria-label="Smaller" title="Smaller"><i class="ic" data-icon="minus"></i></button>
+        <button class="icon-btn pc" data-z="all" title="Show all blocks"></button>
+        <button class="icon-btn" data-z="in" aria-label="Bigger" title="Bigger"><i class="ic" data-icon="plus"></i></button>
       </div>
       <div id="bkTask" class="bk-task" hidden></div>
       <div id="bkNotes" class="bk-notes" hidden></div>
     </div>
     <aside class="bk-side">
-      <div class="seg" id="bkTabs">
-        <button data-tab="live"><i data-icon="activity"></i>Live</button>
-        <button data-tab="devices"><i data-icon="usb"></i>Devices</button>
-        <button data-tab="words"><i data-icon="edit"></i>In words</button>
+      <div class="seg" id="bkTabs" role="tablist">
+        <button data-tab="live" role="tab">Robot</button>
+        <button data-tab="words" role="tab">In words</button>
       </div>
       <div class="bk-tab" data-tab="live">
         <div id="bkError" class="bk-error" hidden></div>
@@ -113,9 +81,10 @@
         <div id="bkControls"></div>
         <div id="bkValues" class="bk-values"></div>
         <div id="bkLog" class="bk-log" aria-live="polite"></div>
+        <div id="bkParts" hidden></div>
+        <div id="bkNoRobot" hidden></div>
         <div id="bkIdle" class="bk-idle"></div>
       </div>
-      <div class="bk-tab" data-tab="devices" id="bkDevices"></div>
       <div class="bk-tab" data-tab="words">
         <p class="muted small">Your program as sentences. You can edit them, or write a new program here.</p>
         <textarea id="bkWords" spellcheck="false" aria-label="Program in words"></textarea>
@@ -126,46 +95,32 @@
   </div>
 </section>
 
-<!-- ======================= IDE ======================= -->
+<!-- ======================= ROBOT (robotpage.js) ======================= -->
+<section id="robotPage" class="screen page" hidden><div class="wrap"><header class="rp-head" id="rpHead"></header><div id="bkDevices"></div></div></section>
+
+<!-- ======================= TOOLS (app.js) ======================= -->
 <section id="ide" class="screen" hidden>
-  <header id="topbar">
-    <button class="btn sm" id="tbBlocks" title="Back to building with blocks"><i data-icon="puzzle"></i>Blocks</button>
-    <button class="board-chip" id="boardChip" title="Board details">
-      <span class="dot"></span><span id="chipText">—</span><span class="chip-distro" id="chipDistro"></span>
-    </button>
-    <div class="spacer"></div>
-    <div class="toolbar">
-      <div class="split">
-        <button class="btn primary" id="tbBuild" title="Build workspace (Ctrl+B)"><i data-icon="hammer"></i>Build</button>
-        <button class="btn primary caret" id="tbBuildMenu" title="More build options"><i data-icon="chevdown"></i></button>
-      </div>
-      <button class="btn success" id="tbRun" title="Run a node or launch file (F5)"><i data-icon="play"></i>Run</button>
-      <button class="btn danger-soft" id="tbStop" title="Stop everything that is running (Shift+F5)" disabled><i data-icon="stop"></i>Stop</button>
+  <header id="topbar" class="top">
+    <nav id="activity" class="seg" aria-label="Tools">
+      <button data-view="files" class="on" title="Files (Ctrl+Shift+E)"><i class="ic" data-icon="files"></i><span>Files</span></button>
+      <button data-view="packages" title="Packages and nodes"><i class="ic" data-icon="package"></i><span>Packages</span></button>
+      <button data-view="ros" title="Live ROS graph"><i class="ic" data-icon="graph"></i><span>ROS</span></button>
+      <button data-view="search" title="Find in files (Ctrl+Shift+F)"><i class="ic" data-icon="search"></i><span>Find in files</span></button>
+      <button data-view="hardware" title="Setup, sensors and microcontrollers"><i class="ic" data-icon="usb"></i><span>Hardware</span><span class="count" id="hwBadge" hidden></span></button>
+      <button data-view="board" title="Load, temperature, restart"><i class="ic" data-icon="cpu"></i><span>Computer</span></button>
+    </nav>
+    <span class="grow"></span>
+    <div class="split">
+      <button class="btn line" id="tbBuild" title="Build workspace (Ctrl+B)"><i data-icon="hammer"></i>Build</button>
+      <button class="btn line caret" id="tbBuildMenu" title="More build options" aria-label="More build options"><i data-icon="chevdown"></i></button>
     </div>
-    <div class="spacer"></div>
-    <button class="search-trigger" id="tbPalette" title="Command palette (Ctrl+Shift+P)">
-      <i data-icon="search"></i><span>Search files and commands</span><kbd>Ctrl P</kbd>
-    </button>
-    <button class="icon-btn" id="tbSettings" title="Settings"><i data-icon="gear"></i></button>
-    <button class="icon-btn" id="tbDisconnect" title="Disconnect"><i data-icon="logout"></i></button>
+    <button class="btn success" id="tbRun" title="Run a node or launch file (F5)"><i data-icon="play"></i>Run</button>
   </header>
 
   <div id="banner" hidden></div>
 
+  <div id="toolsOff" hidden></div>
   <div id="workbench">
-    <nav id="activity">
-      <button id="actLearn" class="learn-btn" title="Start here: learn ROS 2 step by step"><i data-icon="school"></i></button>
-      <div class="act-sep"></div>
-      <button data-view="files" class="on" title="Files (Ctrl+Shift+E)"><i data-icon="files"></i></button>
-      <button data-view="packages" title="Packages and nodes"><i data-icon="package"></i></button>
-      <button data-view="ros" title="Live ROS graph"><i data-icon="graph"></i></button>
-      <button data-view="search" title="Search in workspace (Ctrl+Shift+F)"><i data-icon="search"></i></button>
-      <button data-view="hardware" title="Hardware: board setup, sensors and microcontrollers"><i data-icon="usb"></i><span class="count" id="hwBadge" hidden></span></button>
-      <button data-view="board" title="Board health and tools"><i data-icon="cpu"></i></button>
-      <div class="spacer"></div>
-      <button id="actHelp" title="Keyboard shortcuts"><i data-icon="help"></i></button>
-    </nav>
-
     <aside id="sidebar">
       <!-- Files -->
       <div class="view" data-view="files">
@@ -207,15 +162,15 @@
           <button data-kind="topics">Topics</button>
           <button data-kind="services">Services</button>
         </div>
-        <div class="filter"><i data-icon="search"></i><input id="rosFilter" placeholder="Filter…"></div>
+        <div class="filter"><i data-icon="search"></i><input id="rosFilter" placeholder="Filter"></div>
         <div id="rosList" class="scroll list"></div>
         <div id="rosDetail" class="detail" hidden></div>
       </div>
 
       <!-- Search -->
       <div class="view" data-view="search" hidden>
-        <div class="view-head"><span class="view-title">Search</span></div>
-        <div class="filter big"><i data-icon="search"></i><input id="grepInput" placeholder="Search in workspace files…">
+        <div class="view-head"><span class="view-title">Find in files</span></div>
+        <div class="filter big"><i data-icon="search"></i><input id="grepInput" placeholder="Find in all files">
           <button class="icon-btn sm" id="grepCase" title="Match case">Aa</button></div>
         <div id="grepResults" class="scroll"></div>
       </div>
@@ -224,7 +179,7 @@
       <div class="view" data-view="hardware" hidden>
         <div class="view-head">
           <span class="view-title">Hardware</span>
-          <label class="toggle" title="Tell me when something is plugged into the board"><input type="checkbox" id="hwWatch" checked><span></span>watch</label>
+          <label class="toggle" title="Tell me when something is plugged in"><input type="checkbox" id="hwWatch" checked><span></span>watch</label>
           <button class="icon-btn sm" id="hwRefresh" title="Scan again"><i data-icon="refresh"></i></button>
         </div>
         <div id="hwView" class="scroll"></div>
@@ -233,7 +188,7 @@
       <!-- Board -->
       <div class="view" data-view="board" hidden>
         <div class="view-head">
-          <span class="view-title">Board</span>
+          <span class="view-title">Computer</span>
           <button class="icon-btn sm" id="bRefresh" title="Refresh"><i data-icon="refresh"></i></button>
         </div>
         <div id="boardView" class="scroll pad"></div>
@@ -251,9 +206,9 @@
       <div class="sash h" id="sashBottom"></div>
       <div id="panel">
         <div class="panel-tabs">
-          <button data-panel="terminal" class="on"><i data-icon="terminal"></i>Terminal</button>
-          <button data-panel="output"><i data-icon="list"></i>Output <span class="badge" id="jobBadge" hidden></span></button>
-          <button data-panel="problems"><i data-icon="alert"></i>Problems <span class="badge" id="probBadge" hidden></span></button>
+          <button data-panel="terminal" class="on">Terminal</button>
+          <button data-panel="output">Output <span class="badge" id="jobBadge" hidden></span></button>
+          <button data-panel="problems">Problems <span class="badge" id="probBadge" hidden></span></button>
           <div class="spacer"></div>
           <div class="panel-tools" data-for="terminal">
             <div id="termTabs" class="mini-tabs"></div>
@@ -280,21 +235,29 @@
   </div>
 
   <footer id="statusbar">
-    <span class="sb-item sb-conn" id="sbConn"><span class="dot"></span><span></span></span>
+    <span class="sb-item sb-conn" id="sbConn"><span class="dot"></span><span>Not connected</span></span>
     <span class="sb-item" id="sbDistro"></span>
-    <span class="sb-item link" id="sbJobs"></span>
-    <span class="sb-item link" id="sbProblems"></span>
+    <button class="sb-item" id="sbJobs"></button>
+    <button class="sb-item" id="sbProblems"></button>
     <span class="spacer"></span>
-    <span class="sb-item link" id="sbCpu" title="CPU load on the board"></span>
-    <span class="sb-item link" id="sbTemp" title="SoC temperature"></span>
-    <span class="sb-item link" id="sbMem" title="Memory in use"></span>
+    <button class="sb-item" id="sbCpu" title="Load of the processor"></button>
+    <button class="sb-item" id="sbTemp" title="Temperature of the processor"></button>
+    <button class="sb-item" id="sbMem" title="Memory in use"></button>
     <span class="sb-item" id="sbCursor"></span>
     <span class="sb-item" id="sbLang"></span>
   </footer>
 </section>
 
-<div id="toasts"></div>
-<div id="menu" class="menu" hidden></div>
+<!-- ======================= SETTINGS, HELP (pages.js) ======================= -->
+<section id="settingsPage" class="screen page" hidden></section>
+<section id="helpPage" class="screen page" hidden></section>
+</main>
+</div>
+
+<button class="btn" id="bkStop" title="Stop (Shift F5)" disabled><i data-icon="stop"></i><span>Stop</span></button>
+<div class="vh" id="runSays" role="status"></div>
+<div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="menu" class="menu" role="menu" hidden></div>
 <div id="modalRoot"></div>
 
 <script src="/static/vendor/blockly/blockly_compressed.js"></script>
@@ -317,5 +280,10 @@
 <script src="/static/robot.js"></script>
 <script src="/static/setup.js"></script>
 <script src="/static/blocks.js"></script>
+<script src="/static/home.js"></script>
+<script src="/static/robotpage.js"></script>
+<script src="/static/pages.js"></script>
+<script src="/static/finder.js"></script>
+<script src="/static/shell.js"></script>
 </body>
 </html>

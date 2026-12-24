@@ -13,17 +13,45 @@ On **Ubuntu 22.04** the built-in window engine is too old for the editor, so the
 browser. For the desktop window run once: `odroid-ros-studio --install-window` (about 400 MB). `apt` installs everything it needs
 (Python, SSH and the Qt window) from Ubuntu's own repositories.
 
-**New in 3.1: it knows your robot, and it helps you.**
+**New in 3.2: one clear place for everything.**
 
-* **Set up my robot**: five short steps find out which wheel is which and how fast the robot is. Every program uses it.
-* **Program check**: usual mistakes are explained and repaired with one click.
-* **Understands normal sentences** such as "turn around" or "stop when you see red", and asks when it is not sure.
-* **Missions**: eight small challenges that check themselves. Practice has five rooms you can change with the mouse.
-* **Brakes by itself** before obstacles when a front sensor is connected, and always says why a program ended.
-* **Nothing gets lost**: undo, earlier versions, a bin, and programs as files you can share.
-* Fixed: "Avoid obstacles" could get stuck in the practice room, and some coloured balls could not be reached.
+* **Home** shows your robot and all your programs, with pictures of their blocks. Run any of them with one tap.
+* **Search** (Ctrl K) finds blocks, programs, robots and everything the app can do. A whole sentence becomes blocks.
+* **Run** simply uses your robot. **Runs on**, beside it, also offers *Practice on the screen*. Nothing starts in practice any more
+  unless you choose it.
+* **Stop** is one red button, in the same place on every screen, also above menus and dialogs. It also ends the ROS programs you
+  started in *Tools*, and a program that started with the robot (that one starts again when the robot is switched on).
+* **Robot** has everything about your robot on one page: what it has, wheels, brakes, pins, and what starts by itself.
+  **Try the sensors** shows what they measure right now.
+* **Dark or light look**, or like your computer. When it starts, the app connects to your robot by itself, if that needs no password.
+* **Safer Stop.** Stop now also counts while a program is still on its way to the robot. In 3.1 such a program could still begin
+  on a slow connection, so please update. Robots whose user has the *fish* shell can now be stopped properly too.
+* The block groups have icons, the ones you need less are folded into *More blocks*, and a program you delete comes back with **Undo**.
+
+**Where did it go?**
+
+| Before | Now |
+|---|---|
+| Try it now, without a robot | **Runs on** → *Practice on the screen*, or **Help** |
+| Missions | **Help** → *Missions* |
+| Practice / Robot switch, robot chip | **Runs on**, beside Run |
+| Your boards, Find on network, Add manually | **Home**; *Add a robot* |
+| Board menu: Edit, Remove from list | **Robot** → **…** → *Change address or user*, *Forget this robot* |
+| My programs, Deleted programs, Open a file | **Home**, and the **…** beside *New program* |
+| Program menu: Rename, Make a copy, Earlier versions, Save as a file | the **…** beside the name; click the name to change it |
+| Delete this program | *Move to the bin*, with **Undo** |
+| Start by itself with the robot | *Start with* your robot in the menu of the program; **Robot** → *Starts by itself* |
+| Sentence box at the bottom | the field above the block groups, and **Search** |
+| Bin and zoom buttons on the canvas | drop blocks on the block groups; zoom at the bottom right; right-click → *Blocks I removed* |
+| Devices, My robot, Set up my robot | **Robot** |
+| Keys and version | **Help** |
+| Advanced | **Tools** |
+| Board settings | **Settings** → *ROS and code editor* |
+| Learn ROS | **Help** → *Learn ROS 2* |
+
+Your programs, robots and settings stay as they are.
 
 **First run on a real robot:** lift the wheels off the ground and keep the power switch in reach. This version is tested
 in the practice world, over SSH and with simulated sensors, not yet with every real sensor and motor driver.
 
-Remove it with `sudo apt remove odroid-ros-studio` (your saved boards stay in `~/.config/odroid-ros-studio`).
+Remove it with `sudo apt remove odroid-ros-studio` (your programs and saved robots stay in `~/.config/odroid-ros-studio`).

@@ -1,5 +1,5 @@
 /* ODROID Studio - "My robot": what the app knows about the robot (wheels, front sensor, named pins).
-   The upper half is pure and also runs in Node; the lower half draws the card in Devices. */
+   The upper half is pure and also runs in Node; the lower half changes it. The Robot page (robotpage.js) shows it. */
 "use strict";
 
 const ROBOT_PINS = [7, 11, 12, 13, 15, 16, 18, 19, 21, 22, 23, 24, 26, 29, 31, 32, 33, 35, 36];      // when the board does not name its pins
@@ -52,6 +52,18 @@ function freePins(inv, usedPins = []) {
   return [...ok.filter((p) => !p.note), ...ok.filter((p) => p.note)].map((p) => +p.n);
 }
 
+/** The sensor that looks ahead, as an id of sources.distance, or "". The runtime chooses the same one. */
+function frontId(inv) {
+  const f = inv?.robot?.front || "auto", lasers = (inv?.lidars || []).map((x) => x.id), others = (inv?.sources?.distance || []).map((x) => x.id);
+  return f === "auto" ? (lasers.length ? "lidar:" + lasers[0] : others[0] || "") : lasers.includes(f) ? "lidar:" + f : others.includes(f) ? f : "";
+}
+/** The program behind "Try the sensors": it only reads, for a minute. One that doesn't answer shows "no reading", the others go on.
+    reads: [{key, q, id, unit}] a measurement, or [{key, port, name}] a value that a USB device sends. */
+function sensorsCode(reads) {
+  const line = (r) => (r.port ? `serial_value(${JSON.stringify(r.port)}, ${JSON.stringify(r.name)})` : `sense(${JSON.stringify(r.q)}, ${JSON.stringify(r.id)})`);
+  return `#!/usr/bin/env python3\n# Made by "Try the sensors" in ODROID Studio.\nfrom blocks_runtime import *  # noqa: F403\n\n\ndef look(key, unit, read):\n    try:\n        x = read()\n    except BlockError:\n        x = None\n    show_live(key, x, unit)\n\n\n@when_started\ndef stack_1():\n    for _t in doing_for(60):\n${reads.map((r) => `        look(${JSON.stringify(r.key)}, ${JSON.stringify(r.unit || "")}, lambda: ${line(r)})`).join("\n")}\n        wait(0.3)\n\nrun()\n`;
+}
+
 /** The motor and top speed blocks of a program, wherever they are (one of each, without what hangs below them). */
 function wheelBlocks(program) {
   const found = {}, off = (b) => b.enabled === false || b.disabledReasons?.length;
@@ -88,7 +100,7 @@ function suggestUltra(inv, used = []) {
   const free = freePins(inv, used); const u = inv?.robot?.ultra; return u && !used.includes(+u.trig) && !used.includes(+u.echo) ? { trig: +u.trig, echo: +u.echo } : free.includes(ROBOT_ULTRA.trig) && free.includes(ROBOT_ULTRA.echo) ? { ...ROBOT_ULTRA } : { trig: free[0] || 0, echo: free[1] || 0 };
 }
 
-const NOTHING_TURNED = ["The motor driver has its own power (a battery), and it is switched on.", "GND of the driver is joined with a GND pin of the board.",
+const NOTHING_TURNED = ["The motor driver has its own power (a battery), and it is switched on.", "GND of the driver is joined with a GND pin of the robot.",
   "The speed input (ENA, ENB) has its little jumper on, or a wire to the speed pin you chose.", "The motor wires sit firmly in the screw terminals."];
 /** What the wheel test found out -> pins with which "forward" is forward.
     pins {left, right} are the ones that were tested. answers: what turned for the first and the second motor. */
@@ -113,54 +125,36 @@ function partProblem(name, parts = []) {
 }
 
 /* =====================================================================
-   The card in Devices
+   Changing it
    ===================================================================== */
 /** Sends the changed profile to the robot, which keeps it. Resolves with the profile as it was stored. */
 async function saveRobot(patch) {
   const inv = BK.inv; if (!inv) throw new Error("Connect the robot first.");
-  const r = await post("/api/blocks/robot", mergeRobot(inv.robot || defaultRobot(S.board?.name, inv), patch)); return tookRobot(inv, r);
+  const r = await post("/api/blocks/robot", mergeRobot(inv.robot || defaultRobot(S.board?.name, inv), patch)), robot = tookRobot(inv, r);
+  if (patch.name && S.board && S.board.name !== robot.name) await nameBoard(S.board, robot.name).catch(toastErr); return robot;
+}
+/** The name in the list of this computer, which is the one the app shows. */
+async function nameBoard(b, name) {
+  await post("/api/boards", { ...b, name }); await loadConfig(); if (S.board?.id === b.id) S.board = S.cfg.boards.find((x) => x.id === b.id) || { ...S.board, name }; updateChip();
 }
 function tookRobot(inv, r) {
   const robot = r.robot || r;
   if (BK.inv === inv) {        // not another robot meanwhile
-    Object.assign(inv, withRobot(inv, robot), { robot_copy: false }); renderDevices();
-    if (BK.ws) { BK.ws.refreshToolboxSelection(); BK.ws.getAllBlocks(false).forEach((b) => { for (const f of b.getFields()) if (SmartField && f instanceof SmartField) f.forceRerender(); }); refreshAll(); }
+    Object.assign(inv, withRobot(inv, robot), { robot_copy: false }); rememberFace(inv); refreshPage();
+    if (BK.ws) { renderParts(); BK.ws.refreshToolboxSelection(); BK.ws.getAllBlocks(false).forEach((b) => { for (const f of b.getFields()) if (SmartField && f instanceof SmartField) f.forceRerender(); }); refreshAll(); }
   }
   return robot;
 }
 const driveWords = (d) => (d?.kind === "pins" ? "Motor driver on pins" : d?.kind === "ros" ? "ROS robot" : "No wheels");
-function robotCard() {
-  const el = document.createElement("div"), inv = BK.inv, r = inv?.robot; el.className = "rb-card"; el.id = "bkRobot";
-  if (!inv) return el;
-  const go = (fn) => async () => { try { await fn(); } catch (e) { toastErr(e, "Could not change the robot"); renderDevices(); } };
-  if (!r) {
-    el.classList.add("new");
-    el.innerHTML = `<div class="rb-top">${robotSvg({ cls: "rb-pic" })}<div class="grow"><b>My robot</b><span>Tell me once how it drives and what it has. After that every program works on it.</span></div></div>
-      <div class="rb-acts"><button class="btn primary" data-a="setup">Set up my robot</button>${inv.robot_copy ? `<button class="btn" data-a="copy">Use the settings saved on this computer</button>` : ""}</div>`;
-    $("[data-a=setup]", el).onclick = () => robotWizard();
-    if (inv.robot_copy) $("[data-a=copy]", el).onclick = go(async () => { tookRobot(inv, await post("/api/blocks/robot", { source: "computer" })); toast("Your robot is back", "The settings from this computer are on the robot again.", { type: "success" }); });
-    return el;
-  }
-  const d = r.drive || {}, fronts = inv.sources?.distance || [], known = [["auto", "automatic"], ...[...(inv.lidars || []), ...fronts].map((s) => [s.id, s.label])].filter((x, i, l) => l.findIndex((y) => y[0] === x[0]) === i);
-  if (!known.some((x) => x[0] === (r.front || "auto"))) known.push([r.front, `${String(r.front).split("/").pop()} (not connected)`]);
-  const brakes = [...new Set([0, 10, 15, 20, 30, 40, +r.brake_cm || 0])].sort((a, b) => a - b), opt = (v, l, on) => `<option value="${esc(v)}" ${on ? "selected" : ""}>${esc(l)}</option>`;
-  const speed = d.kind === "none" ? "" : d.measured ? `${Math.round(d.top_cm_s)} cm per second at full speed` : "Speed not measured yet, so distances are a guess";
-  el.innerHTML = `<div class="rb-top">${robotSvg({ cls: "rb-pic", wheels: d.kind !== "none" })}<div class="grow"><b>${esc(r.name || "My robot")}</b><span>${driveWords(d)}${d.kind === "ros" && d.topic !== "/cmd_vel" ? ` (${esc(d.topic)})` : ""}</span>${speed ? `<span class="${d.measured ? "" : "rb-todo"}">${speed}</span>` : ""}</div><button class="btn sm" data-a="menu">Change…</button></div>
-    <label class="rb-row"><span>Looks ahead with</span><select data-a="front">${known.length > 1 ? known.map(([v, l]) => opt(v, l, v === (r.front || "auto"))).join("") : opt("auto", "no distance sensor yet", true)}</select></label>
-    ${d.kind === "none" ? "" : `<label class="rb-row"><span>Brakes before obstacles</span><select data-a="brake">${brakes.map((c) => opt(c, c ? `${c} cm` : "off", c === (+r.brake_cm || 0))).join("")}</select></label><p class="rb-hint">Braking helps, but it does not see stairs, thin legs or low things.</p>`}
-    <div class="rb-row"><span>Named pins</span><span class="chips">${(r.parts || []).map((x, i) => `<button class="chip-b" data-part="${i}" title="Rename or remove">${esc(x.name)}: pin ${+x.pin}</button>`).join("")}<button class="chip-b" data-a="part">+ name a pin</button></span></div>`;
-  $("[data-a=menu]", el).onclick = (e) => menuFor(e.currentTarget, [{ label: "Rename…", icon: "edit", action: renameRobot }, "-", ...wizardSteps(d.kind).map((s) => ({ label: WIZARD_NAMES[s], icon: { measure: "clock", sensor: "radar", wheels: "refresh" }[s] || "wrench", action: () => robotWizard({ step: s }) }))]);
-  $("[data-a=front]", el).onchange = (e) => go(() => saveRobot({ front: e.target.value }))(); $("[data-a=front]", el).disabled = known.length < 2;
-  if ($("[data-a=brake]", el)) $("[data-a=brake]", el).onchange = (e) => go(() => saveRobot({ brake_cm: +e.target.value }))();
-  $("[data-a=part]", el).onclick = () => editPart(-1);
-  $$("[data-part]", el).forEach((b) => b.onclick = () => menuFor(b, [{ label: "Change…", icon: "edit", action: () => editPart(+b.dataset.part) }, { label: "Remove this name", icon: "trash", danger: true, action: go(() => saveRobot({ parts: r.parts.filter((_, i) => i !== +b.dataset.part) })) }]));
-  return el;
-}
-const renameRobot = () => formModal({ title: "What is your robot called?", icon: "edit", submitLabel: "OK", fields: [{ key: "n", label: "Name", value: BK.inv?.robot?.name || "" }], onSubmit: (v) => saveRobot({ name: robotName(v.n) }) });
-function editPart(i) {
-  const parts = BK.inv?.robot?.parts || [], old = parts[i], rest = parts.filter((_, k) => k !== i), pins = [...(old ? [+old.pin] : []), ...freePins(BK.inv)];
+/** Another name, on the robot and in the list of this computer. Without a connection only in the list. */
+const renameRobot = (b = myRobot()) => formModal({ title: "What is your robot called?", icon: "edit", submitLabel: "OK", fields: [{ key: "n", label: "Name", value: robotLabel(b) }], onSubmit: async (v) => {
+  const name = robotName(v.n); if (S.connected && S.board?.id === b.id && BK.inv?.robot) await saveRobot({ name }); else await nameBoard(b, name);
+} });
+/** The name of a pin. i: the place in the list of named pins, -1 for a new one. pin: the one that is chosen at first. */
+function editPart(i, pin) {
+  const parts = BK.inv?.robot?.parts || [], old = parts[i], rest = parts.filter((_, k) => k !== i), pins = [...new Set([...(old ? [+old.pin] : pin ? [+pin] : []), ...freePins(BK.inv)])];
   if (!pins.length) return toast("No free pin", "All pins I can see are already used.", { type: "warn" });
-  return formModal({ title: old ? `Change “${old.name}”` : "Name a pin", subtitle: "Then you can say “turn lamp on”, and the lists show the name.", icon: "edit", submitLabel: "OK",
+  return formModal({ title: old ? `Change “${old.name}”` : pin ? `Name pin ${pin}` : "Name a pin", subtitle: "Then you can say “turn lamp on”, and the lists show the name.", icon: "edit", submitLabel: "OK",
     fields: [{ key: "name", label: "What is connected?", value: old?.name || "", placeholder: "lamp" }, { key: "pin", label: "Pin", type: "select", options: pins.map((n) => [String(n), `Pin ${n}`]), value: String(pins[0]) }],
     onSubmit: async (v) => { const bad = partProblem(v.name, rest); if (bad) throw new Error(bad); const part = { name: v.name.trim(), pin: +v.pin }; await saveRobot({ parts: old ? parts.map((x, k) => (k === i ? part : x)) : [...parts, part] }); } });
 }
@@ -173,7 +167,7 @@ function rememberMotors(program) {
   const key = "motors:" + (S.board?.id || S.info?.host || ""), seen = S.ui.seen || {}; if (seen[key]) return;
   S.ui.seen = { ...seen, [key]: 1 }; post("/api/ui", { seen: S.ui.seen }).catch(() => {});
   const top = wheelBlocks(program).find((b) => b.type === "top_speed"), n = top?.inputs?.N, cm = +(n?.block ? (n.block.type === "num" ? n.block.fields?.NUM : NaN) : n?.shadow?.fields?.NUM), speed = cm >= 3 && cm <= 300 ? { top_cm_s: cm, measured: true } : {};
-  toast("Remember these motors for this robot?", "Then every program can drive, also without the motor block.", { timeout: 20000, actions: [{ label: "Remember them", run: async () => { try { await saveRobot({ drive: { kind: "pins", ...m, ...speed } }); toast("Remembered", "You find it under Devices, My robot.", { type: "success" }); } catch (e) { toastErr(e, "Could not remember them"); } } }] });
+  toast("Remember these motors for this robot?", "Then every program can drive, also without the motor block.", { timeout: 20000, actions: [{ label: "Remember them", run: async () => { try { await saveRobot({ drive: { kind: "pins", ...m, ...speed } }); toast("Remembered", "You find it on the Robot page.", { type: "success" }); } catch (e) { toastErr(e, "Could not remember them"); } } }] });
 }
 
 /** The robot from above, front at the top. on: "left" | "right" marks a wheel, dir: "forward" | "backward" shows how it turns. */
@@ -182,4 +176,4 @@ function robotSvg({ cls = "", on = "", dir = "", wheels = true, pick = false } =
   return `<svg class="rs ${cls}" viewBox="0 0 180 180" ${pick ? "" : 'aria-hidden="true"'}>${wheels ? wheel("left", 22) + wheel("right", 138) : ""}<rect class="body" x="46" y="38" width="88" height="106" rx="20"/><path class="nose" d="M90 50 104 70H76Z"/><rect class="chip" x="68" y="84" width="44" height="34" rx="6"/><circle class="eye" cx="66" cy="39" r="6"/><circle class="eye" cx="114" cy="39" r="6"/></svg>`;
 }
 
-if (typeof module !== "undefined") module.exports = { solveWheels, pinNotes, partNames, freePins, hasWheels, wheelBlocks, defaultRobot, mergeRobot, withRobot, blockMotors, suggestMotors, suggestUltra, partProblem, robotName, robotSvg, ROBOT_MOTORS, ROBOT_ULTRA, ROBOT_SPEED };
+if (typeof module !== "undefined") module.exports = { solveWheels, frontId, sensorsCode, pinNotes, partNames, freePins, hasWheels, wheelBlocks, defaultRobot, mergeRobot, withRobot, blockMotors, suggestMotors, suggestUltra, partProblem, robotName, robotSvg, ROBOT_MOTORS, ROBOT_ULTRA, ROBOT_SPEED };

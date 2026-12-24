@@ -273,7 +273,7 @@ def run_desktop(qt):
                     if unsaved:
                         parts.append(f"{unsaved} file(s) have unsaved changes")
                     if running:
-                        parts.append(f"{running} job(s) are still running on the board and will be stopped")
+                        parts.append(f"{running} job(s) are still running on the robot and will be stopped")
                     ans = Q.QMessageBox.question(self, "Quit ODROID ROS Studio?", ".\n".join(parts) + ".\n\nQuit anyway?",
                                                  MB("Yes") | MB("No"), MB("No"))
                     if ans != MB("Yes"):

@@ -254,7 +254,6 @@ function initWorld() {
   };
   c.onpointerup = c.onpointercancel = () => { if (v.drag) dropIt(); c.style.cursor = ""; };
   new ResizeObserver(drawMap).observe(c.parentElement);
-  if (store.get("bigMap", false)) bigMap(true);
   roomBar();
 }
 function dragTo(x, y) {
@@ -277,12 +276,12 @@ function dropIt() {
   drawMap();
 }
 
-/** Room name, "Back to start" and "Bigger". */
+/** Room name, "Start again" and "Bigger". */
 function roomBar() {
   const bar = $("#bkRooms"); if (!bar || typeof WORLDS === "undefined") return;
   const w = currentWorld(), base = Object.hasOwn(WORLDS, w.id) ? WORLDS[w.id] : null, big = $(".bk-main").classList.contains("big"), fixed = WorldView.fixed();
-  bar.innerHTML = `<button class="btn sm" data-r="room" ${fixed ? "disabled" : ""} title="${fixed ? "A mission has its own room" : "Choose another room, or put everything back"}"><span></span>${fixed ? "" : ic("chevdown")}</button><i class="grow"></i>
-    <button class="btn sm ghost" data-r="start" title="Put the robot back to where it starts">${ic("refresh")}<span>Back to start</span></button><button class="btn sm ghost" data-r="big" aria-pressed="${big}" title="${big ? "Smaller map" : "Bigger map"}">${ic(big ? "minimize" : "maximize")}<span>${big ? "Smaller" : "Bigger"}</span></button>`;
+  bar.innerHTML = `<button class="btn sm line" data-r="room" ${fixed ? "disabled" : ""} title="${fixed ? "A mission has its own room" : "Choose another room, or put everything back"}"><span></span>${fixed ? "" : ic("chevdown")}</button><i class="grow"></i>
+    <button class="btn sm ghost" data-r="start" title="Put the robot back to where it starts">${ic("refresh")}<span>Start again</span></button><button class="btn sm ghost" data-r="big" aria-pressed="${big}" title="${big ? "Smaller map" : "Bigger map"}">${ic(big ? "minimize" : "maximize")}<span>${big ? "Smaller" : "Bigger"}</span></button>`;
   $("[data-r=room] span:not(.ic)", bar).textContent = fixed ? "Mission room" : base && !sameWorld(base, w) ? base.name + ", changed" : w.name;
   $("[data-r=room]", bar).onclick = roomsDialog; $("[data-r=start]", bar).onclick = resetWorld; $("[data-r=big]", bar).onclick = () => bigMap(!big);
 }
@@ -290,7 +289,7 @@ function bigMap(on) { $(".bk-main").classList.toggle("big", on); store.set("bigM
 async function roomsDialog() {
   const body = document.createElement("div"), now = currentWorld(), order = typeof WORLD_ORDER !== "undefined" ? WORLD_ORDER : Object.keys(WORLDS); body.className = "rm-list";
   for (const id of order) { const b = document.createElement("button"); b.dataset.room = id; b.className = sameWorld(WORLDS[id], now) ? "on" : ""; b.append(roomPicture(WORLDS[id], 190), Object.assign(document.createElement("b"), { textContent: WORLDS[id].name })); body.appendChild(b); }
-  const id = await modal({ icon: "board", title: "Where should the robot practise?", subtitle: "In every room you can drag the robot, the balls and the boxes with the mouse.", wide: true, body, actions: [{ label: "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.room)) });
+  const id = await modal({ icon: "board", title: "Where should the robot practice?", subtitle: "In every room you can drag the robot, the balls and the boxes with the mouse.", wide: true, body, actions: [{ label: "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.room)) });
   if (!id || !Object.hasOwn(WORLDS, id)) return;
   if (BK.running || BK.launching) await stopProgram();
   keepWorld(goodWorld(WORLDS[id])); resetWorld();

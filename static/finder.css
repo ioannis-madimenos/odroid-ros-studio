@@ -1,0 +1,11 @@
+/* The search (openFinder) and every other quickPick list. */
+.qp { position: absolute; left: 50%; top: min(104px, 12vh); width: min(660px, calc(100vw - 40px)); transform: translateX(-50%); border-radius: 20px; background: var(--menu); border: 1px solid var(--line2); box-shadow: var(--shadow); overflow: hidden; }
+.qp-in { display: flex; align-items: center; gap: 14px; padding: 0 22px; height: 64px; border-bottom: 1px solid var(--line2); cursor: text; } .qp-in .ic { width: 21px; height: 21px; color: var(--muted); } .qp-in kbd { flex: none; }
+.qp-in input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; outline: 0; font-size: 19px; }
+.qp-list { padding: 8px 10px 10px; max-height: min(60vh, 560px); overflow: auto; } .qp-group { font-size: 12.5px; font-weight: 540; color: var(--muted); padding: 10px 12px 4px; }
+.qp .mi { min-height: 44px; font-size: 15px; } .qp .mi:hover:not(.on) { background: none; } .qp .bk-tile.plain { background: var(--surface3); color: var(--text); }
+.qp .t { flex: 1; min-width: 0; padding: 3px 0; } .qp .t b { font-weight: 480; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .qp .t span { display: block; font-size: 13px; line-height: 1.35; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .qp .mi.on .t span { color: var(--text2); } .qp mark { background: none; color: var(--accent); font-weight: 650; }
+.qp .mi > small, .qp .mi > .go { display: none; } .qp .mi.on > small { display: block; } .qp .mi.on > .go { display: inline-flex; width: 16px; height: 16px; } .qp .mi > kbd { flex: none; }      /* what Enter does stands only in the marked row */
+.qp-pic { margin: 8px 2px 6px; padding: 14px 22px 8px; border-radius: 14px; background: var(--bg2); border: 1px solid var(--line); } .qp-pic > div { max-height: 134px; overflow: hidden; } .qp-pic svg { position: static; display: block; }
+.qp-pic > .cut { -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.qp-empty { padding: 20px; text-align: center; color: var(--muted); } .qp-foot { display: flex; gap: 16px; padding: 9px 22px; border-top: 1px solid var(--line2); color: var(--muted); font-size: 12.5px; } .qp-foot kbd { color: var(--text2); }

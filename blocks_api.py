@@ -111,7 +111,7 @@ def clean_robot(d, pins=None) -> dict:
         if isinstance(n, bool) or not isinstance(n, int):
             raise Refused(f"Choose a pin number for {what}.")
         if n not in pins or not 1 <= n <= 40:
-            raise Refused(f"Pin {n} can't be used for {what}: this board can't switch it (it may be power, ground or analog).")
+            raise Refused(f"Pin {n} can't be used for {what}: this robot can't switch it (it may be power, ground or analog).")
         if n in taken:
             raise Refused(f"Pin {n} is used twice: for {taken[n]} and for {what}.")
         taken[n] = what
@@ -373,11 +373,16 @@ class Runner:
         self.srv = srv
         self.proc = self.mode = self.task = None
         self.name, self.stops = "", 0
+        self.coming = None        # {"name", "mode"} of the program that is asked for and does not run yet
         self.lock = asyncio.Lock()
 
     @property
     def running(self):
         return self.proc is not None
+
+    @property
+    def starting(self):
+        return self.coming["name"] if self.coming else ""
 
     async def event(self, **data):
         await self.srv.studio.broadcast({"type": "blk", **data})
@@ -397,7 +402,7 @@ class Runner:
         self.begin(name, "practice")
 
     async def start_robot(self, name, code):
-        srv = self.srv
+        srv, asked = self.srv, self.stops
         conn = srv.studio.require()
         base = await deploy_runtime(srv)
         await srv.sftp_write_text(f"{base}/program.py", code)
@@ -406,8 +411,16 @@ class Runner:
         await srv.run_remote("pkill -f '[p]rogram[.]py --inv inventory[.]json'; pkill -f '[o]droid_blocks/autostart[.](py|sh)'; "
                              "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do pgrep -f '[p]rogram[.]py --inv inventory[.]json|"
                              "[o]droid_blocks/autostart[.]py' >/dev/null || break; sleep 0.25; done", 15)
-        cmd = "cd ~/.odroid_blocks && exec python3 -u program.py --inv inventory.json"
-        self.proc = await conn.create_process(srv.wrap_command(cmd), encoding="utf-8", errors="replace")
+        if self.stops != asked:           # Stop was pressed meanwhile
+            return
+        # it waits for the first line, so Stop also counts while this is on its way; not for ever, because the connection may be gone.
+        # The login files of the robot get no input (7 is ours), or a question in them would swallow that line and the Stop
+        cmd = "cd ~/.odroid_blocks && read -r -t 60 _ <&7 && exec python3 -u program.py --inv inventory.json <&7 7<&-"
+        proc = await conn.create_process(srv.in_bash(f"exec 7<&0; exec {srv.wrap_command(cmd)} </dev/null"), encoding="utf-8", errors="replace")
+        if self.stops != asked:
+            return proc.close()
+        proc.stdin.write("go\n")
+        self.proc = proc
         self.begin(name, "robot")
 
     def begin(self, name, mode):
@@ -482,6 +495,11 @@ class Runner:
         await self.event(t="ended", code=None, stderr="")
 
 
+AUTO = "'[o]droid_blocks/autostart[.](py|sh)'"        # finds the program that started with the robot, for pgrep and pkill
+AUTO_NAME = (f"{{ pgrep -f {AUTO} >/dev/null && {{ n=$(head -n 1 ~/.odroid_blocks/autostart.now 2>/dev/null || head -n 1 ~/.odroid_blocks/autostart.name 2>/dev/null); "
+             'echo "${n:-A program}"; } || echo; }')             # its name while it runs, else an empty line
+
+
 async def put_text(srv, path, text):
     """Write a file on the robot in one go: a lost connection never leaves half a file behind."""
     await srv.sftp_write_text(path + ".tmp", text)
@@ -509,6 +527,7 @@ def setup(app, srv):
     AppError, studio = srv.AppError, srv.studio
     folder, robots = srv.CONFIG_DIR / "programs", srv.CONFIG_DIR / "robots"
     library = Library(folder)
+    tasks, renaming = set(), asyncio.Lock()
     header = {"board": None, "pins": None}       # which pins the connected board has, from the last look at it
 
     def ok(fn, *args, status=400):
@@ -534,7 +553,7 @@ def setup(app, srv):
         folder.mkdir(parents=True, exist_ok=True)
         items = [{"name": p.stem, "changed": p.stat().st_mtime} for p in folder.glob("*.json")]
         return web.json_response({"programs": sorted(items, key=lambda x: -x["changed"]), "running": runner.running,
-                                  "mode": runner.mode, "name": runner.name})
+                                  "mode": runner.coming["mode"] if runner.coming and not runner.running else runner.mode, "name": runner.name, "starting": runner.starting})
 
     async def program_get(request):
         name = request.query.get("name")
@@ -553,6 +572,16 @@ def setup(app, srv):
             raise AppError("You already have a program with that name.", 409)
         library.save(p.stem, data, d.get("reason"))
         return web.json_response({"ok": True})
+
+    async def rename_start(old, new):
+        """The program that starts with the robot keeps its place under its new name. Only the label changes, not the copy on the robot."""
+        q = srv.shlex.quote
+        try:
+            async with renaming:             # one after the other, or A to B to C could end as B
+                await srv.run_remote(f"cd ~/.odroid_blocks 2>/dev/null && for f in autostart.name autostart.now; do [ \"$(head -n 1 $f 2>/dev/null)\" = {q(old)} ] && "
+                                     f"printf '%s\\n' {q(new)} > $f.tmp && mv $f.tmp $f; done", 5)
+        except Exception as exc:             # noqa: BLE001  the program has its new name anyway
+            print(f"Could not tell the robot the new name of {old!r}: {exc}", file=sys.stderr, flush=True)
 
     async def program_op(request):
         d = await body(request)
@@ -573,7 +602,14 @@ def setup(app, srv):
             existing(name)
             if ok(library.path, d.get("to")).exists():
                 raise AppError("You already have a program with that name.", 409)
-            library.rename(name, d.get("to"))
+            old, new = library.path(name).stem, library.path(d.get("to")).stem
+            library.rename(old, new)
+            if runner.name == old:
+                runner.name = new
+            if studio.connected:
+                task = asyncio.create_task(rename_start(old, new))      # nobody has to wait for the robot
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
         else:
             raise AppError("Unknown operation")
         return web.json_response({"ok": True})
@@ -605,22 +641,44 @@ def setup(app, srv):
             raise AppError("There is nothing to run yet.")
         practice = d.get("mode") != "robot"
         world = ok(clean_world, d["world"]) if practice and d.get("world") else None
-        asked = runner.stops
-        async with runner.lock:
-            await runner.stop()
-            if practice:
-                await runner.start_practice(name, code, world)
-            else:
-                await runner.start_robot(name, code)
-            if runner.stops != asked:     # Stop was pressed while it was starting
+        asked, coming = runner.stops, {"name": name, "mode": "practice" if practice else "robot"}
+        runner.coming = coming
+        try:
+            if not practice:              # that takes seconds: Stop works in every window meanwhile
+                await runner.event(t="starting", **coming)
+            async with runner.lock:
                 await runner.stop()
+                if runner.stops != asked:     # Stop was pressed while this one was waiting
+                    return web.json_response({"ok": True})
+                if practice:
+                    await runner.start_practice(name, code, world)
+                else:
+                    await runner.start_robot(name, code)
+                if runner.stops != asked:     # Stop was pressed while it was starting
+                    await runner.stop()
+        finally:
+            if runner.coming is coming:       # else a newer one is on its way
+                runner.coming = None
         return web.json_response({"ok": True})
 
     async def stop(request):
+        """all: the user pressed Stop, so the program that started with the robot ends too. It starts again when the robot is switched on."""
         runner.stops += 1
+        runner.coming = None
+        try:
+            everything = (await request.json()).get("all") is True
+        except (ValueError, AttributeError):      # Stop works whatever comes with it
+            everything = False
+        studio.stops += everything        # the jobs of Tools that are just starting
+        everything = everything and studio.connected and not (runner.running and runner.mode == "robot")      # starting one on the robot has already ended it
         if not runner.running:            # the page missed the end: tell it again
             await runner.event(t="ended", code=None, stderr="")
-        await runner.stop()
+        ends = [runner.stop()]
+        if everything:
+            ends.append(srv.run_remote(f"pkill -f {AUTO}; for i in $(seq 20); do pgrep -f {AUTO} >/dev/null || exit 0; sleep 0.25; done; exit 1", 15))
+        res = (await asyncio.gather(*ends))[-1]
+        if everything and res.exit_status != 0:
+            raise AppError("The program that started with the robot does not stop. Switch the robot off.", 502)
         return web.json_response({"ok": True})
 
     async def send(request):
@@ -656,8 +714,9 @@ def setup(app, srv):
         inv["robot_copy"] = not inv["robot"] and robot_copy() is not None
         # hashed there: also right for a program that an older version of this app put on the robot
         res = await srv.run_remote("cd ~/.odroid_blocks && { crontab -l 2>/dev/null | grep -c odroid_blocks; echo \"$(head -n 1 autostart.name 2>/dev/null)\"; "
-                                   "sha256sum 2>/dev/null < autostart.py; }", 10)
-        count, auto, digest = ((res.stdout or "").split("\n") + ["", "", ""])[:3]
+                                   f"{AUTO_NAME}; sha256sum 2>/dev/null < autostart.py; }}", 10)
+        count, auto, now, digest = ((res.stdout or "").split("\n") + ["", "", "", ""])[:4]
+        inv["autostart_running"] = now.strip()
         inv["autostart"] = auto.strip() if count.strip() not in ("", "0") else ""
         inv["autostart_hash"] = digest.split()[0] if inv["autostart"] and digest.split() else ""
         return web.json_response(inv)
@@ -717,13 +776,13 @@ def setup(app, srv):
         if not code.strip():
             raise AppError("There is nothing to run yet.")
         if (await srv.run_remote("command -v crontab", 10)).exit_status != 0:
-            raise AppError("The robot has no “cron”, which starts programs by themselves. Install it in Advanced → Terminal: sudo apt install cron")
+            raise AppError("The robot has no “cron”, which starts programs by themselves. Install it in Tools, Terminal: sudo apt install cron")
         base = await deploy_runtime(srv)
         await put_text(srv, f"{base}/autostart.py", code)
         await put_text(srv, f"{base}/autostart.name", name)
         start = srv.wrap_command('cd "$HOME" && exec python3 -u "$HOME/.odroid_blocks/autostart.py" --service '
                                  '--inv "$HOME/.odroid_blocks/inventory.json"')
-        await put_text(srv, f"{base}/autostart.sh", f"#!/bin/bash\nsleep 12\n{start} > \"$HOME/.odroid_blocks/autostart.log\" 2>&1\n")
+        await put_text(srv, f"{base}/autostart.sh", f"#!/bin/bash\ncp ~/.odroid_blocks/autostart.name ~/.odroid_blocks/autostart.now\nsleep 12\n{start} > \"$HOME/.odroid_blocks/autostart.log\" 2>&1\n")
         res = await srv.run_remote("(crontab -l 2>/dev/null | grep -v odroid_blocks; echo '@reboot bash $HOME/.odroid_blocks/autostart.sh') | crontab -", 15)
         if res.exit_status != 0:
             raise AppError("Could not set it up: " + (res.stderr or "").strip()[-200:])
@@ -773,7 +832,7 @@ def install_packages_command(packages) -> str:
         names += ["opencv-data"]
     if not names:
         raise ValueError("Nothing to install")
-    return ("command -v apt-get >/dev/null || { echo 'This works on Ubuntu/Debian boards only.'; exit 1; }; "
+    return ("command -v apt-get >/dev/null || { echo 'This works on Ubuntu and Debian only.'; exit 1; }; "
             "sudo apt-get update; sudo apt-get install -y " + " ".join(names))
 
 

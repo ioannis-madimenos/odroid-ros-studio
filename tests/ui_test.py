@@ -1,7 +1,8 @@
-"""Uses the real app in an invisible window, like a person would.   python tests/ui_test.py [--wizard | --missions] [name ...]
+"""Uses the real app in an invisible window, like a person would.   python tests/ui_test.py [--wizard | --missions | --editor | --shell ...] [name ...]
 
 Skips itself when Qt WebEngine is not installed. Nothing outside a temporary folder is touched.
 """
+import importlib
 import json
 import os
 import shutil
@@ -14,15 +15,17 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu --autoplay-policy=no-user-gesture-required")
+os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu --autoplay-policy=no-user-gesture-required --disable-audio-output")
 try:
-    from PySide6.QtCore import QUrl
+    from PySide6.QtCore import QEvent, QPointF, Qt, QUrl
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QApplication
 except ImportError:
     try:
-        from PyQt6.QtCore import QUrl
+        from PyQt6.QtCore import QEvent, QPointF, Qt, QUrl
+        from PyQt6.QtGui import QKeyEvent, QMouseEvent
         from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
         from PyQt6.QtWidgets import QApplication
@@ -32,6 +35,10 @@ except ImportError:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_cases  # noqa: E402
+
+for _f in sorted(os.listdir(os.path.dirname(os.path.abspath(__file__)))):      # tests/ui_<group>.py: CASES = {name: code}
+    if _f.startswith("ui_") and _f.endswith(".py") and _f not in ("ui_test.py", "ui_cases.py"):
+        ui_cases.GROUPS.setdefault(_f[3:-3], {}).update(importlib.import_module(_f[:-3]).CASES)
 
 HELP = r"""
 window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,6 +50,7 @@ window.typesNow = () => BK.ws.getAllBlocks(false).filter((b) => !b.isShadow()).m
 window.modalText = () => document.querySelector("#modalRoot")?.textContent || "";
 window.clickText = (t, root = document) => { const b = [...root.querySelectorAll("button, #menu .mi")].find((x) => x.offsetParent && x.textContent.trim().startsWith(t)); if (!b) throw new Error("no button " + t); b.click(); return b; };
 window.menuItem = (t) => { const b = [...document.querySelectorAll("#menu .mi")].find((x) => x.textContent.includes(t)); if (!b) throw new Error("no menu entry " + t); b.click(); };
+window.qt = async (...a) => { const n = window.__qt = (window.__qt || 0) + 1; console.log("@qt " + JSON.stringify(a)); await until(() => window.__qtDone === n, 4000, "the window: " + a[0]); await sleep(30); };      // really in the window: ["size", w, h], ["key", "Tab", shift], ["mouse", "press" | "move" | "release", x, y]
 window.server = async (n) => JSON.stringify(await api("/api/blocks/program?" + qs({ name: n })));
 """
 
@@ -90,7 +98,7 @@ def words_and_earlier_versions():
 @case
 def import_never_runs():
     r"""
-    const f = new File([toExchange("Shared", LangProgram("when the program starts\n    drive forward 10 cm"), "3.1.0")].map((x) => typeof x === "string" ? x : JSON.stringify(x)), "Shared.robot");
+    const f = new File([toExchange("Shared", LangProgram("when the program starts\n    drive forward 10 cm"), "3.2.0")].map((x) => typeof x === "string" ? x : JSON.stringify(x)), "Shared.robot");
     importFile(f); await until(() => $("#modalRoot").children.length); must(/drive forward 10/.test(modalText()), "shows the words"); clickText("Open it", $("#modalRoot"));
     await until(() => BK.name.startsWith("Shared")); await sleep(500); same([BK.running, BK.mode], [false, "practice"]);
     """
@@ -174,7 +182,8 @@ def mission():
 def dialogs_open():
     r"""
     for (const [name, f] of [["missions", missionsDialog], ["about", showAbout], ["bin", showBin], ["python", showPython]]) { f(); await until(() => $("#modalRoot").children.length, 4000, name); must(modalText().length > 20, name); $("#modalRoot").innerHTML = ""; await sleep(60); }
-    $("#bkProgram").click(); await until(() => !$("#menu").hidden); for (const t of ["Missions", "Earlier versions", "Deleted programs", "Save as a file", "Open a file"]) must($("#menu").textContent.includes(t), "menu: " + t); hideMenu();
+    $("#bkProgram").click(); await until(() => !$("#menu").hidden); for (const t of ["Rename", "Earlier versions", "Save as a file", "Move to the bin"]) must($("#menu").textContent.includes(t), "menu: " + t); hideMenu();
+    await showScreen("home"); $("#hmMore").click(); for (const t of ["Bin", "Open a file"]) must($("#menu").textContent.includes(t), "Home menu: " + t); hideMenu(); showScreen("help"); must($("#helpPage").textContent.includes("Missions"), "Missions are under Help"); await enterBlocks();
     """
 
 
@@ -198,12 +207,14 @@ def main():
     env = {**os.environ, "HOME": home, "XDG_CONFIG_HOME": home + "/.config", "STUDIO_TOKEN": "uitest", "STUDIO_NO_SCAN": "1"}
     srv = subprocess.Popen([sys.executable, ROOT + "/server.py", "--port", str(port), "--no-browser"], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=home)
-    url, bad, errors = f"http://127.0.0.1:{port}/?token=uitest", 0, []
+    url, bad, errors, asked = f"http://127.0.0.1:{port}/?token=uitest", 0, [], []
     app = QApplication(sys.argv[:1])
 
     class Page(QWebEnginePage):
         def javaScriptConsoleMessage(self, level, message, line, source):
-            if "rror" in str(level) or "Uncaught" in message:
+            if message.startswith("@qt "):
+                return asked.append(json.loads(message[4:]))
+            if "rror" in str(level) or "arning" in str(level) or "Uncaught" in message:
                 errors.append(f"{message} ({source.rsplit('/', 1)[-1]}:{line})")
 
     view, profile = QWebEngineView(), QWebEngineProfile()
@@ -211,6 +222,23 @@ def main():
     view.setPage(page)
     view.resize(1400, 900)
     view.show()
+
+    def in_the_window(what, *a):
+        """What a person does with the window, the keyboard and the mouse. The page asks for it with qt()."""
+        to = view.focusProxy() or view
+        if what == "size":
+            view.resize(*a)
+        elif what == "key":
+            view.activateWindow()
+            to.setFocus()
+            for t in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                app.sendEvent(to, QKeyEvent(t, getattr(Qt.Key, "Key_" + a[0]), Qt.KeyboardModifier.ShiftModifier if a[1:] and a[1] else Qt.KeyboardModifier.NoModifier))
+        elif what == "mouse":
+            kind, p = a[0], QPointF(*a[1:])
+            t = {"press": QEvent.Type.MouseButtonPress, "move": QEvent.Type.MouseMove, "release": QEvent.Type.MouseButtonRelease}[kind]
+            left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+            app.sendEvent(to, QMouseEvent(t, p, to.mapToGlobal(p), none if kind == "move" else left, none if kind == "release" else left, Qt.KeyboardModifier.NoModifier))
+        page.runJavaScript("window.__qtDone = (window.__qtDone || 0) + 1; 0")
 
     def js(code, limit=45):
         """Runs an async function body in the page and waits for it."""
@@ -221,6 +249,8 @@ def main():
             t = time.monotonic() + 0.05
             while time.monotonic() < t:
                 app.processEvents()
+                while asked:
+                    in_the_window(*asked.pop(0))
                 time.sleep(0.005)
             if box and box[-1] not in (None, "", "null"):
                 r = json.loads(box[-1])
@@ -238,7 +268,7 @@ def main():
             app.processEvents()
             time.sleep(0.01)
         js("const t = Date.now(); while (typeof enterBlocks !== 'function' || typeof robotWizard !== 'function') { if (Date.now() - t > 8000) throw new Error('scripts missing'); await new Promise((r) => setTimeout(r, 50)); }")
-        js(helpers + "document.getElementById('btnPractice').click(); await until(() => BK.ws && BK.name); await sleep(700); document.getElementById('modalRoot').innerHTML = '';")
+        js(helpers + "await until(() => S.ready && screenNow()); window.atStart = [screenNow(), document.getElementById('home').innerText, BK.mode]; await enterBlocks(); setMode('practice', true); await until(() => BK.ws && BK.name); await sleep(700); document.getElementById('modalRoot').innerHTML = '';")
 
     try:
         for _ in range(100):

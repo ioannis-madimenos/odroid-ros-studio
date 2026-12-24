@@ -14,7 +14,6 @@ const joinPath = (a, b) => a.replace(/\/+$/, "") + "/" + b;
 const dirname = (p) => p.replace(/\/[^/]*$/, "") || "/";
 const basename = (p) => p.split("/").pop();
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "");
-const fmtBytes = (n) => { if (!n && n !== 0) return "—"; const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i >= 2 ? n.toFixed(1) : Math.round(n)) + " " + u[i]; };
 const fmtDur = (s) => { s = Math.max(0, Math.round(s)); if (s < 60) return s + "s"; if (s < 3600) return Math.floor(s / 60) + "m " + (s % 60) + "s"; const h = Math.floor(s / 3600); if (h < 48) return h + "h " + Math.floor((s % 3600) / 60) + "m"; return Math.floor(h / 24) + " days"; };
 const ago = (t) => fmtDur(Date.now() / 1000 - t) + " ago";
 const store = {
@@ -94,10 +93,30 @@ const ICONS = {
   school: '<path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/><path d="M22 10v6"/>',
   bulb: '<path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2Z"/>',
   lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  home: '<path d="M3 11.2 12 3.6l9 7.6"/><path d="M5.5 9.5V19a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9.5"/><path d="M10 20.500v-5.500h4v5.500"/>',
+  blocks: '<rect x="3.5" y="4" width="13" height="6.6" rx="2"/><rect x="7.500" y="13.400" width="13" height="6.600" rx="2"/><path d="M7.500 10.600v2.800"/>',
+  robot: '<rect x="4" y="8" width="16" height="11.5" rx="3.5"/><path d="M12 8V4.6"/><circle cx="12" cy="3.600" r="1"/><circle cx="9" cy="13.200" r="1.100" fill="currentColor"/><circle cx="15" cy="13.200" r="1.100" fill="currentColor"/><path d="M1.800 12.500v3M22.200 12.500v3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.500a5.500 5.500 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.500a5.500 5.500 0 0 0 0 11H13"/>',
+  flag: '<path d="M5 21V4M5 4.500c4.500-2.500 8 2 13.500 0v9.500c-5.500 2-9-2.500-13.500 0"/>',
+  loop: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  move: '<path d="M12 3v18M3 12h18"/><path d="m9 6 3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+  sound: '<path d="M11 5 6.500 9H3v6h3.500L11 19Z"/><path d="M15.500 8.500a5 5 0 0 1 0 7M18.500 5.500a9 9 0 0 1 0 13"/>',
+  star: '<path d="m12 3 2.700 5.700 6.300.9-4.500 4.400 1 6.200L12 17.300 6.500 20.200l1-6.200L3 9.600l6.300-.9Z"/>',
+  ruler: '<path d="M4 12h16M4 12l3.500-3.500M4 12l3.500 3.500M20 12l-3.500-3.500M20 12l-3.500 3.500"/><path d="M2 5v14M22 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
+  screen: '<rect x="3" y="4" width="18" height="12.500" rx="2"/><path d="M8.500 20.500h7M12 16.500v4"/>',
+  wheel: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>',
+  enter: '<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+  pin: '<path d="M4 9h16v6H4Z"/><path d="M8 9V4M12 9V4M16 9V4M8 15v5M12 15v5M16 15v5"/>',
+  math: '<path d="M4 7h7M7.500 3.500v7M14 7h6M4.800 14.800l5.200 5.200M10 14.800 4.800 20M14 15.700h6M14 19.200h6"/>',
+  box: '<path d="M3.500 8.500h17V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z"/><path d="M3.500 8.500 6 4h12l2.500 4.500M9.500 12.500h5"/>',
+  keyb: '<rect x="2" y="6" width="20" height="12" rx="2.500"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7.500 14h9"/>',
 };
 function icon(name, extra = "") {
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${ICONS[name] || ICONS.file}</svg>`;
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${ICONS[name] || ICONS.file}</svg>`;
 }
+const spin = (words, cls = "") => `<span class="spinner ${cls}"></span><span>${esc(words)}</span>`;
 function hydrateIcons(root = document) {
   $$("i[data-icon]", root).forEach((el) => { if (!el.firstChild) el.innerHTML = icon(el.dataset.icon); });
 }
@@ -147,7 +166,7 @@ const S = {
   rosKind: "nodes", ros: {}, rosSel: null, stats: null, password: null, lastConnect: null,
   ui: { fontSize: 13, autoSave: true, wordWrap: false, minimap: false }, view: "files", panel: "terminal",
   fileIndex: null, scanHosts: new Map(), grepCase: false,
-  hintsByJob: new Map(), changedPkgs: new Set(), exitWaiters: new Map(), guideOpen: false,
+  hintsByJob: new Map(), changedPkgs: new Set(), exitWaiters: new Map(), guideOpen: false, link: null, retrying: false,
 };
 const GUIDE = "guide:";
 const emit = (name, detail) => document.dispatchEvent(new CustomEvent("studio:" + name, { detail }));
@@ -170,16 +189,16 @@ const sendEv = (m) => { if (evWs && evWs.readyState === 1) evWs.send(JSON.string
 function toast(title, msg = "", opts = {}) {
   const type = opts.type || "info";
   const el = document.createElement("div");
-  el.className = "toast " + type;
+  el.className = "toast " + type; if (type === "error") el.setAttribute("role", "alert");
   const ico = { info: "info", success: "checkCircle", error: "alert", warn: "warn" }[type];
-  el.innerHTML = `${ic(ico, "ti")}<div class="tb"><b></b><div></div><div class="tacts"></div></div><span class="tx">${icon("x")}</span>`;
+  el.innerHTML = `${ic(ico, "ti")}<div class="tb"><b></b><div></div><div class="tacts"></div></div><button class="icon-btn tx" aria-label="Close">${icon("x")}</button>`;
   $(".tb b", el).textContent = title;
   $(".tb div", el).textContent = msg;
   if (!msg) $(".tb div", el).remove();
   const acts = $(".tacts", el);
-  (opts.actions || []).forEach((a, i) => {
+  (opts.actions || []).forEach((a) => {
     const b = document.createElement("button");
-    b.className = "btn sm" + (i === 0 ? " primary" : ""); b.textContent = a.label;
+    b.className = "btn sm"; b.textContent = a.label;
     b.onclick = () => { close(); S.userAsked = true; try { a.run(); } finally { S.userAsked = false; } }; acts.appendChild(b);
   });
   if (!acts.children.length) acts.remove();
@@ -193,48 +212,92 @@ function toast(title, msg = "", opts = {}) {
 }
 const toastErr = (e, title = "Something went wrong") => toast(title, e.message || String(e), { type: "error" });
 
-function showMenu(x, y, items) {
-  const m = $("#menu"); m.innerHTML = "";
-  for (const it of items) {
-    if (!it) continue;
-    if (it === "-") { m.insertAdjacentHTML("beforeend", '<div class="sep"></div>'); continue; }
-    if (it.header) { const h = document.createElement("div"); h.className = "mh"; h.textContent = it.header; m.appendChild(h); continue; }
-    const d = document.createElement("div");
-    d.className = "mi" + (it.danger ? " danger" : "");
-    d.innerHTML = `${it.icon ? `<i>${icon(it.icon)}</i>` : '<i></i>'}<span></span>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ""}`;
-    $("span", d).textContent = it.label;
-    d.onclick = (e) => { e.stopPropagation(); hideMenu(); it.action(); };
-    m.appendChild(d);
-  }
-  m.hidden = false;
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 8)) + "px";
-  m.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 8)) + "px";
+/* One menu for the whole app: #menu, rows .mi.
+   items: {label, action, icon | pic (svg), sub (second line), kbd, act (blue word on the right), danger, disabled,
+           on (true or false: a switch, the menu stays open), checked (tick), first (marked when it opens), keep (stays open after a click)}
+          | {el: element} | {header} | "-" | anything false
+   opts: {title, big, label (for screen readers), again (draws the menu anew: menuAgain())} */
+const MENU = { btn: null, before: null, again: null, open: false };
+function menuRow(it) {
+  const b = document.createElement("button"), sw = typeof it.on === "boolean"; b.type = "button"; b.className = `mi${it.danger ? " danger" : ""}${it.sub ? " two" : ""}`; b.disabled = !!it.disabled;
+  b.setAttribute("role", sw ? "menuitemcheckbox" : "checked" in it ? "menuitemradio" : "menuitem"); if (sw || "checked" in it) b.setAttribute("aria-checked", String(!!(sw ? it.on : it.checked))); if (it.title) b.title = it.title;
+  const words = esc(String(it.label).replace(/\s*…$/, ""));
+  b.innerHTML = `${it.pic || ic(it.icon || "chev")}<span class="grow">${it.sub ? `<b>${words}</b><small>${esc(it.sub)}</small>` : words}</span>${it.act ? `<span class="act">${esc(it.act)}</span>` : ""}${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ""}${sw ? '<span class="sw"></span>' : it.checked ? ic("check", "ic end") : ""}`;
+  b.onclick = async (e) => {
+    e.stopPropagation();
+    if (sw) { const want = b.getAttribute("aria-checked") !== "true"; b.setAttribute("aria-checked", String(want)); let r = false; try { r = await it.action(want); } catch (x) { toastErr(x); } if (typeof r === "boolean") b.setAttribute("aria-checked", String(r)); return; }
+    if (!it.keep) hideMenu(true); it.action(e);
+  };
+  return b;
 }
-function hideMenu() { $("#menu").hidden = true; }
-function menuFor(btn, items) { const r = btn.getBoundingClientRect(); showMenu(r.left, r.bottom + 6, items); }
-window.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu")) hideMenu(); });
-window.addEventListener("blur", hideMenu);
+function showMenu(x, y, items, { title = "", big = false, label = "", again = null, btn = null, byKey = false } = {}) {
+  const m = $("#menu"), anew = MENU.open && MENU.btn === btn && btn; if (!anew) { hideMenu(); MENU.before = document.activeElement; }
+  m.innerHTML = ""; m.className = "menu" + (big ? " big" : ""); m.tabIndex = -1; m.setAttribute("aria-label", label || title || btn?.getAttribute("aria-label") || "Menu");
+  if (title) m.insertAdjacentHTML("beforeend", `<div class="mh">${esc(title)}</div>`);
+  const list = []; for (const it of items) if (it && (it !== "-" || (list.length && list[list.length - 1] !== "-"))) list.push(it); if (list[list.length - 1] === "-") list.pop();      // no line at the ends, no double line
+  for (const it of list) {
+    if (it === "-") m.insertAdjacentHTML("beforeend", '<div class="sep" role="separator"></div>');
+    else if (it.header) m.insertAdjacentHTML("beforeend", `<div class="mh">${esc(it.header)}</div>`);
+    else m.append(it.el || menuRow(it));
+  }
+  Object.assign(MENU, { btn, again, open: true }); m.hidden = false; if (btn) { btn.setAttribute("aria-expanded", "true"); btn.classList.add("on"); }
+  const r = m.getBoundingClientRect(), at = btn?.getBoundingClientRect();
+  if (at) { x = at.left + at.width / 2 > innerWidth / 2 ? at.right - r.width : at.left; y = at.bottom + 6 + r.height > innerHeight - 8 && at.top > r.height + 14 ? at.top - 6 - r.height : at.bottom + 6; }
+  m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px"; m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+  const first = list.findIndex((it) => it.first), rows = menuRows(), input = $("input", m);
+  (input || (first >= 0 ? rows[list.slice(0, first).filter((it) => it !== "-" && !it.header && !it.disabled).length] : byKey ? rows[0] : m) || m).focus({ preventScroll: true });
+}
+const menuRows = () => $$(".mi:not(:disabled)", $("#menu"));
+/** back: the focus returns to where it was before the menu. */
+function hideMenu(back = false) {
+  if (!MENU.open) return; const { btn, before } = MENU, had = $("#menu").contains(document.activeElement); Object.assign(MENU, { btn: null, before: null, again: null, open: false });
+  $("#menu").hidden = true; if (btn) { btn.setAttribute("aria-expanded", "false"); btn.classList.remove("on"); }
+  if (back === true && had) (btn?.isConnected ? btn : before?.isConnected ? before : null)?.focus({ preventScroll: true });
+}
+/** Opens a menu under its button; a second click closes it. */
+function menuFor(btn, items, opts = {}) {
+  if (MENU.open && MENU.btn === btn && !opts.anew) return hideMenu(true);
+  btn.setAttribute("aria-haspopup", "menu"); showMenu(0, 0, items, { ...opts, btn, byKey: opts.byKey ?? (window.event?.type === "click" && window.event.detail === 0) });
+}
+const menuAgain = () => { if (MENU.open && MENU.again) redraw($("#menu"), MENU.again); };      // a typed password stays
+/** Keys of the open menu, called by the key handler in shell.js. Returns true when the key was for the menu. */
+function menuKey(e) {
+  if (!MENU.open || e.ctrlKey || e.metaKey || e.altKey) return false;
+  const rows = menuRows(), i = rows.indexOf(document.activeElement), typing = e.target.tagName === "INPUT", n = rows.length;
+  if (e.key === "Tab" && e.target.closest(".ask")) { const all = $$("input, button", e.target.closest(".ask")); if (all[all.indexOf(e.target) + (e.shiftKey ? -1 : 1)]) return false; }      // from the password to its buttons
+  if (e.key === "Escape" || e.key === "Tab") { hideMenu(true); return true; }
+  if (!$("#menu").contains(document.activeElement) || !n) return false;
+  const to = { ArrowDown: (i + 1) % n, ArrowUp: (i < 0 ? n : i + n) - 1, Home: 0, End: n - 1 }[e.key];
+  if (to !== undefined && !(typing && ["Home", "End"].includes(e.key))) { rows[to % n].focus(); return true; }
+  if (typing || e.key.length !== 1 || e.key === " ") return false;
+  const hit = [...rows.slice(i + 1), ...rows.slice(0, i + 1)].find((b) => $(".grow", b).textContent.trim().toLowerCase().startsWith(e.key.toLowerCase())); hit?.focus(); return !!hit;
+}
+window.addEventListener("mousedown", (e) => { if (!e.target.closest("#menu") && !MENU.btn?.contains(e.target)) hideMenu(); });
+window.addEventListener("blur", () => hideMenu());
 
+let modalNo = 0;
 /** Generic modal. Resolves with the clicked action's value (or null when dismissed). */
 function modal({ icon: iconName = "info", iconClass = "", title, subtitle = "", body = "", wide = false, actions = [{ label: "OK", primary: true, value: true }], onOpen, dismissable = true }) {
   return new Promise((resolve) => {
-    const back = document.createElement("div");
+    const back = document.createElement("div"), before = document.activeElement, id = "dlg" + ++modalNo;
     back.className = "modal-back";
-    back.innerHTML = `<div class="modal ${wide ? "wide" : ""}" role="dialog"><div class="modal-head"><div class="mi ${iconClass}">${icon(iconName)}</div><div><h3></h3>${subtitle ? "<p></p>" : ""}</div></div>
+    back.innerHTML = `<div class="modal ${wide ? "wide" : ""} ${wide === "more" ? "more" : ""}" role="dialog" aria-modal="true" aria-labelledby="${id}"><div class="modal-head"><div class="mico ${iconClass}">${icon(iconName)}</div><div><h3></h3>${subtitle ? "<p></p>" : ""}</div></div>
       <div class="modal-body"></div><div class="modal-foot"></div></div>`;
-    $("h3", back).textContent = title;
+    $("h3", back).textContent = title; $("h3", back).id = id;
     if (subtitle) $("p", back).textContent = subtitle;
     const bodyEl = $(".modal-body", back);
     if (typeof body === "string") bodyEl.innerHTML = body; else if (body) bodyEl.appendChild(body);
     if (!bodyEl.innerHTML.trim()) bodyEl.style.display = "none";
     const foot = $(".modal-foot", back);
     let done = false;
-    const finish = (v) => { if (done) return; done = true; back.remove(); document.removeEventListener("keydown", onKey, true); resolve(v); };
+    const finish = (v) => {
+      if (done) return; done = true; const had = back.contains(document.activeElement) || document.activeElement === document.body; back.remove(); document.removeEventListener("keydown", onKey, true);
+      if (had && before?.isConnected) before.focus({ preventScroll: true }); resolve(v);
+    };
     const ctl = { close: finish, el: back, body: bodyEl, buttons: [], setError(msg) { let e = $(".err", bodyEl); if (!e) { e = document.createElement("div"); e.className = "err"; bodyEl.appendChild(e); } e.textContent = msg || ""; bodyEl.style.display = ""; } };
     actions.forEach((a) => {
       const b = document.createElement("button");
-      b.className = "btn" + (a.primary ? " primary" : "") + (a.danger ? " danger" : "") + (a.left ? " left" : "") + (a.ghost ? " ghost" : "");
+      b.className = "btn" + (a.primary && !a.danger ? " primary" : "") + (a.danger ? " danger" : "") + (a.left ? " left" : "") + (a.ghost ? " ghost" : "");
       b.innerHTML = (a.icon ? `<i>${icon(a.icon)}</i>` : "") + `<span>${esc(a.label)}</span>`;
       b.onclick = async () => {
         if (a.run) {
@@ -247,6 +310,12 @@ function modal({ icon: iconName = "info", iconClass = "", title, subtitle = "", 
       a.el = b; ctl.buttons.push(b); foot.appendChild(b);
     });
     const onKey = (e) => {
+      if (!back.isConnected) return document.removeEventListener("keydown", onKey, true);
+      if (back !== $("#modalRoot").lastElementChild) return;      // only the dialog on top listens
+      if (e.key === "Tab") {      // stays inside the dialog
+        const all = $$("button, input, select, textarea, summary, a[href], [tabindex]", back).filter((x) => !x.disabled && x.tabIndex >= 0 && x.getClientRects().length), i = all.indexOf(document.activeElement);
+        if (all.length && (i < 0 || i === (e.shiftKey ? 0 : all.length - 1))) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
+      }
       if (e.key === "Escape" && dismissable) { e.preventDefault(); e.stopPropagation(); finish(null); }
       if (e.key === "Enter" && !e.shiftKey && e.target.tagName !== "TEXTAREA" && back.contains(e.target) && !["BUTTON", "SUMMARY"].includes(e.target.tagName)) {
         const p = actions.find((a) => a.primary); if (p) { e.preventDefault(); p.el.click(); }
@@ -274,7 +343,7 @@ function formModal({ title, subtitle, icon: iconName = "edit", fields, submitLab
       wrap.className = "check"; wrap.innerHTML = `<input type="checkbox" name="${f.key}" ${f.value ? "checked" : ""}><span></span>`;
       $("span", wrap).textContent = f.label; form.appendChild(wrap); continue;
     }
-    wrap.className = "field";
+    wrap.className = "fld";
     wrap.innerHTML = `<span></span>`;
     $("span", wrap).innerHTML = esc(f.label) + (f.optional ? " <em>(optional)</em>" : "");
     let input;
@@ -325,42 +394,42 @@ function highlight(s, idx) {
   return out;
 }
 
-/** Quick pick (palette). getItems(query) -> [{label, detail, icon, iconColor, group, kbd, run(ev)}] */
-function quickPick({ placeholder, getItems, initial = "", foot = "" }) {
-  const back = document.createElement("div");
+/** Quick pick: a list to choose from with a search field. getItems(query) -> [{label, detail, icon, iconColor, tile (html instead of the icon), el (a picture above the rows, not a choice), group, act, kbd, run({shift, ctrl})}] */
+function quickPick({ placeholder, getItems, initial = "", foot = "", empty = "Nothing found", label = "Search" }) {
+  const back = document.createElement("div"), before = document.activeElement;
   back.className = "modal-back qp-back";
-  back.innerHTML = `<div class="qp"><div class="qp-in">${ic("search")}<input></div><div class="qp-list"></div>${foot ? `<div class="qp-foot">${foot}</div>` : ""}</div>`;
+  back.innerHTML = `<div class="qp" role="dialog" aria-modal="true" aria-label="${esc(label)}"><label class="qp-in">${ic("search")}<input role="combobox" aria-expanded="true" aria-controls="qpList" autocomplete="off" spellcheck="false"><kbd>Esc</kbd></label><div class="qp-list" id="qpList" role="listbox"></div>${foot ? `<div class="qp-foot">${foot}</div>` : ""}</div>`;
   const input = $("input", back), list = $(".qp-list", back);
-  input.placeholder = placeholder; input.value = initial;
+  input.placeholder = placeholder; input.setAttribute("aria-label", placeholder); input.value = initial;
   let items = [], sel = 0, token = 0;
-  const close = () => { back.remove(); };
+  const close = (stay) => { back.remove(); if (!stay && before?.isConnected) before.focus({ preventScroll: true }); };
+  const mark = () => { $$(".qp-item", list).forEach((x) => { const on = +x.dataset.i === sel; x.classList.toggle("on", on); x.setAttribute("aria-selected", String(on)); if (on) x.scrollIntoView({ block: "nearest" }); }); input.setAttribute("aria-activedescendant", items[sel] ? "qp" + sel : ""); };
   const render = () => {
-    list.innerHTML = "";
-    if (!items.length) { list.innerHTML = '<div class="qp-empty">Nothing found</div>'; return; }
-    let group = null;
+    list.innerHTML = items.length ? "" : `<div class="qp-empty">${esc(empty)}</div>`; let group = null;
     items.forEach((it, i) => {
       if (it.group && it.group !== group) { group = it.group; const g = document.createElement("div"); g.className = "qp-group"; g.textContent = group; list.appendChild(g); }
-      const d = document.createElement("div");
-      d.className = "qp-item" + (i === sel ? " on" : "");
-      d.innerHTML = `${ic(it.icon || "file", "ic", it.iconColor ? `color:${it.iconColor}` : "")}<div class="t"><b>${highlight(it.label, it._idx)}</b>${it.detail ? `<span>${esc(it.detail)}</span>` : ""}</div>${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ""}`;
-      d.onmousemove = () => { if (sel !== i) { sel = i; $$(".qp-item", list).forEach((x, j) => x.classList.toggle("on", j === i)); } };
+      if (it.el) return list.appendChild(it.el);
+      const d = document.createElement("div"); d.className = "mi qp-item"; d.id = "qp" + i; d.dataset.i = i; d.setAttribute("role", "option");
+      d.innerHTML = `${it.tile || ic(it.icon || "file", "ic", it.iconColor ? `color:${it.iconColor}` : "")}<div class="t"><b>${highlight(it.label, it._idx)}</b>${it.detail ? `<span>${esc(it.detail)}</span>` : ""}</div>${it.act ? `<small>${esc(it.act)}</small>` : ""}${it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ""}${ic("enter", "ic go")}`;
+      d.onmousemove = () => { if (sel !== i) { sel = i; mark(); } };
       d.onclick = (e) => pick(i, e);
       list.appendChild(d);
     });
-    $(".qp-item.on", list)?.scrollIntoView({ block: "nearest" });
+    mark();
   };
+  const move = (by) => { let i = sel + by; while (items[i]?.el) i += by; if (items[i]) { sel = i; mark(); } };
   const update = async () => {
-    const my = ++token, q = input.value;
-    let res = await getItems(q);
+    const my = ++token, res = await getItems(input.value);
     if (my !== token) return;
-    items = res; sel = 0; render();
+    items = res; sel = items.findIndex((x) => !x.el); if (items[sel]?.guess) sel = -1; render();      // guess: only a guess, so Enter does not take it at once
   };
-  const pick = (i, e) => { const it = items[i]; if (!it) return; close(); it.run({ shift: e && e.shiftKey, ctrl: e && (e.ctrlKey || e.metaKey) }); };
+  const pick = (i, e) => { const it = items[i]; if (!it || it.el) return; close(); it.run({ shift: e && e.shiftKey, ctrl: e && (e.ctrlKey || e.metaKey) }); };
   input.addEventListener("input", update);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); render(); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(0, sel - 1); render(); }
-    else if (e.key === "Enter") { e.preventDefault(); pick(sel, e); }
+  back.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); move(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+    else if (e.key === "Enter") { e.preventDefault(); if (sel < 0) move(1); else pick(sel, e); }
+    else if (e.key === "Tab") { e.preventDefault(); input.focus(); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
   });
   back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
@@ -377,100 +446,44 @@ function rankItems(all, q, key = (x) => x.label) {
 }
 
 /* =====================================================================
-   HOME SCREEN
+   Robots: the saved ones, and the connection
    ===================================================================== */
-function showScreen(name) {
-  $("#home").hidden = name !== "home";
-  $("#ide").hidden = name !== "ide";
-  $("#blocks").hidden = name !== "blocks";
-}
-
-function renderBoards() {
-  const list = $("#boardList"); list.innerHTML = "";
-  const boards = [...S.cfg.boards].sort((a, b) => (b.id === S.cfg.last) - (a.id === S.cfg.last));
-  $("#boardsHint").textContent = boards.length ? "Click a board to connect" : "";
-  if (!boards.length) {
-    list.innerHTML = `<div class="empty-state"><i>${icon("board")}</i><b>No boards yet</b>Find your ODROID on the network, or add it manually. It will show up here next time.</div>`;
-    return;
-  }
-  for (const b of boards) {
-    const card = document.createElement("div");
-    card.className = "board-card";
-    card.innerHTML = `<div class="avatar">${icon("cpu")}</div>
-      <div class="meta"><b></b><span class="addr mono"></span>
-        <div class="tags"></div>
-        <div class="pw"><input type="password" placeholder="Password for this board"><button class="btn primary sm go">Connect</button></div>
-        <div class="err"></div></div>
-      <button class="icon-btn more" title="More">${icon("more")}</button>`;
-    $("b", card).textContent = b.name || b.host;
-    $(".addr", card).textContent = `${b.user}@${b.host}${+b.port !== 22 ? ":" + b.port : ""}`;
-    const tags = $(".tags", card);
-    if (b.key_auth) tags.insertAdjacentHTML("beforeend", `<span class="tag odroid">${ic("key", "ic", "width:11px;height:11px;margin-right:4px")}passwordless</span>`);
-    if (b.ros_setup) { const m = b.ros_setup.match(/\/opt\/ros\/([^/]+)\//); if (m) tags.insertAdjacentHTML("beforeend", `<span class="tag">ROS 2 ${esc(m[1])}</span>`); }
-    if (b.id === S.cfg.last) tags.insertAdjacentHTML("beforeend", `<span class="tag">last used</span>`);
-    const pw = $(".pw input", card), err = $(".err", card);
-    const go = async () => {
-      err.textContent = "";
-      const btn = $(".go", card); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
-      try {
-        const r = await connectFlow({ id: b.id }, pw.value || null);
-        if (r === "need_password") { card.classList.add("ask"); pw.focus(); err.textContent = pw.value ? "" : ""; }
-      } catch (e) { card.classList.add("ask"); err.textContent = e.message; pw.select(); }
-      finally { btn.disabled = false; btn.textContent = "Connect"; }
-    };
-    $(".go", card).onclick = (e) => { e.stopPropagation(); go(); };
-    pw.onclick = (e) => e.stopPropagation();
-    pw.onkeydown = (e) => { if (e.key === "Enter") go(); };
-    card.onclick = () => {
-      if (b.key_auth || card.classList.contains("ask")) { if (!card.classList.contains("ask")) { card.classList.add("ask"); } go(); }
-      else { card.classList.add("ask"); pw.focus(); }
-    };
-    $(".more", card).onclick = (e) => {
-      e.stopPropagation();
-      menuFor(e.currentTarget, [
-        { label: "Connect", icon: "plug", action: () => { card.classList.add("ask"); go(); } },
-        { label: "Edit…", icon: "edit", action: () => editBoard(b) },
-        "-",
-        { label: "Remove from list", icon: "trash", danger: true, action: async () => {
-          if (!(await confirmModal("Remove board?", `"${b.name || b.host}" will be removed from your list. Nothing on the board is changed.`, { okLabel: "Remove", danger: true }))) return;
-          await api("/api/boards/" + b.id, { method: "DELETE" }); await loadConfig(); renderBoards();
-        } },
-      ]);
-    };
-    list.appendChild(card);
-  }
-}
-
 async function editBoard(b) {
   const v = await formModal({
-    title: "Edit board", icon: "edit", submitLabel: "Save",
+    title: "Change address or user", icon: "edit", submitLabel: "Save",
     fields: [
-      { key: "name", label: "Nickname", value: b.name },
+      { key: "name", label: "What is it called?", value: b.name },
       { type: "html", html: '<div class="grid2" id="eb2"></div>' },
-      { key: "user", label: "User", value: b.user },
-      { key: "ws", label: "Workspace folder on the board", value: b.ws, mono: true },
+      { key: "user", label: "User name on the robot", value: b.user },
+      { key: "ws", label: "Workspace folder on the robot", value: b.ws, mono: true },
     ],
     extra: (form) => {
       const g = $("#eb2", form);
-      g.innerHTML = `<label class="field"><span>Host / IP</span><input name="host"></label><label class="field"><span>Port</span><input name="port"></label>`;
+      g.innerHTML = `<label class="fld"><span>Name or address</span><input name="host"></label><label class="fld"><span>SSH port</span><input name="port"></label>`;
       $("[name=host]", g).value = b.host; $("[name=port]", g).value = b.port;
     },
     onSubmit: async (vals) => { await post("/api/boards", Object.assign({}, b, vals)); },
   });
-  if (v) { await loadConfig(); renderBoards(); }
+  if (v) { await loadConfig(); if (S.board?.id === b.id) S.board = S.cfg.boards.find((x) => x.id === b.id) || S.board; updateChip(); }
 }
 
 async function loadConfig() {
   S.cfg = await api("/api/config");
-  Object.assign(S.ui, S.cfg.ui || {});
+  Object.assign(S.ui, S.cfg.ui || {}); applyLook();
 }
 
-/** Connect, handling host-key trust and password prompts. Returns "ok" or "need_password". */
-async function connectFlow(params, password, { trust = false, quiet = false } = {}) {
-  const body = Object.assign({}, params, { password: password || null, trust });
+let linking = 0, linked = 0;      // attempts under way; how often one has succeeded
+/** Connect, handling host-key trust and password prompts. Returns "ok", "need_password", or "cancelled" when wanted() is no longer true. */
+async function connectFlow(params, password, { trust = false, quiet = false, wanted = () => true } = {}) {
+  const body = Object.assign({}, params, { password: password || null, trust }), before = linked;
   try {
-    const r = await post("/api/connect", body);
-    S.password = password || null; S.lastConnect = params;
+    let r; linking++; try { r = await post("/api/connect", body); } finally { linking--; }
+    if (!wanted()) {      // the user has changed their mind. A newer attempt replaces this connection by itself
+      if (linking || (linked !== before && S.connected)) return "cancelled";      // or another attempt has succeeded meanwhile: that one is wanted
+      S.userDisconnect = true; setTimeout(() => { S.userDisconnect = false; }, 1500); S.connected = false; S.board = null;
+      await post("/api/disconnect").catch(() => {}); return "cancelled";
+    }
+    S.password = password || null; S.lastConnect = params; linked++;
     await onConnected(r, !!password);
     return "ok";
   } catch (e) {
@@ -478,25 +491,25 @@ async function connectFlow(params, password, { trust = false, quiet = false } = 
     if (quiet && (d.need_trust || d.host_key_changed)) throw e;
     if (d.need_trust) {
       const ok = await modal({
-        icon: "lock", title: "Is this your own board, on your own network?", subtitle: "First time connecting to this board",
-        body: `<p>If yes, connect. The app remembers this board and warns you if another device ever pretends to be it.</p>
+        icon: "lock", title: "Is this your own robot, on your own network?", subtitle: "The first time with this robot",
+        body: `<p>If yes, connect. The app remembers this robot and warns you if another device ever pretends to be it.</p>
                <details><summary class="muted small" style="cursor:pointer">Details</summary><div class="fp">${esc(d.algorithm)}<br>${esc(d.fingerprint)}</div>
-               <p class="muted small">This is the board's fingerprint. To compare it, run this on the board: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p></details>`,
+               <p class="muted small">This is the robot's fingerprint. To compare it, run this on the robot: <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p></details>`,
         actions: [{ label: "Cancel", value: false }, { label: "Yes, connect", icon: "check", primary: true, value: true }],
       });
       if (!ok) throw new Error("Connection cancelled.");
-      return connectFlow(params, password, { trust: true });
+      return connectFlow(params, password, { trust: true, wanted });
     }
     if (d.host_key_changed) {
       const host = params.host || (S.cfg.boards.find((b) => b.id === params.id) || {}).host;
       const port = params.port || (S.cfg.boards.find((b) => b.id === params.id) || {}).port || 22;
       const ok = await modal({
-        icon: "warn", iconClass: "danger", title: "The board's identity changed", body: `<p>${esc(e.message)}</p><p class="muted">If you just re-flashed the board, choose <b>Forget old identity</b> and then confirm the new one.</p>`,
+        icon: "warn", iconClass: "danger", title: "The robot's identity changed", body: `<p>${esc(e.message)}</p><p class="muted">If you just installed its system again, choose <b>Forget old identity</b> and then confirm the new one.</p>`,
         actions: [{ label: "Cancel", value: false }, { label: "Forget old identity", danger: true, value: true }],
       });
       if (!ok) throw new Error("Connection cancelled.");
       await post("/api/forget_host", { host, port });
-      return connectFlow(params, password);
+      return connectFlow(params, password, { wanted });
     }
     if (d.need_password && !password) return "need_password";
     throw e;
@@ -504,80 +517,15 @@ async function connectFlow(params, password, { trust = false, quiet = false } = 
 }
 
 async function onConnected(status, usedPassword) {
+  S.userDisconnect = false;      // from now on a lost connection is a lost one
   applyStatus(status);
   await loadConfig();
   enterIDE();
-  toast(`Connected to ${S.board?.name || S.info.host}`, S.info.model || "", { type: "success" });
   if (usedPassword && !S.info.key_auth) {
     setTimeout(() => toast("Skip the password next time?", "Set up passwordless (SSH key) login with one click.", {
       actions: [{ label: "Set it up", run: setupKey }, { label: "Not now", run: () => {} }], timeout: 15000,
     }), 1500);
   }
-}
-
-function initHome() {
-  $$("#homeSeg button").forEach((b) => b.onclick = () => {
-    $$("#homeSeg button").forEach((x) => x.classList.toggle("on", x === b));
-    $("#tab-scan").hidden = b.dataset.tab !== "scan"; $("#tab-manual").hidden = b.dataset.tab !== "manual";
-    if (b.dataset.tab === "manual") $("#manualForm [name=host]").focus();
-  });
-  $("#manualForm").onsubmit = async (e) => {
-    e.preventDefault();
-    const f = e.target, btn = $("button[type=submit]", f);
-    const vals = Object.fromEntries(new FormData(f).entries());
-    const params = { host: vals.host.trim(), port: vals.port || 22, user: vals.user.trim(), name: vals.name.trim() };
-    $(".err", f)?.remove();
-    btn.disabled = true; const old = btn.innerHTML; btn.innerHTML = '<span class="spinner"></span>Connecting…';
-    try {
-      const r = await connectFlow(params, vals.password || null);
-      if (r === "need_password") { showFormErr(f, "This board needs a password."); $("[name=password]", f).focus(); }
-      else f.reset();
-    } catch (err) { showFormErr(f, err.message); }
-    finally { btn.disabled = false; btn.innerHTML = old; }
-  };
-  $("#btnScan").onclick = () => startScan();
-}
-function showFormErr(f, msg) { let e = $(".err", f); if (!e) { e = document.createElement("div"); e.className = "err"; e.style.cssText = "color:var(--bad);margin:0 0 10px;font-size:12.5px"; f.insertBefore(e, f.lastElementChild); } e.textContent = msg; }
-
-let scanning = false, scanAlone = false;
-/** alone: nobody asked for it (no board is saved yet), so it doesn't report trouble in pop-ups. */
-async function startScan(alone = false) {
-  const btn = $("#btnScan");
-  if (scanning) { await post("/api/scan/stop"); return; }
-  scanning = true; scanAlone = alone === true; S.scanHosts.clear(); $("#scanResults").innerHTML = "";
-  btn.querySelector("span").textContent = "Stop"; $("#scanProg").hidden = false; $("#scanProg div").style.width = "2%";
-  try { await post("/api/scan"); } catch (e) { scanning = false; btn.querySelector("span").textContent = "Scan network"; $("#scanProg").hidden = true; if (!scanAlone) toastErr(e); }
-}
-onEvent("scan_progress", (m) => { $("#scanProg div").style.width = Math.max(2, (100 * m.done) / m.total) + "%"; });
-onEvent("scan_host", (m) => { S.scanHosts.set(m.host.ip, m.host); renderScan(); });
-onEvent("scan_done", (m) => {
-  scanning = false; $("#btnScan span").textContent = "Scan again"; $("#scanProg").hidden = true;
-  if (!m.count) $("#scanResults").innerHTML = `<div class="empty-state"><i>${icon("wifi")}</i><b>No boards found</b>Check the cable or Wi-Fi and that the board finished starting (about a minute), then scan again.</div>`;
-  else if (!scanAlone) { const od = [...S.scanHosts.values()].filter((h) => h.odroid).length; toast(`Scan finished`, `${m.count === 1 ? "1 device" : m.count + " devices"} you can connect to${od ? `, ${od} ${od === 1 ? "looks" : "look"} like an ODROID` : ""}.`, { type: "success" }); }
-});
-function renderScan() {
-  const box = $("#scanResults"); box.innerHTML = "";
-  const hosts = [...S.scanHosts.values()].sort((a, b) => (b.odroid - a.odroid) || a.ip.localeCompare(b.ip, undefined, { numeric: true }));
-  for (const h of hosts) {
-    const d = document.createElement("div");
-    d.className = "scan-host" + (h.odroid ? " odroid" : "");
-    d.innerHTML = `<div class="avatar" style="color:${h.odroid ? "var(--good)" : "var(--muted)"}">${ic(h.odroid ? "cpu" : "board", "ic", "width:22px;height:22px")}</div>
-      <div class="meta"><b></b> ${h.odroid ? '<span class="tag odroid">ODROID</span>' : ""}<div class="sub"></div></div><button class="btn sm">Use</button>`;
-    $("b", d).textContent = h.ip;
-    $(".sub", d).textContent = [h.name, h.banner, h.mac].filter(Boolean).join("  ·  ") || "SSH is open";
-    d.onclick = () => useScanned(h);
-    box.appendChild(d);
-  }
-}
-function useScanned(h) {
-  const saved = S.cfg.boards.find((b) => b.host === h.ip || (h.name && b.host === h.name));
-  if (saved) { toast("This board is already in your list", "Click it on the left to connect."); return; }
-  $$("#homeSeg button")[1].click();
-  const f = $("#manualForm");
-  f.host.value = h.ip;
-  if (!f.name.value) f.name.value = h.odroid ? "ODROID N2" : (h.name || "").replace(/\.local$/, "");
-  if (!f.user.value) f.user.value = "odroid";
-  f.user.focus(); f.user.select();
 }
 
 /* =====================================================================
@@ -590,12 +538,12 @@ function applyStatus(st) {
   for (const j of st.jobs || []) S.jobs.set(j.id, Object.assign(S.jobs.get(j.id) || {}, j));
 }
 
+/** Everything that follows a new connection. It does not change the screen. */
 function enterIDE() {
-  showScreen("ide");
   if (!ideInit) { initIDE(); ideInit = true; }
-  $("#banner").hidden = true;
+  $("#banner").hidden = true; keepForeign();
   S.root = null; S.expanded = new Set(store.get("expanded:" + (S.board?.id || ""), []));
-  S.packages = null; S.fileIndex = null; S.ros = {};
+  S.packages = null; S.fileIndex = null; S.ros = {}; autoNo++; S.auto = "";
   updateChip();
   applyEditorPrefs();
   loadTree();
@@ -606,41 +554,43 @@ function enterIDE() {
   clearInterval(statsTimer); S.stats = null; pollStats(); statsTimer = setInterval(pollStats, 5000);
   setTimeout(fitAll, 60);
   stopAutoReconnect();
-  emit("connected", S.board);
-  if (!S.ui.advanced) enterBlocks();        // blocks are the normal way to work; everything else is "Advanced"
+  emit("connected", S.board); updateStop(); drawTools();
 }
 
-function leaveIDE(lost) {
+/** closed: another window has disconnected, so nobody tries again. */
+function leaveIDE(lost, closed = false) {
   clearInterval(statsTimer);
   if (lost) {
     const b = $("#banner"); b.className = ""; b.hidden = false;
-    b.innerHTML = `${ic("alert")}<span id="bnText"><b>Connection to ${esc(lost.host || "the board")} was lost.</b> The board may have rebooted or left the network. Your open files are kept.</span><span class="spacer"></span>
-      <button class="btn sm primary" id="bnRe">Reconnect</button><button class="btn sm" id="bnHome">Back to boards</button>`;
-    $("#bnRe").onclick = reconnect; $("#bnHome").onclick = () => disconnect(true);
-    updateChip(); updateStatusBar();
-    autoReconnect();
+    b.innerHTML = `${ic("alert")}<span id="bnText"><b>${closed ? `${esc(robotLabel())} was disconnected in another window.</b>` : `The connection to ${esc(S.board?.name || lost.host || "the robot")} was lost.</b> It may have restarted or left the network.`} Your open files are kept.</span><span class="spacer"></span>
+      <button class="btn sm primary" id="bnRe">Reconnect</button><button class="btn sm" id="bnHome">${closed ? "Close them" : "Stop trying"}</button>`;
+    $("#bnRe").onclick = reconnect; $("#bnHome").onclick = () => disconnect();
+    if (closed) stopAutoReconnect(); updateChip(); updateStatusBar();
+    if (!closed) autoReconnect();
   }
 }
 
-/* The board rebooted or dropped off the network: keep trying for a few minutes. */
+/* The robot restarted or dropped off the network: keep trying for a few minutes. S.retrying: it is being tried right now. */
 let autoTimer = null;
-function stopAutoReconnect() { clearTimeout(autoTimer); autoTimer = null; }
+function stopAutoReconnect() { clearTimeout(autoTimer); autoTimer = null; S.retrying = false; }
 function autoReconnect(attempt = 0) {
   stopAutoReconnect();
   const params = S.lastConnect || (S.board ? { id: S.board.id } : null);
-  if (!params || attempt > 36) return;
+  if (!params || attempt > 36) return linkChanged();
+  S.retrying = true; if (!attempt) linkChanged();
   const label = $("#bnText");
-  if (label && attempt) label.innerHTML = `<b>Connection lost — reconnecting automatically</b> (attempt ${attempt}). Waiting for the board to come back…`;
+  if (label && attempt) label.innerHTML = `<b>Reconnecting</b> (try ${attempt}). Waiting for the robot to come back.`;
   autoTimer = setTimeout(async () => {
-    if (S.connected || !$("#home").hidden) return;
+    if (S.connected || S.userDisconnect) return;
     try {
-      const r = await connectFlow(params, S.password, { quiet: true });
-      if (r === "need_password") return;  // the buttons in the banner take over
-    } catch (e) { autoReconnect(attempt + 1); }
+      const r = await connectFlow(params, S.password, { quiet: true, wanted: () => S.retrying });
+      if (r === "need_password") { S.retrying = false; linkChanged(); }      // the Connect buttons take over
+    } catch (e) { if (S.retrying) autoReconnect(attempt + 1); }
   }, attempt ? 5000 : 3000);
 }
 
 async function reconnect() {
+  clearTimeout(autoTimer);      // one attempt is enough; the next one of the app comes when this one fails
   if (!S.lastConnect && S.board) S.lastConnect = { id: S.board.id };
   const btn = $("#bnRe"); if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Reconnecting…'; }
   try {
@@ -651,51 +601,49 @@ async function reconnect() {
         onSubmit: async (vals) => { const r2 = await connectFlow(params, vals.password); if (r2 !== "ok") throw new Error("Wrong password"); } });
       if (!v) throw new Error("Cancelled");
     }
-  } catch (e) { toastErr(e, "Could not reconnect"); if (btn) { btn.disabled = false; btn.textContent = "Reconnect"; } }
+  } catch (e) { toastErr(e, "Could not reconnect"); if (btn) { btn.disabled = false; btn.textContent = "Reconnect"; } if (S.retrying && !S.connected) autoReconnect(1); }
 }
 
-async function disconnect(force) {
-  const dirty = [...S.files.values()].filter((f) => f.dirty).length;
+/** Nothing of the robot stays in this window. to: the id of the robot that comes next; what is open of that one stays. */
+function letGo(to) {
+  clearInterval(statsTimer); stopAutoReconnect(); closeAllTabs(true, to); terms.slice().forEach((t) => t.dispose());
+  S.jobs.clear(); S.problemsByJob.clear(); renderJobs(); renderProblems(); $("#banner").hidden = true;
+  S.connected = false; S.board = null; S.password = null;
+}
+/** Resolves with true when the robot is let go. The screen stays, only Tools has nothing to show then. */
+async function disconnect(force, to) {
+  const dirty = [...S.files.values()].filter((f) => f.dirty && !(to && f.board === to)).length;
   const running = [...S.jobs.values()].filter((j) => j.status === "running").length;
   if (!force && (dirty || running)) {
     const msg = [dirty && `${dirty} file(s) have unsaved changes (they will be lost)`, running && `${running} job(s) will be stopped`].filter(Boolean).join(". ") + ".";
-    if (!(await confirmModal("Disconnect from the board?", msg, { okLabel: "Disconnect", danger: true }))) return;
+    if (!(await confirmModal(`Disconnect ${S.board?.name || "the robot"}?`, msg, { okLabel: "Disconnect", danger: true }))) return false;
   }
   S.userDisconnect = true; stopAutoReconnect(); await leaveBlocks();
   try { await post("/api/disconnect"); } catch (e) {}
   setTimeout(() => { S.userDisconnect = false; }, 1500);
-  clearInterval(statsTimer);
-  closeAllTabs(true);
-  terms.slice().forEach((t) => t.dispose());
-  S.jobs.clear(); S.problemsByJob.clear(); renderJobs(); renderProblems();
-  S.connected = false; S.board = null; S.password = null;
-  await loadConfig(); renderBoards(); showScreen("home");
+  letGo(to); await loadConfig(); if (screenNow() === "tools") showScreen("home"); linkChanged(); return true;
 }
 
 onEvent("status", (m) => {
   const was = S.connected;
   applyStatus(m);
-  if (was && !m.connected && !S.userDisconnect) {
+  if ((was || S.retrying) && !m.connected && !S.userDisconnect) {
     for (const j of S.jobs.values()) if (j.status === "running") j.status = "exited";
-    renderJobs(); leaveIDE(m.lost || S.info);
+    renderJobs(); if (m.lost) leaveIDE(m.lost); else if ([...S.files.values()].some((f) => f.dirty)) leaveIDE(S.info, true); else letGo();      // without "lost" somebody has disconnected in another window
   }
+  if (S.booted && m.connected && !was && !linking && !S.userDisconnect && S.link?.state !== "busy") enterIDE();      // the page was loaded again while it connected
+  linkChanged();
 });
 
-function updateChip() {
-  const on = S.connected;
-  $("#boardChip .dot").className = "dot " + (on ? "on" : "off");
-  $("#chipText").textContent = S.board ? `${S.board.name || S.info.host}` : "—";
-  $("#boardChip").title = `${S.info.user}@${S.info.host}${S.info.model ? " — " + S.info.model : ""}`;
-  const d = rosDistro();
-  $("#chipDistro").textContent = d ? d : "";
-}
+/** The name or state of the robot has changed: every place that shows it. */
+function updateChip() { updateStatusBar(); linkChanged(); }
 function rosDistro() { const m = (S.board?.ros_setup || "").match(/\/opt\/ros\/([^/]+)\//); return m ? m[1] : ""; }
 
 /* =====================================================================
-   Layout: activity bar, sidebar, panel, sashes
+   Layout: tabs, sidebar, panel, sashes
    ===================================================================== */
 function showView(name, toggle = false) {
-  if (!$("#blocks").hidden) { if (name === "hardware") return blocksTab("devices"); goAdvanced(); }
+  if (screenNow() !== "tools") { if (name === "hardware") return showScreen("robot"); showScreen("tools"); }
   const ws = $("#workbench");
   if (toggle && S.view === name && !ws.classList.contains("noside")) { ws.classList.add("noside"); $$("#activity [data-view]").forEach((b) => b.classList.remove("on")); setTimeout(fitAll, 20); return; }
   ws.classList.remove("noside");
@@ -710,7 +658,7 @@ function showView(name, toggle = false) {
   setTimeout(fitAll, 20);
 }
 function showPanel(name) {
-  if (!$("#blocks").hidden && S.userAsked) goAdvanced();
+  if (S.userAsked && screenNow() !== "tools") showScreen("tools");
   const c = $("#center"); c.classList.remove("nopanel");
   S.panel = name;
   $$(".panel-tabs > button").forEach((b) => b.classList.toggle("on", b.dataset.panel === name));
@@ -737,7 +685,7 @@ function initSashes() {
     });
   };
   let sw = side, ph = panel;
-  drag($("#sashSide"), (e) => { sw = Math.max(200, Math.min(620, e.clientX - 50)); document.documentElement.style.setProperty("--side-w", sw + "px"); }, () => store.set("sideW", sw));
+  drag($("#sashSide"), (e) => { sw = Math.max(200, Math.min(620, e.clientX - 80)); document.documentElement.style.setProperty("--side-w", sw + "px"); }, () => store.set("sideW", sw));
   drag($("#sashBottom"), (e) => {
     const rect = $("#center").getBoundingClientRect();
     ph = Math.max(110, Math.min(rect.height - 120, rect.bottom - e.clientY)); document.documentElement.style.setProperty("--panel-h", ph + "px"); fitAll();
@@ -747,15 +695,18 @@ function initSashes() {
 /* =====================================================================
    Terminals (xterm)
    ===================================================================== */
-const XTERM_THEME = {
-  background: "#0b0e14", foreground: "#d7dce8", cursor: "#22d3ee", cursorAccent: "#0b0e14", selectionBackground: "rgba(109,139,255,.35)",
-  black: "#1b2130", red: "#f87171", green: "#34d399", yellow: "#fbbf24", blue: "#6d8bff", magenta: "#c084fc", cyan: "#22d3ee", white: "#d7dce8",
-  brightBlack: "#5b6782", brightRed: "#fca5a5", brightGreen: "#6ee7b7", brightYellow: "#fde68a", brightBlue: "#9db0ff", brightMagenta: "#d8b4fe", brightCyan: "#67e8f9", brightWhite: "#ffffff",
+const XTERM_THEMES = {
+  dark: { background: "#111318", foreground: "#d7dce8", cursor: "#9db8ff", cursorAccent: "#111318", selectionBackground: "rgba(110,146,255,.35)",
+    black: "#1b2130", red: "#f87171", green: "#34d399", yellow: "#fbbf24", blue: "#6d8bff", magenta: "#c084fc", cyan: "#22d3ee", white: "#d7dce8",
+    brightBlack: "#7d879c", brightRed: "#fca5a5", brightGreen: "#6ee7b7", brightYellow: "#fde68a", brightBlue: "#9db0ff", brightMagenta: "#d8b4fe", brightCyan: "#67e8f9", brightWhite: "#ffffff" },
+  light: { background: "#fbfbfa", foreground: "#1c1f24", cursor: "#2450c4", cursorAccent: "#fbfbfa", selectionBackground: "rgba(47,95,224,.25)",
+    black: "#1c1f24", red: "#b3262c", green: "#1a7a4c", yellow: "#8a5b00", blue: "#2450c4", magenta: "#7a35b8", cyan: "#0f6f86", white: "#646a75",
+    brightBlack: "#1c1f24", brightRed: "#b3262c", brightGreen: "#1a7a4c", brightYellow: "#8a5b00", brightBlue: "#2450c4", brightMagenta: "#7a35b8", brightCyan: "#0f6f86", brightWhite: "#646a75" },
 };
 function makeXterm(el, opts = {}) {
   const term = new Terminal(Object.assign({
     fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, "DejaVu Sans Mono", monospace', fontSize: 12.5, lineHeight: 1.15,
-    cursorBlink: true, theme: XTERM_THEME, scrollback: 8000, allowProposedApi: true,
+    cursorBlink: true, theme: XTERM_THEMES[lookNow()], scrollback: 8000, allowProposedApi: true,
   }, opts));
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
   addPathLinks(term);
@@ -829,7 +780,7 @@ class TermSession {
 }
 function activeTerm() { return terms.find((t) => t.id === activeTermId); }
 function newTerminal(cdTo) {
-  if (!S.connected) return toast("Not connected", "Connect to a board first.", { type: "warn" });
+  if (!S.connected) return toast("Not connected", "Connect to a robot first.", { type: "warn" });
   if (!terms.length) termSeq = 0;
   const t = new TermSession(); terms.push(t); activeTermId = t.id; renderTermTabs();
   showPanel("terminal");
@@ -843,8 +794,8 @@ function renderTermTabs() {
     t.el.classList.toggle("on", t.id === activeTermId);
     const d = document.createElement("div");
     d.className = "mini-tab" + (t.id === activeTermId ? " on" : "");
-    d.innerHTML = `${ic("terminal", "ic", "width:12px;height:12px")}<span></span><span class="x">${icon("x")}</span>`;
-    $("span", d).textContent = t.name;
+    d.innerHTML = `${ic("terminal", "ic", "width:12px;height:12px")}<span class="nm"></span><span class="x">${icon("x")}</span>`;
+    $(".nm", d).textContent = t.name;
     d.onclick = () => { activeTermId = t.id; renderTermTabs(); setTimeout(() => { fitAll(); t.term.focus(); }, 20); };
     $(".x", d).onclick = (e) => { e.stopPropagation(); t.dispose(); fitAll(); };
     box.appendChild(d);
@@ -882,14 +833,14 @@ function initJobs() {
   jobX.term.onData((d) => { if (S.selJob != null) sendEv({ type: "stdin", job: S.selJob, data: b64(new TextEncoder().encode(d)) }); });
   jobX.term.onResize(({ cols, rows }) => { if (S.selJob != null) sendEv({ type: "resize", job: S.selJob, cols, rows }); });
   $("#jobStop").onclick = () => S.selJob != null && stopJob(S.selJob);
-  $("#jobRestart").onclick = () => S.selJob != null && post(`/api/jobs/${S.selJob}/restart`).catch(toastErr);
+  $("#jobRestart").onclick = () => S.selJob != null && jobStarts(S.jobs.get(S.selJob)?.kind, () => post(`/api/jobs/${S.selJob}/restart`).catch(toastErr));
   $("#jobClear").onclick = async () => { await post("/api/jobs/clear"); for (const [id, j] of S.jobs) if (j.status !== "running") { S.jobs.delete(id); } if (!S.jobs.has(S.selJob)) { S.selJob = null; jobX.term.reset(); } renderJobs(); };
 }
 async function startJob(spec, { show = true } = {}) {
-  if (!S.connected) { toast("Not connected", "Connect to a board first.", { type: "warn" }); return null; }
+  if (!S.connected) { toast("Not connected", "Connect to a robot first.", { type: "warn" }); return null; }
   try {
     if (["build", "test"].includes(spec.kind) && S.ui.autoSave !== false) await saveAll(true);
-    const j = await post("/api/jobs", Object.assign({ cols: jobX.term.cols || 120, rows: jobX.term.rows || 30 }, spec));
+    const j = await jobStarts(spec.kind, () => post("/api/jobs", Object.assign({ cols: jobX.term.cols || 120, rows: jobX.term.rows || 30 }, spec)));
     pendingSpecs.set(j.id, spec);
     const known = S.jobs.get(j.id); if (known) known.spec_packages = spec.packages || "";
     if (["run", "launch"].includes(spec.kind)) { store.set("lastRun:" + S.board.id, spec); }
@@ -922,18 +873,23 @@ onEvent("out", (m) => {
   if (/\[sudo\] password for |^Password:\s*$/m.test(text)) askSudo(m.job);
   if (S.selJob !== m.job) return; if (jobQueue) jobQueue.push(m); else writeJobChunk(m);
 });
-/* the board asks for the admin (sudo) password: ask in a dialog and type it into the job */
+/* the robot asks for the admin (sudo) password: ask in a dialog and type it into the job */
 let sudoOpen = false;
+/** It stands at the question for the password right now. */
+async function waitsForSudo(jobId) {
+  try { const r = await api(`/api/jobs/${jobId}/output`); return r.job.status === "running" && /(\[sudo\] password for |(^|\n)Password:)[^\n]*$/.test(stripAnsi(new TextDecoder().decode(unb64(r.data)))); } catch (e) { return false; }
+}
 async function askSudo(jobId) {
+  let j = S.jobs.get(jobId); if (j?.noPassword) return stopJob(jobId);      // its next step asks again
   if (sudoOpen) return; sudoOpen = true;
-  const j = S.jobs.get(jobId);
   try {
-    await formModal({
-      title: "Password needed on the board", icon: "lock", submitLabel: "Send",
+    const v = await formModal({
+      title: "Password needed on the robot", icon: "lock", submitLabel: "Send",
       subtitle: `"${j ? j.title : "This task"}" needs administrator rights (sudo).`,
-      fields: [{ key: "pw", label: `Password of ${S.info.user || "your user"} on the board`, type: "password", hint: "It is typed into the running task only; it is not stored." }],
+      fields: [{ key: "pw", label: `Password of ${S.info.user || "your user"} on the robot`, type: "password", hint: "It is typed into the running task only; it is not stored." }],
       onSubmit: async (v) => { sendEv({ type: "stdin", job: jobId, data: b64(new TextEncoder().encode(v.pw + "\n")) }); },
     });
+    j = S.jobs.get(jobId); if (!v && j && (await waitsForSudo(jobId))) { j.noPassword = true; stopJob(jobId); toast(`${j.title} was stopped`, "It can’t go on without the password of the robot."); }      // else it would wait for ever, and nothing else could be installed
   } finally { sudoOpen = false; }
 }
 onEvent("exit", async (m) => {
@@ -975,7 +931,7 @@ onEvent("exit", async (m) => {
     if (j.code === 0) { toast("Package created", "", { type: "success", actions: [{ label: "Build it", run: () => buildAll() }] }); loadTree(); loadPackages(); }
   } else if (j.kind === "clean") { loadPackages(); loadTree(); }
   else if (j.kind === "install_ros" && j.code === 0) {
-    toast("ROS 2 is installed", "Reconnect so the app can use it.", { type: "success", timeout: 0, actions: [{ label: "Reconnect now", run: async () => { await post("/api/disconnect").catch(() => {}); reconnect(); } }] });
+    toast("ROS 2 is installed", "Reconnect so the app can use it.", { type: "success", timeout: 0, actions: [{ label: "Reconnect now", run: reconnectNow }] });
   }
   else if (["run", "launch"].includes(j.kind) && j.code !== 0 && j.code !== 130 && j.code !== -1 && (Date.now() / 1000 - j.started) < 8) {
     const h = S.hintsByJob.get(j.id)?.[0];
@@ -995,7 +951,6 @@ function renderJobs() {
   const jobs = [...S.jobs.values()].sort((a, b) => b.id - a.id);
   const running = jobs.filter((j) => j.status === "running").length;
   $("#jobBadge").hidden = !running; $("#jobBadge").textContent = running; $("#jobBadge").className = "badge accent";
-  $("#tbStop").disabled = !running;
   if (!jobs.length) list.innerHTML = '<div class="empty" style="padding:14px;color:var(--muted);font-size:12px">Nothing has run yet. Build, run a node, or echo a topic — its output appears here.</div>';
   for (const j of jobs) {
     const [cls, ico, label] = jobState(j);
@@ -1018,7 +973,7 @@ function renderJobs() {
   const sel = S.jobs.get(S.selJob);
   $("#jobStop").disabled = !sel || sel.status !== "running";
   $("#jobRestart").disabled = !sel;
-  updateStatusBar();
+  updateStatusBar(); updateStop();
 }
 setInterval(() => { if ([...S.jobs.values()].some((j) => j.status === "running") && S.panel === "output") renderJobs(); }, 5000);
 async function selectJob(id) {
@@ -1122,7 +1077,7 @@ async function renderEntries(container, base, entries, depth) {
       (e.dir ? ic(pkgPaths.has(path) ? "package" : (isOpen ? "folderOpen" : "folder")) : fileIconHtml(e.name)) + `<span class="nm"></span>` +
       (e.link ? '<span class="hint">link</span>' : "") + (["build", "install", "log"].includes(e.name) && base === S.root ? '<span class="hint">generated</span>' : "");
     $(".nm", row).textContent = e.name;
-    if (["build", "install", "log"].includes(e.name) && base === S.root) row.style.opacity = ".6";
+    if (["build", "install", "log"].includes(e.name) && base === S.root) row.classList.add("made");
     const kids = document.createElement("div");
     kids.hidden = !isOpen;
     row.onclick = async (ev) => {
@@ -1181,20 +1136,20 @@ function treeMenu(x, y, path, isDir) {
   const name = basename(path);
   showMenu(x, y, [
     !isDir && { label: "Open", icon: "file", action: () => openFile(path) },
-    isDir && { label: "New file…", icon: "filePlus", action: () => newEntry("newfile", path) },
-    isDir && { label: "New folder…", icon: "folderPlus", action: () => newEntry("mkdir", path) },
-    isDir && { label: "Upload files here…", icon: "upload", action: () => pickUpload(path) },
+    isDir && { label: "New file", icon: "filePlus", action: () => newEntry("newfile", path) },
+    isDir && { label: "New folder", icon: "folderPlus", action: () => newEntry("mkdir", path) },
+    isDir && { label: "Upload files here", icon: "upload", action: () => pickUpload(path) },
     isDir && { label: "Open terminal here", icon: "terminal", action: () => newTerminal(path) },
     !isDir && { label: "Download", icon: "download", action: () => download(path) },
     !isDir && /\.(py|sh)$/.test(name) && { label: "Make executable", icon: "play", action: () => post("/api/fs/op", { op: "chmodx", path }).then(() => toast("Done", `${name} is now executable.`, { type: "success" })).catch(toastErr) },
     "-",
-    { label: "Rename…", icon: "edit", action: () => renameEntry(path) },
+    { label: "Rename", icon: "edit", action: () => renameEntry(path) },
     { label: "Copy path", icon: "copy", action: () => copyText(path) },
     "-",
-    { label: "Delete…", icon: "trash", danger: true, action: () => deleteEntry(path, isDir) },
+    { label: "Delete", icon: "trash", danger: true, action: () => deleteEntry(path, isDir) },
   ]);
 }
-function copyText(t) { navigator.clipboard?.writeText(t).then(() => toast("Copied", t), () => {}); }
+function copyText(t) { navigator.clipboard?.writeText(t).catch(() => {}); }
 async function renameEntry(path) {
   await formModal({ title: "Rename", icon: "edit", submitLabel: "Rename", fields: [{ key: "name", label: "New name", value: basename(path) }],
     extra: (form) => { const i = $("input", form); setTimeout(() => { const dot = i.value.lastIndexOf("."); i.setSelectionRange(0, dot > 0 ? dot : i.value.length); }, 40); },
@@ -1202,15 +1157,15 @@ async function renameEntry(path) {
       if (!v.name || v.name.includes("/")) throw new Error("Enter a name without slashes.");
       const np = joinPath(dirname(path), v.name);
       await post("/api/fs/op", { op: "rename", path, new_path: np });
-      for (const [p, f] of [...S.files]) if (p === path || p.startsWith(path + "/")) { const nn = np + p.slice(path.length); retargetTab(f, nn); }
+      for (const [p, f] of [...S.files]) if (!foreign(f) && (p === path || p.startsWith(path + "/"))) { const nn = np + p.slice(path.length); retargetTab(f, nn); }
       await loadTree(); S.fileIndex = null;
     } });
 }
 async function deleteEntry(path, isDir) {
-  if (!(await confirmModal(`Delete ${basename(path)}?`, isDir ? "This folder and everything inside it will be deleted from the board. This cannot be undone." : "The file will be deleted from the board. This cannot be undone.", { okLabel: "Delete", danger: true }))) return;
+  if (!(await confirmModal(`Delete ${basename(path)}?`, isDir ? "This folder and everything inside it will be deleted from the robot. This cannot be undone." : "The file will be deleted from the robot. This cannot be undone.", { okLabel: "Delete", danger: true }))) return;
   try {
     await post("/api/fs/op", { op: "delete", path });
-    for (const p of [...S.files.keys()]) if (p === path || p.startsWith(path + "/")) closeTab(p, true);
+    for (const [p, f] of [...S.files]) if (!foreign(f) && (p === path || p.startsWith(path + "/"))) closeTab(p, true);      // a file of another robot stays
     await loadTree(); S.fileIndex = null; loadPackages();
   } catch (e) { toastErr(e); }
 }
@@ -1234,18 +1189,22 @@ const monacoReady = new Promise((resolve) => {
   self.MonacoEnvironment = { getWorkerUrl: () => "/static/monaco-worker.js" };
   require(["vs/editor/editor.main"], () => {
     monacoRef = monaco;
-    monaco.editor.defineTheme("studio", { base: "vs-dark", inherit: true,
-      rules: [{ token: "comment", foreground: "6b7894", fontStyle: "italic" }, { token: "keyword", foreground: "a5b4fc" }, { token: "string", foreground: "86efac" }, { token: "number", foreground: "fcd34d" }, { token: "type", foreground: "67e8f9" }],
-      colors: { "editor.background": "#0d1017", "editor.lineHighlightBackground": "#151a25", "editorLineNumber.foreground": "#3b4560", "editorLineNumber.activeForeground": "#9aa5bd",
-        "editor.selectionBackground": "#2b3a6680", "editorIndentGuide.background1": "#1e2433", "editorCursor.foreground": "#22d3ee", "editorWidget.background": "#151a25",
-        "editorWidget.border": "#2e374b", "scrollbarSlider.background": "#2a314580", "editorGutter.background": "#0d1017", "minimap.background": "#0d1017" } });
+    const rules = (c) => Object.entries(c).map(([token, foreground]) => ({ token, foreground, ...(token === "comment" ? { fontStyle: "italic" } : {}) }));
+    monaco.editor.defineTheme("studio", { base: "vs-dark", inherit: true, rules: rules({ comment: "7d879c", keyword: "a5b4fc", string: "86efac", number: "fcd34d", type: "67e8f9" }),
+      colors: { "editor.background": "#111318", "editor.lineHighlightBackground": "#1d2026", "editorLineNumber.foreground": "#5b6472", "editorLineNumber.activeForeground": "#bdc3ce",
+        "editor.selectionBackground": "#2b3a6680", "editorIndentGuide.background1": "#262a32", "editorCursor.foreground": "#9db8ff", "editorWidget.background": "#22262d",
+        "editorWidget.border": "#3a3f4a", "scrollbarSlider.background": "#3a3f4a80", "editorGutter.background": "#111318", "minimap.background": "#111318", "editor.wordHighlightTextBackground": "#32374280", "editor.wordHighlightBackground": "#32374280" } });
+    monaco.editor.defineTheme("studio-light", { base: "vs", inherit: true, rules: rules({ comment: "6b7280", keyword: "5b3fc4", string: "1a7a4c", number: "8a5b00", type: "0f6f86" }),
+      colors: { "editor.background": "#fbfbfa", "editor.lineHighlightBackground": "#f0f0ed", "editorLineNumber.foreground": "#9a9fa8", "editorLineNumber.activeForeground": "#474c55",
+        "editor.selectionBackground": "#cdd9fb", "editorIndentGuide.background1": "#e6e6e1", "editorCursor.foreground": "#2450c4", "editorWidget.background": "#ffffff",
+        "editorWidget.border": "#d3d4ce", "scrollbarSlider.background": "#d3d4ce80", "editorGutter.background": "#fbfbfa", "minimap.background": "#fbfbfa", "editor.wordHighlightTextBackground": "#e4e5e180", "editor.wordHighlightBackground": "#e4e5e180" } });
     monaco.languages.register({ id: "cmake", extensions: [".cmake"], filenames: ["CMakeLists.txt"] });
     monaco.languages.setMonarchTokensProvider("cmake", { ignoreCase: true, tokenizer: { root: [
       [/#.*$/, "comment"], [/"([^"\\]|\\.)*"/, "string"], [/\$\{[^}]*\}/, "variable"], [/\b[A-Z_][A-Z0-9_]{2,}\b/, "type"], [/\b\w+(?=\s*\()/, "keyword"], [/\d+/, "number"] ] } });
     monaco.languages.register({ id: "rosmsg", extensions: [".msg", ".srv", ".action"] });
     monaco.languages.setMonarchTokensProvider("rosmsg", { tokenizer: { root: [[/#.*$/, "comment"], [/^---$/, "keyword"], [/^\s*[\w/]+(\[\d*\])?(?=\s)/, "type"], [/=.*$/, "string"]] } });
     editor = monaco.editor.create($("#editor"), {
-      model: null, theme: "studio", automaticLayout: true, fontSize: S.ui.fontSize || 13, fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, monospace', fontLigatures: true,
+      model: null, theme: lookNow() === "light" ? "studio-light" : "studio", automaticLayout: true, fontSize: S.ui.fontSize || 13, fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, monospace', fontLigatures: true,
       minimap: { enabled: !!S.ui.minimap }, scrollBeyondLastLine: false, tabSize: 4, renderWhitespace: "selection", wordWrap: S.ui.wordWrap ? "on" : "off",
       smoothScrolling: true, cursorSmoothCaretAnimation: "on", padding: { top: 10 }, bracketPairColorization: { enabled: true }, guides: { bracketPairs: true }, stickyScroll: { enabled: true },
     });
@@ -1270,7 +1229,7 @@ async function openFile(path, line, col) {
       monacoRef.editor.getModel(uri)?.dispose();
       const model = monacoRef.editor.createModel(r.content, undefined, uri);
       if (/\.(cpp|hpp|h|cc|xml|launch|ya?ml|urdf|xacro)$/.test(path) || basename(path) === "CMakeLists.txt") model.updateOptions({ tabSize: 2 });
-      f = { path, model, mtime: r.mtime, saved: r.content, dirty: false, view: null };
+      f = { path, model, mtime: r.mtime, saved: r.content, dirty: false, view: null, board: S.board?.id };
       model.onDidChangeContent(() => { const d = model.getValue() !== f.saved; if (d !== f.dirty) { f.dirty = d; renderTabs(); } });
       S.files.set(path, f);
       updateMarkers();
@@ -1319,7 +1278,7 @@ function renderTabs() {
       { label: "Close all", action: () => closeAllTabs() }, "-",
       { label: "Reveal in files", icon: "folderOpen", action: () => revealInTree(f.path) },
       { label: "Copy path", icon: "copy", action: () => copyText(f.path) },
-      { label: "Reload from board", icon: "refresh", action: () => reloadFile(f) },
+      { label: "Reload from the robot", icon: "refresh", action: () => reloadFile(f) },
     ]); };
     $(".x", t).onclick = (e) => { e.stopPropagation(); closeTab(f.path); };
     tabs.appendChild(t);
@@ -1342,7 +1301,28 @@ async function closeTab(path, force) {
   S.files.delete(path); f.model.dispose();
   if (S.active === path) { const next = [...S.files.keys()].pop(); activate(next || (S.guideOpen ? GUIDE : null)); } else renderTabs();
 }
-async function closeAllTabs(force) { for (const p of [...S.files.keys()]) await closeTab(p, force); if (force) { S.guideOpen = false; renderTabs(); } }
+async function closeAllTabs(force, but) { for (const [p, f] of [...S.files]) if (!but || f.board !== but) await closeTab(p, force); if (force) { S.guideOpen = false; if (!S.files.has(S.active)) activate([...S.files.keys()].pop() || null); } }
+/** An open file of another robot. It is never written to this one, which may have a file at the same place. */
+const foreign = (f) => !!f.board && f.board !== S.board?.id;
+const ownerOf = (f) => robotLabel(S.cfg.boards.find((b) => b.id === f.board) || { name: "another robot" });
+const ownerGone = (f) => !S.cfg.boards.some((b) => b.id === f.board);
+/** Another window has gone on to another robot: unsaved files of the one before stay open, with a bar that says so. */
+function keepForeign() {
+  for (const f of [...S.files.values()]) if (foreign(f) && !f.dirty) closeTab(f.path, true);
+  const f = [...S.files.values()].find(foreign), b = $("#banner"); if (!f) return; b.className = ""; b.hidden = false;
+  b.innerHTML = `${ic("alert")}<span><b>Your unsaved files belong to ${esc(ownerOf(f))}.</b> ${ownerGone(f) ? "It is no longer in your list. If it is the one you are connected to, just save them." : "Connect to it again to save them."}</span><span class="spacer"></span><button class="btn sm">Close them</button>`;
+  $(".btn", b).onclick = async () => { for (const x of [...S.files.values()]) if (foreign(x)) await closeTab(x.path); if (![...S.files.values()].some(foreign)) b.hidden = true; };
+}
+/** A robot that was forgotten and added again has a new id, so its files can only be told apart by asking. */
+async function refuseForeign(f, quiet) {
+  if (!foreign(f) || quiet) return foreign(f);
+  await loadConfig().catch(() => {}); const old = f.board, id = S.board?.id;      // another window may have forgotten it
+  if (!S.connected || !ownerGone(f)) { toast(`${basename(f.path)} belongs to ${ownerOf(f)}`, "Connect to it again first.", { type: "warn" }); return true; }
+  if (!(await confirmModal(`Does ${basename(f.path)} belong to ${robotLabel()}?`, "The robot you opened it on is no longer in your list. Say yes if it is the same one.", { okLabel: "Yes" }))) return true;
+  for (const x of S.files.values()) if (x.board === old) x.board = id;
+  if (S.connected) { $("#banner").hidden = true; keepForeign(); }
+  return foreign(f);
+}
 function retargetTab(f, newPath) {
   const content = f.model.getValue(), wasActive = S.active === f.path;
   S.files.delete(f.path); f.model.dispose();
@@ -1353,10 +1333,12 @@ function retargetTab(f, newPath) {
   if (wasActive) S.active = null, activate(newPath); else renderTabs();
 }
 async function reloadFile(f) {
+  if (await refuseForeign(f)) return;
   try { const r = await api("/api/fs/read?" + qs({ path: f.path })); f.saved = r.content; f.mtime = r.mtime; f.model.setValue(r.content); f.dirty = false; renderTabs(); }
   catch (e) { toastErr(e); }
 }
 async function saveFile(f, force = false, quiet = false) {
+  if (await refuseForeign(f, quiet)) return false;
   const content = f.model.getValue();
   try {
     const r = await post("/api/fs/write", { path: f.path, content, expected_mtime: f.mtime, force });
@@ -1367,8 +1349,8 @@ async function saveFile(f, force = false, quiet = false) {
     return true;
   } catch (e) {
     if (e.data && e.data.conflict) {
-      const v = await modal({ icon: "warn", iconClass: "danger", title: "File changed on the board", body: `<p><b>${esc(basename(f.path))}</b> was changed on the board after you opened it (maybe by a build or another editor).</p>`,
-        actions: [{ label: "Cancel", value: null }, { label: "Load board version", value: "reload" }, { label: "Overwrite with mine", danger: true, value: "overwrite" }] });
+      const v = await modal({ icon: "warn", iconClass: "danger", title: "File changed on the robot", body: `<p><b>${esc(basename(f.path))}</b> was changed on the robot after you opened it (maybe by a build or another editor).</p>`,
+        actions: [{ label: "Cancel", value: null }, { label: "Load the version of the robot", value: "reload" }, { label: "Overwrite with mine", danger: true, value: "overwrite" }] });
       if (v === "overwrite") return saveFile(f, true, quiet);
       if (v === "reload") { await reloadFile(f); }
       return false;
@@ -1393,7 +1375,7 @@ function updateMarkers() {
 /* ---------- welcome page ---------- */
 function renderWelcome() {
   const w = $("#welcome");
-  const name = S.board?.name || S.info.host || "your board";
+  const name = S.board?.name || S.info.host || "your robot";
   w.innerHTML = `<div class="welcome-in">
     <button class="guide-banner" id="wGuide"><div class="gi">${icon("school")}</div><div><b>New to ROS 2? Start here</b><span>A 10-minute guided tour: run your first robot programs, step by step. No ROS knowledge needed.</span></div>${icon("chev")}</button>
     <h2>Ready to build on ${esc(name)}</h2>
@@ -1401,26 +1383,26 @@ function renderWelcome() {
     <div class="qa-grid">
       <button class="qa" data-act="newPkg"><div class="qi">${icon("package")}</div><div><b>New package</b><span>Start a Python or C++ ROS 2 package</span></div></button>
       <button class="qa cyan" data-act="newNode"><div class="qi">${icon("sparkle")}</div><div><b>New node</b><span>Publisher, subscriber, service… from a template</span></div></button>
-      <button class="qa amber" data-act="build"><div class="qi">${icon("hammer")}</div><div><b>Build workspace</b><span>colcon build on the board</span></div></button>
+      <button class="qa amber" data-act="build"><div class="qi">${icon("hammer")}</div><div><b>Build workspace</b><span>colcon build on the robot</span></div></button>
       <button class="qa green" data-act="run"><div class="qi">${icon("play")}</div><div><b>Run a node</b><span>Pick a node or launch file</span></div></button>
       <button class="qa" data-act="ros"><div class="qi">${icon("graph")}</div><div><b>Inspect ROS</b><span>See running nodes and topics</span></div></button>
       <button class="qa" data-act="open"><div class="qi">${icon("search")}</div><div><b>Open a file</b><span>Find any file in the workspace</span></div></button>
     </div>
     <h3 class="h-sub">How it works</h3>
     <ol class="steps">
-      <li><b>Create a package</b> (or open your existing code in <b>Files</b>). Everything lives on the board in <code>${esc(S.board?.ws || "~/ros2_ws")}</code>.</li>
-      <li><b>Write code</b> here. <kbd>Ctrl S</kbd> saves straight to the board.</li>
+      <li><b>Create a package</b> (or open your existing code in <b>Files</b>). Everything lives on the robot in <code>${esc(S.board?.ws || "~/ros2_ws")}</code>.</li>
+      <li><b>Write code</b> here. <kbd>Ctrl S</kbd> saves straight to the robot.</li>
       <li><b>Build</b> with <kbd>Ctrl B</kbd>. Errors appear in <b>Problems</b> and link to the right line.</li>
       <li><b>Run</b> nodes from the <b>Packages</b> panel ▶ or with <kbd>F5</kbd>. Watch topics live in the <b>ROS</b> panel.</li>
     </ol>
-    <h3 class="h-sub">Keyboard shortcuts</h3>
+    <h3 class="h-sub">Keys</h3>
     <div class="shortcuts">${SHORTCUTS.map(([k, d]) => `<div><span>${esc(d)}</span><kbd>${esc(k)}</kbd></div>`).join("")}</div>
   </div>`;
   $("#wGuide", w).onclick = () => openGuide();
   $$(".qa", w).forEach((b) => b.onclick = () => ({ newPkg: newPackage, newNode: () => newNode(), build: buildAll, run: runPicker, ros: () => showView("ros"), open: () => openPalette("") })[b.dataset.act]());
 }
 const SHORTCUTS = [["Ctrl P", "Open a file"], ["Ctrl Shift P", "All commands"], ["Ctrl S", "Save"], ["Ctrl B", "Build workspace"], ["Ctrl Shift B", "Build current package"],
-  ["F5", "Run (again)"], ["Shift F5", "Stop everything"], ["Ctrl `", "Show / hide terminal"], ["Ctrl Shift F", "Search in files"], ["Ctrl Shift E", "Files"]];
+  ["F5", "Run (again)"], ["Shift F5", "Stop everything"], ["Ctrl `", "Show / hide terminal"], ["Ctrl Shift F", "Find in files"], ["Ctrl Shift E", "Files"]];
 
 /* =====================================================================
    Packages
@@ -1509,8 +1491,8 @@ function pkgCard(p) {
   $("[data-a=more]", card).onclick = (e) => menuFor(e.currentTarget, [
     { label: "Build", icon: "hammer", action: () => buildPackages([p.name]) },
     { label: "Test", icon: "flask", action: () => startJob({ kind: "test", packages: p.name }) },
-    { label: "New node in this package…", icon: "sparkle", action: () => newNode(p) },
-    { label: "New launch file (start several nodes)…", icon: "rocket", action: () => newLaunch(p) },
+    { label: "New node in this package", icon: "sparkle", action: () => newNode(p) },
+    { label: "New launch file (start several nodes)", icon: "rocket", action: () => newLaunch(p) },
     "-",
     { label: "Open package.xml", icon: "package", action: () => openFile(p.path + "/package.xml") },
     { label: py ? "Open setup.py" : "Open CMakeLists.txt", icon: "fileCode", action: () => openFile(p.path + (py ? "/setup.py" : "/CMakeLists.txt")) },
@@ -1573,7 +1555,7 @@ async function runPicker() {
     for (const l of p.launch) all.push({ label: `${p.name} › ${l.file}`, detail: "ros2 launch", icon: "rocket", iconColor: FILE_COLORS.launch, group: "Your launch files", spec: { kind: "launch", package: p.name, file: l.file } });
   }
   for (const [name, exes] of Object.entries(S.packages?.system || {})) for (const e of exes) all.push({ label: `${name} › ${e}`, detail: "installed", icon: "node", group: "Installed", spec: { kind: "run", package: name, executable: e } });
-  all.push({ label: "Run a shell command…", icon: "terminal", group: "Other", run: customCommand });
+  all.push({ label: "Run a shell command", icon: "terminal", group: "Other", run: customCommand });
   all.forEach((it) => { if (it.spec) it.run = (ev) => (ev.shift ? runWithArgs(it.spec) : runSpec(it.spec)); });
   quickPick({ placeholder: "Run a node or launch file…", foot: "<span><kbd>Enter</kbd> run</span><span><kbd>Shift Enter</kbd> run with arguments</span>",
     getItems: (q) => { const r = rankItems(all, q); return q ? r.map((x) => Object.assign(x, { group: undefined })) : r; } });
@@ -1583,7 +1565,7 @@ function runAgain() {
   if (last) runSpec(last); else runPicker();
 }
 function customCommand() {
-  return formModal({ title: "Run a command on the board", icon: "terminal", submitLabel: "Run", submitIcon: "play",
+  return formModal({ title: "Run a command on the robot", icon: "terminal", submitLabel: "Run", submitIcon: "play",
     subtitle: "Runs in the workspace with ROS sourced. Output appears in the Output panel.",
     fields: [{ key: "command", label: "Command", placeholder: "ros2 topic list", mono: true, value: store.get("lastCmd", "") }],
     onSubmit: async (v) => { if (!v.command) throw new Error("Enter a command."); store.set("lastCmd", v.command); await startJob({ kind: "custom", command: v.command }); } });
@@ -1611,11 +1593,11 @@ function buildMenu(btn) {
   menuFor(btn, [
     { label: "Build workspace", icon: "hammer", kbd: "Ctrl B", action: buildAll },
     cur && { label: `Build ${cur.name}`, icon: "package", kbd: "Ctrl Shift B", action: () => buildPackages([cur.name]) },
-    { label: "Build selected packages…", icon: "list", action: pickBuildPackages },
+    { label: "Build selected packages", icon: "list", action: pickBuildPackages },
     "-",
     { label: "Run tests", icon: "flask", action: () => startJob({ kind: "test" }) },
     { label: "Install dependencies (rosdep)", icon: "download", action: () => startJob({ kind: "rosdep" }) },
-    { label: "Clean workspace…", icon: "broom", danger: true, action: cleanWs },
+    { label: "Clean workspace", icon: "broom", danger: true, action: cleanWs },
   ]);
 }
 async function pickBuildPackages() {
@@ -1629,7 +1611,7 @@ async function pickBuildPackages() {
   if (v) buildPackages(v);
 }
 async function cleanWs() {
-  if (await confirmModal("Clean the workspace?", "Deletes the build/, install/ and log/ folders on the board. Your source code in src/ is not touched. The next build will take longer.", { okLabel: "Clean", danger: true }))
+  if (await confirmModal("Clean the workspace?", "Deletes the build/, install/ and log/ folders on the robot. Your source code in src/ is not touched. The next build will take longer.", { okLabel: "Clean", danger: true }))
     startJob({ kind: "clean" });
 }
 
@@ -1650,7 +1632,7 @@ function newPackage() {
     title: "New ROS 2 package", subtitle: `Created in ${relPath((S.root || "~/ros2_ws") + "/src")}/`, icon: "package", submitLabel: "Create package", wide: true,
     fields: [
       { key: "package", label: "Package name", placeholder: "my_robot", hint: "Lowercase letters, digits and underscores, e.g. <code>line_follower</code>." },
-      { type: "html", html: `<div class="field"><span>Language</span>${choiceGroup("build_type", [["ament_python", "Python", "rclpy · fastest to start"], ["ament_cmake", "C++", "rclcpp · compiled, fast"]], "ament_python")}</div>` },
+      { type: "html", html: `<div class="fld"><span>Language</span>${choiceGroup("build_type", [["ament_python", "Python", "rclpy · fastest to start"], ["ament_cmake", "C++", "rclcpp · compiled, fast"]], "ament_python")}</div>` },
       { key: "dependencies", label: "Dependencies", value: "rclpy std_msgs", mono: true, hint: "Space separated. Common: <code>geometry_msgs sensor_msgs</code>." },
       { key: "node_name", label: "Create an example node named", optional: true, placeholder: "my_node" },
     ],
@@ -1683,7 +1665,7 @@ async function newNode(pkg) {
     fields: [
       { key: "package", label: "Package", type: "select", options: pk.map((p) => [p.name, `${p.name}  (${p.build_type === "ament_python" ? "Python" : "C++"})`]), value: pkg.name },
       { key: "name", label: "Node name", placeholder: "my_publisher", hint: "Becomes the executable name: <code>ros2 run &lt;package&gt; &lt;name&gt;</code>" },
-      { type: "html", html: `<div class="field"><span>Template</span><div id="tmplBox"></div></div>` },
+      { type: "html", html: `<div class="fld"><span>Template</span><div id="tmplBox"></div></div>` },
     ],
     extra: (form) => {
       const sel = $("[name=package]", form);
@@ -1720,7 +1702,7 @@ function renderRos() {
   list.innerHTML = "";
   const shown = items.filter((it) => !q || it.name.toLowerCase().includes(q) || it.type.toLowerCase().includes(q));
   if (!shown.length) {
-    list.innerHTML = `<div class="empty-state"><i>${icon("graph")}</i><b>${items.length ? "No match" : `Nothing running yet`}</b>${items.length ? "" : "This list shows what is running on the board right now. Start a node with ▶ in the Packages panel, then click refresh."}</div>`;
+    list.innerHTML = `<div class="empty-state"><i>${icon("graph")}</i><b>${items.length ? "No match" : `Nothing running yet`}</b>${items.length ? "" : "This list shows what is running on the robot right now. Start a node with ▶ in the Packages panel, then click refresh."}</div>`;
   }
   const ico = { nodes: "node", topics: "topic", services: "service" }[S.rosKind];
   if (shown.length) {
@@ -1780,7 +1762,7 @@ async function publishTopic(sel = {}) {
     ],
     extra: async (form) => {
       const top = $("#pubTop", form);
-      top.innerHTML = `<label class="field"><span>Topic</span><input name="topic" class="mono"></label><label class="field"><span>Message type</span><input name="type" class="mono" placeholder="std_msgs/msg/String"></label>`;
+      top.innerHTML = `<label class="fld"><span>Topic</span><input name="topic" class="mono"></label><label class="fld"><span>Message type</span><input name="type" class="mono" placeholder="std_msgs/msg/String"></label>`;
       $("[name=topic]", top).value = sel.name || "/my_topic"; $("[name=type]", top).value = type;
       const ta = $("[name=data]", form);
       const load = async () => { const t = $("[name=type]", top).value.trim(); if (!t) return; ta.placeholder = "loading template…"; const r = await interfaceTemplate(t); if (r.proto) ta.value = r.proto; ta.placeholder = ""; };
@@ -1803,7 +1785,7 @@ async function callService(sel = {}) {
     ],
     extra: async (form) => {
       const top = $("#callTop", form);
-      top.innerHTML = `<label class="field"><span>Service</span><input name="service" class="mono"></label><label class="field"><span>Service type</span><input name="type" class="mono" placeholder="std_srvs/srv/Trigger"></label>`;
+      top.innerHTML = `<label class="fld"><span>Service</span><input name="service" class="mono"></label><label class="fld"><span>Service type</span><input name="type" class="mono" placeholder="std_srvs/srv/Trigger"></label>`;
       $("[name=service]", top).value = sel.name || ""; $("[name=type]", top).value = type;
       const ta = $("[name=data]", form);
       const load = async () => { const t = $("[name=type]", top).value.trim(); if (!t) return; const r = await interfaceTemplate(t); ta.value = r.proto || "{}"; };
@@ -1847,11 +1829,12 @@ async function grep() {
 }
 
 /* =====================================================================
-   Board view + stats
+   Computer: load, temperature, tools
    ===================================================================== */
 async function pollStats() {
-  if (!S.connected || document.hidden) return;
+  if (!S.connected || document.hidden) return; const no = autoNo;
   try { S.stats = await api("/api/board/stats"); } catch (e) { return; }
+  if ("autostart_running" in S.stats) setAuto(S.stats.autostart_running, no);
   updateStatusBar();
   if (S.view === "board" && !$("#workbench").classList.contains("noside")) renderBoardView();
 }
@@ -1865,34 +1848,34 @@ function renderBoardView() {
   if (!S.connected) { box.innerHTML = '<div class="empty-state">Not connected</div>'; return; }
   let html = "";
   if (st) {
-    const memUsed = st.mem_total - st.mem_avail;
+    const memUsed = st.mem_total - st.mem_avail, gb = (n) => (n / 1073741824).toFixed(1);
     const tempPct = st.temp != null ? Math.max(0, Math.min(100, ((st.temp - 30) / 55) * 100)) : null;
     html += `<div class="stat-grid">
       ${statCard("cpu", "CPU", st.cpu != null ? Math.round(st.cpu) : "…", "%", st.cpu)}
       ${statCard("thermo", "Temperature", st.temp != null ? st.temp.toFixed(0) : "—", "°C", tempPct)}
-      ${statCard("memory", "Memory", fmtBytes(memUsed).split(" ")[0], " / " + fmtBytes(st.mem_total), pct(memUsed, st.mem_total))}
-      ${statCard("disk", "Disk", fmtBytes(st.disk_used).split(" ")[0], " / " + fmtBytes(st.disk_total), pct(st.disk_used, st.disk_total))}
+      ${statCard("memory", "Memory", gb(memUsed), ` / ${gb(st.mem_total)} GB`, pct(memUsed, st.mem_total))}
+      ${statCard("disk", "Disk", gb(st.disk_used), ` / ${gb(st.disk_total)} GB`, pct(st.disk_used, st.disk_total))}
       ${statCard("activity", "Load (1 min)", st.load[0]?.toFixed(2) ?? "—", ` / ${st.cpus} cores`, pct(st.load[0] || 0, st.cpus))}
       ${statCard("clock", "Up for", fmtDur(st.uptime), "", null)}
     </div>`;
-    if (st.swap_total === 0 && st.mem_total < 6e9) html += `<div class="pkg-hint" style="padding:0 2px 12px">${ic("info", "ic", "width:13px;height:13px;vertical-align:-2px;color:var(--warn)")} No swap on the board: large C++ builds can run out of memory. Keep build workers at 1–2.</div>`;
+    if (st.swap_total === 0 && st.mem_total < 6e9) html += `<div class="pkg-hint" style="padding:0 2px 12px">${ic("info", "ic", "width:13px;height:13px;vertical-align:-2px;color:var(--warn)")} No swap on the robot: large C++ builds can run out of memory. Keep build workers at 1–2.</div>`;
   } else html += '<div class="empty-state"><span class="spinner"></span></div>';
   const rows = [["Model", i.model], ["System", i.os], ["Arch", i.arch], ["Hostname", i.hostname], ["Address", (st?.ips || []).join(", ") || i.host],
     ["ROS 2", (i.ros_distros || []).join(", ") || "not found in /opt/ros"], ["Workspace", S.root || S.board?.ws], ["Login", i.key_auth ? "SSH key (passwordless)" : "password"]];
   html += `<div class="h-sub">About</div><div class="kv">${rows.filter((r) => r[1]).map(([k, v]) => `<div><span>${esc(k)}</span><span>${esc(v)}</span></div>`).join("")}</div>`;
   const noRos = !(i.ros_distros || []).length;
   html += `<div class="h-sub">Tools</div><div class="tool-list">
-    ${noRos ? `<button class="tool" data-t="install"><i style="color:var(--warn)">${icon("download")}</i><div><b>Install ROS 2 on the board</b><span>ROS 2 was not found. One click installs it (needs internet)</span></div></button>` : ""}
+    ${noRos ? `<button class="tool" data-t="install"><i style="color:var(--warn)">${icon("download")}</i><div><b>Install ROS 2 on the robot</b><span>ROS 2 was not found. One click installs it (needs internet)</span></div></button>` : ""}
     ${!i.key_auth ? `<button class="tool" data-t="key"><i>${icon("key")}</i><div><b>Set up passwordless login</b><span>Never type the password again (SSH key)</span></div></button>` : ""}
-    <button class="tool" data-t="hardware"><i>${icon("usb")}</i><div><b>Board setup & connected devices</b><span>Check the board, find sensors and microcontrollers</span></div></button>
-    <button class="tool" data-t="settings"><i>${icon("gear")}</i><div><b>Board settings</b><span>ROS version, workspace, build workers, domain ID</span></div></button>
+    <button class="tool" data-t="hardware"><i>${icon("usb")}</i><div><b>Setup and connected devices</b><span>Check the setup, find sensors and microcontrollers</span></div></button>
+    <button class="tool" data-t="settings"><i>${icon("gear")}</i><div><b>ROS and code editor</b><span>ROS version, workspace, build workers, domain ID</span></div></button>
     <button class="tool" data-t="rosdep"><i>${icon("download")}</i><div><b>Install package dependencies</b><span>rosdep install for everything in src/</span></div></button>
     <button class="tool" data-t="doctor"><i>${icon("doctor")}</i><div><b>Check ROS setup</b><span>ros2 doctor report</span></div></button>
     <button class="tool" data-t="clean"><i>${icon("broom")}</i><div><b>Clean workspace</b><span>Remove build/, install/, log/</span></div></button>
   </div>
   <div class="h-sub">Power</div><div class="tool-list">
-    <button class="tool danger" data-t="reboot"><i>${icon("refresh")}</i><div><b>Reboot board</b><span>Needs your sudo password (type it in Output)</span></div></button>
-    <button class="tool danger" data-t="poweroff"><i>${icon("power")}</i><div><b>Shut down board</b><span>Safe to unplug after the LED stops blinking</span></div></button>
+    <button class="tool danger" data-t="reboot"><i>${icon("refresh")}</i><div><b>Restart the robot</b><span>It may ask for your password</span></div></button>
+    <button class="tool danger" data-t="poweroff"><i>${icon("power")}</i><div><b>Switch the robot off</b><span>Safe to unplug after the LED stops blinking</span></div></button>
   </div>`;
   box.innerHTML = html;
   $$("[data-t]", box).forEach((b) => b.onclick = () => ({
@@ -1901,17 +1884,17 @@ function renderBoardView() {
   })[b.dataset.t]());
 }
 async function power(action) {
-  const ok = await confirmModal(action === "reboot" ? "Reboot the board?" : "Shut down the board?",
-    (action === "reboot" ? "The board restarts; the app reconnects when you click Reconnect." : "The board powers off. You'll need to unplug/replug it to start it again.") +
-    " Running nodes are stopped. If asked, type your sudo password in the Output panel.", { okLabel: action === "reboot" ? "Reboot" : "Shut down", danger: true });
+  const ok = await confirmModal(action === "reboot" ? `Restart ${robotLabel()}?` : `Switch ${robotLabel()} off?`,
+    (action === "reboot" ? "It comes back in about a minute, and the app connects again by itself." : "To start it again, unplug it and plug it in.") +
+    " Everything that runs on it stops.", { okLabel: action === "reboot" ? "Restart" : "Switch off", danger: true });
   if (!ok) return;
-  try { await post("/api/board/power", { action }); showPanel("output"); setTimeout(() => jobX.term.focus(), 200); } catch (e) { toastErr(e); }
+  try { await post("/api/board/power", { action }); showPanel("output"); if (screenNow() === "tools") setTimeout(() => jobX.term.focus(), 200); } catch (e) { toastErr(e); }
 }
 async function setupKey() {
   try {
     const r = await post("/api/install_key");
     S.info.key_auth = true;
-    toast("Passwordless login is set up", `Your key (${r.key}) was added to the board. Next time just click the board to connect.`, { type: "success" });
+    toast("Passwordless login is set up", `Your key (${r.key}) was added to the robot. Next time it connects without a password.`, { type: "success" });
     await loadConfig(); if (S.view === "board") renderBoardView();
   } catch (e) { toastErr(e, "Could not set up the key"); }
 }
@@ -1921,23 +1904,23 @@ async function setupKey() {
    ===================================================================== */
 function updateStatusBar() {
   const conn = $("#sbConn");
-  $(".dot", conn).className = "dot " + (S.connected ? "on" : "off");
-  $("span:last-child", conn).textContent = S.connected ? `${S.info.user}@${S.info.host}` : "disconnected";
+  $(".dot", conn).className = "dot " + (S.connected ? "on" : S.retrying ? "wait" : "");
+  $("span:last-child", conn).textContent = S.connected ? S.board?.name || S.info.host : S.retrying ? "Reconnecting" : "Not connected"; conn.title = S.connected ? `${S.info.user}@${S.info.host}${S.info.model ? ", " + S.info.model : ""}` : "";
   const d = rosDistro();
-  $("#sbDistro").textContent = d ? `ROS 2 ${d}${S.board?.domain_id ? " · domain " + S.board.domain_id : ""}` : "";
+  $("#sbDistro").textContent = d ? `ROS 2 ${cap(d)}${S.board?.domain_id ? " · domain " + S.board.domain_id : ""}` : "";
   const running = [...S.jobs.values()].filter((j) => j.status === "running").length;
   $("#sbJobs").innerHTML = running ? `<span class="spinner"></span>${running} running` : "";
   const probs = allProblems(), errs = probs.filter((p) => p.severity === "error").length, warns = probs.length - errs;
-  $("#sbProblems").innerHTML = `${ic("alert", "ic", errs ? "color:var(--bad)" : "")}${errs} ${ic("warn", "ic", warns ? "color:var(--warn)" : "")}${warns}`;
+  $("#sbProblems").innerHTML = probs.length ? `${errs ? ic("alert", "ic", "color:var(--bad)") + errs : ""} ${warns ? ic("warn", "ic", "color:var(--warn)") + warns : ""} ${probs.length === 1 ? "problem" : "problems"}` : "";
   const st = S.stats;
   if (st && S.connected) {
-    $("#sbCpu").innerHTML = `${ic("cpu")}${st.cpu != null ? Math.round(st.cpu) + "%" : "…"}`;
+    $("#sbCpu").textContent = `Load ${st.cpu != null ? Math.round(st.cpu) : "…"} %`;
     const t = st.temp;
-    $("#sbTemp").innerHTML = t != null ? `${ic("thermo")}${t.toFixed(0)}°C` : "";
-    $("#sbTemp").className = "sb-item link" + (t >= 80 ? " crit" : t >= 70 ? " hot" : "");
+    $("#sbTemp").textContent = t != null ? `${t.toFixed(0)} °C` : "";
+    $("#sbTemp").className = "sb-item" + (t >= 80 ? " crit" : t >= 70 ? " hot" : "");
     const used = st.mem_total - st.mem_avail;
-    $("#sbMem").innerHTML = `${ic("memory")}${(used / 1073741824).toFixed(1)} / ${(st.mem_total / 1073741824).toFixed(1)} GB`;
-    $("#sbMem").className = "sb-item link" + (pct(used, st.mem_total) > 90 ? " crit" : "");
+    $("#sbMem").textContent = `Memory ${(used / 1073741824).toFixed(1)} of ${(st.mem_total / 1073741824).toFixed(1)} GB`;
+    $("#sbMem").className = "sb-item" + (pct(used, st.mem_total) > 90 ? " crit" : "");
   } else { $("#sbCpu").innerHTML = ""; $("#sbTemp").innerHTML = ""; $("#sbMem").innerHTML = ""; }
 }
 
@@ -1947,12 +1930,12 @@ function updateStatusBar() {
 async function openSettings() {
   const b = S.board || {}, distros = S.info.ros_distros || [];
   const v = await formModal({
-    title: "Settings", icon: "gear", submitLabel: "Save", wide: true,
+    title: "ROS and code editor", icon: "gear", submitLabel: "Save", wide: true,
     fields: [
-      { type: "html", html: `<div class="h-sub">This board</div>` },
-      { key: "name", label: "Nickname", value: b.name },
+      { type: "html", html: `<div class="h-sub">This robot</div>` },
+      { key: "name", label: "Name", value: b.name },
       { key: "ros_setup", label: "ROS setup file", value: b.ros_setup, mono: true, list: distros.map((d) => `/opt/ros/${d}/setup.bash`),
-        hint: distros.length ? `Found on the board: ${distros.map((d) => `<code>${esc(d)}</code>`).join(" ")}` : "No ROS found in /opt/ros on the board." },
+        hint: distros.length ? `Found on the robot: ${distros.map((d) => `<code>${esc(d)}</code>`).join(" ")}` : "No ROS found in /opt/ros on the robot." },
       { key: "ws", label: "Workspace folder", value: b.ws, mono: true, hint: "Where your packages live (<code>src/</code>) and colcon builds." },
       { type: "html", html: '<div class="grid-2" id="setGrid"></div>' },
       { key: "colcon_args", label: "Extra colcon build arguments", optional: true, value: b.colcon_args, mono: true, placeholder: "--cmake-args -DCMAKE_BUILD_TYPE=Release" },
@@ -1963,9 +1946,9 @@ async function openSettings() {
       { key: "minimap", label: "Show minimap", type: "checkbox", value: !!S.ui.minimap },
     ],
     extra: (form) => {
-      $("#setGrid", form).innerHTML = `<label class="field"><span>Build workers</span><select name="workers">${[1, 2, 3, 4, 6].map((n) => `<option ${+b.workers === n ? "selected" : ""}>${n}</option>`).join("")}</select>
+      $("#setGrid", form).innerHTML = `<label class="fld"><span>Build workers</span><select name="workers">${[1, 2, 3, 4, 6].map((n) => `<option ${+b.workers === n ? "selected" : ""}>${n}</option>`).join("")}</select>
           <div class="hint">Parallel compile jobs. Use 1–2 on the N2 (4 GB RAM).</div></label>
-        <label class="field"><span>ROS_DOMAIN_ID <em>(optional)</em></span><input name="domain_id" value="${esc(b.domain_id || "")}" placeholder="0" inputmode="numeric">
+        <label class="fld"><span>ROS_DOMAIN_ID <em>(optional)</em></span><input name="domain_id" value="${esc(b.domain_id || "")}" placeholder="0" inputmode="numeric">
           <div class="hint">Only needed if several robots share your network.</div></label>`;
     },
     onSubmit: async (vals) => {
@@ -1976,13 +1959,12 @@ async function openSettings() {
       await post("/api/ui", S.ui);
       applyEditorPrefs(); updateChip(); updateStatusBar();
       if (wsChanged) { S.root = null; S.packages = null; loadTree(); loadPackages(); }
-      toast("Settings saved", "", { type: "success", timeout: 1800 });
     },
   });
   return v;
 }
 function showHelp() {
-  modal({ icon: "help", title: "Keyboard shortcuts", wide: true, body: `<div class="shortcuts">${SHORTCUTS.map(([k, d]) => `<div><span>${esc(d)}</span><kbd>${esc(k)}</kbd></div>`).join("")}</div>
+  modal({ icon: "help", title: "Keys for the tools", wide: true, body: `<div class="shortcuts">${SHORTCUTS.map(([k, d]) => `<div><span>${esc(d)}</span><kbd>${esc(k)}</kbd></div>`).join("")}</div>
     <p class="muted small" style="margin-top:16px">In the desktop window: <kbd>F11</kbd> full screen, <kbd>Ctrl +</kbd>/<kbd>Ctrl -</kbd> zoom.</p>`, actions: [{ label: "Close", primary: true, value: true }] });
 }
 
@@ -1992,42 +1974,42 @@ function showHelp() {
 function commands() {
   const cur = currentPackage();
   return [
-    { label: "Back to blocks", icon: "puzzle", run: () => $("#tbBlocks").click() },
+    { label: "Back to the program", icon: "blocks", run: () => showScreen("program") },
     { label: "Start here: guided tour and examples", icon: "school", run: () => openGuide() },
-    { label: "Create an example project…", icon: "school", run: () => openGuide("examples") },
-    { label: "Install ROS 2 on the board", icon: "download", run: () => installRos() },
-    { label: "New launch file…", icon: "rocket", run: () => newLaunch() },
+    { label: "Create an example project", icon: "school", run: () => openGuide("examples") },
+    { label: "Install ROS 2 on the robot", icon: "download", run: () => installRos() },
+    { label: "New launch file", icon: "rocket", run: () => newLaunch() },
     { label: "Build workspace", icon: "hammer", kbd: "Ctrl B", run: buildAll },
     cur && { label: `Build package ${cur.name}`, icon: "hammer", kbd: "Ctrl Shift B", run: () => buildPackages([cur.name]) },
-    { label: "Build selected packages…", icon: "hammer", run: pickBuildPackages },
-    { label: "Run a node or launch file…", icon: "play", kbd: "F5", run: runPicker },
+    { label: "Build selected packages", icon: "hammer", run: pickBuildPackages },
+    { label: "Run a node or launch file", icon: "play", kbd: "F5", run: runPicker },
     { label: "Stop everything", icon: "stop", kbd: "Shift F5", run: stopAll },
     { label: "Run tests", icon: "flask", run: () => startJob({ kind: "test" }) },
-    { label: "Run a shell command…", icon: "terminal", run: customCommand },
-    { label: "New package…", icon: "package", run: newPackage },
-    { label: "New node…", icon: "sparkle", run: () => newNode() },
-    { label: "New file…", icon: "filePlus", run: () => newEntry("newfile") },
-    { label: "New folder…", icon: "folderPlus", run: () => newEntry("mkdir") },
-    { label: "Upload files…", icon: "upload", run: () => pickUpload() },
+    { label: "Run a shell command", icon: "terminal", run: customCommand },
+    { label: "New package", icon: "package", run: newPackage },
+    { label: "New node", icon: "sparkle", run: () => newNode() },
+    { label: "New file", icon: "filePlus", run: () => newEntry("newfile") },
+    { label: "New folder", icon: "folderPlus", run: () => newEntry("mkdir") },
+    { label: "Upload files", icon: "upload", run: () => pickUpload() },
     { label: "Save all files", icon: "save", run: () => saveAll() },
     { label: "New terminal", icon: "terminal", run: () => newTerminal() },
-    { label: "Publish to a topic…", icon: "send", run: () => publishTopic() },
-    { label: "Call a service…", icon: "send", run: () => callService() },
+    { label: "Publish to a topic", icon: "send", run: () => publishTopic() },
+    { label: "Call a service", icon: "send", run: () => callService() },
     { label: "Show running nodes", icon: "graph", run: () => { S.rosKind = "nodes"; syncRosSeg(); showView("ros"); loadRos(); } },
     { label: "Show topics", icon: "topic", run: () => { S.rosKind = "topics"; syncRosSeg(); showView("ros"); loadRos(); } },
-    { label: "Search in files", icon: "search", kbd: "Ctrl Shift F", run: () => showView("search") },
+    { label: "Find in files", icon: "search", kbd: "Ctrl Shift F", run: () => showView("search") },
     { label: "Install dependencies (rosdep)", icon: "download", run: () => startJob({ kind: "rosdep" }) },
-    { label: "Clean workspace…", icon: "broom", run: cleanWs },
+    { label: "Clean workspace", icon: "broom", run: cleanWs },
     { label: "Check ROS setup (ros2 doctor)", icon: "doctor", run: () => startJob({ kind: "doctor" }) },
     !S.info.key_auth && { label: "Set up passwordless login", icon: "key", run: setupKey },
-    { label: "Board health", icon: "cpu", run: () => showView("board") },
-    { label: "Hardware: devices and sensors on the board", icon: "usb", run: () => showView("hardware") },
-    { label: "Check board setup", icon: "wrench", run: () => runBoardCheck({ popup: true, force: true }) },
-    { label: "Install micro-ROS on a microcontroller…", icon: "cpu", run: () => pickMicrocontroller() },
-    { label: "Settings", icon: "gear", run: openSettings },
-    { label: "Toggle terminal panel", icon: "terminal", kbd: "Ctrl `", run: togglePanel },
+    { label: "Load, temperature, memory", icon: "cpu", run: () => showView("board") },
+    { label: "Hardware: devices and sensors", icon: "usb", run: () => showView("hardware") },
+    { label: "Check the setup", icon: "wrench", run: () => runBoardCheck({ popup: true, force: true }) },
+    { label: "Install micro-ROS on a microcontroller", icon: "cpu", run: () => pickMicrocontroller() },
+    { label: "ROS and code editor", icon: "gear", run: openSettings },
+    { label: "Show or hide the terminal", icon: "terminal", kbd: "Ctrl `", run: togglePanel },
     { label: "Refresh packages", icon: "refresh", run: () => { S.packages = null; loadPackages(); } },
-    { label: "Keyboard shortcuts", icon: "help", run: showHelp },
+    { label: "Keys for the tools", icon: "help", run: showHelp },
     { label: "Disconnect", icon: "logout", run: () => disconnect() },
   ].filter(Boolean);
 }
@@ -2070,8 +2052,6 @@ function initIDE() {
   initSashes();
   initJobs();
   $$("#activity [data-view]").forEach((b) => b.onclick = () => showView(b.dataset.view, true));
-  $("#actLearn").onclick = () => openGuide();
-  $("#actHelp").onclick = showHelp;
   $$(".panel-tabs > button").forEach((b) => b.onclick = () => showPanel(b.dataset.panel));
   $("#panelHide").onclick = togglePanel;
   $("#panelMax").onclick = () => { const c = $("#center"); c.classList.toggle("maxpanel"); $("#panelMax").innerHTML = `<i>${icon(c.classList.contains("maxpanel") ? "minimize" : "maximize")}</i>`; setTimeout(fitAll, 20); };
@@ -2080,12 +2060,6 @@ function initIDE() {
   $("#tbBuild").onclick = buildAll;
   $("#tbBuildMenu").onclick = (e) => buildMenu(e.currentTarget);
   $("#tbRun").onclick = runPicker;
-  $("#tbStop").onclick = stopAll;
-  $("#tbPalette").onclick = () => openPalette("");
-  $("#tbSettings").onclick = openSettings;
-  $("#tbDisconnect").onclick = () => disconnect();
-  $("#boardChip").onclick = () => showView("board");
-  $("#tbBlocks").onclick = () => { S.ui.advanced = false; post("/api/ui", { advanced: false }).catch(() => {}); enterBlocks(); };
   // files
   $("#fNewFile").onclick = () => newEntry("newfile");
   $("#fNewDir").onclick = () => newEntry("mkdir");
@@ -2102,8 +2076,8 @@ function initIDE() {
     uploadFiles([...e.dataTransfer.files], dir);
   });
   tree.addEventListener("contextmenu", (e) => { if (e.target === tree) { e.preventDefault(); S.selPath = null; showMenu(e.clientX, e.clientY, [
-    { label: "New file…", icon: "filePlus", action: () => newEntry("newfile", S.root) }, { label: "New folder…", icon: "folderPlus", action: () => newEntry("mkdir", S.root) },
-    { label: "Upload files…", icon: "upload", action: () => pickUpload(S.root) }, { label: "Refresh", icon: "refresh", action: loadTree }]); } });
+    { label: "New file", icon: "filePlus", action: () => newEntry("newfile", S.root) }, { label: "New folder", icon: "folderPlus", action: () => newEntry("mkdir", S.root) },
+    { label: "Upload files", icon: "upload", action: () => pickUpload(S.root) }, { label: "Refresh", icon: "refresh", action: loadTree }]); } });
   // packages
   $("#pRefresh").onclick = () => loadPackages();
   $("#pNewPkg").onclick = newPackage;
@@ -2128,28 +2102,13 @@ function initIDE() {
   renderTermTabs(); renderProblems(); updateStatusBar();
 }
 
-/* global keyboard shortcuts (capture phase, before Monaco) */
-window.addEventListener("keydown", (e) => {
-  if ($("#ide").hidden) return;
-  if ($(".modal-back")) return;
-  const inTerm = !!(e.target.closest && e.target.closest(".xterm"));
-  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  const go = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
-  if (e.key === "F5" && !e.shiftKey) return go(runAgain);
-  if (e.key === "F5" && e.shiftKey) return go(stopAll);
-  if (ctrl && (e.key === "`" || e.code === "Backquote")) return go(togglePanel);
-  if (ctrl && e.shiftKey) {
-    if (k === "p") return go(() => openPalette(">"));
-    if (k === "b") return go(buildCurrent);
-    if (k === "f") return go(() => showView("search"));
-    if (k === "e") return go(() => showView("files"));
-  }
-  if (ctrl && !e.shiftKey && !e.altKey && !inTerm) {
-    if (k === "s") return go(saveActive);
-    if (k === "p") return go(() => openPalette(""));
-    if (k === "b") return go(buildAll);
-  }
-}, true);
+/** Keys of the Tools screen, called by the key handler in shell.js before the code editor sees them. Returns what to do, or nothing. */
+function toolsKey(e, k, ctrl) {
+  if (e.key === "F5") return runAgain;
+  if (ctrl && (e.key === "`" || e.code === "Backquote")) return togglePanel;
+  if (ctrl && e.shiftKey) return { p: () => openPalette(">"), b: buildCurrent, f: () => showView("search"), e: () => showView("files") }[k];
+  if (ctrl && !e.altKey && !e.target.closest?.(".xterm")) return { s: saveActive, p: () => openPalette(""), b: buildAll }[k];
+}
 window.addEventListener("beforeunload", (e) => { if ([...S.files.values()].some((f) => f.dirty)) { e.preventDefault(); e.returnValue = ""; } });
 /* used by the desktop window to warn before quitting */
 window.studioQuitInfo = () => (typeof BK !== "undefined" && BK.saveTimer && saveProgram(), [[...S.files.values()].filter((f) => f.dirty).length, [...S.jobs.values()].filter((j) => j.status === "running").length]);
@@ -2157,26 +2116,19 @@ window.studioQuitInfo = () => (typeof BK !== "undefined" && BK.saveTimer && save
 /* =====================================================================
    Boot
    ===================================================================== */
+const showNow = () => document.documentElement.classList.remove("boot");
+setTimeout(showNow, 400);      // even when the server is slow
 (async () => {
   if (document.readyState === "loading") await new Promise((r) => document.addEventListener("DOMContentLoaded", r));
-  hydrateIcons();
-  initHome();
-  connectEvents();
-  let configRead = false; try { await loadConfig(); configRead = true; } catch (e) { toastErr(e); }
-  renderBoards();
+  hydrateIcons(); initShell(); connectEvents();
+  try { await loadConfig(); S.ready = true; } catch (e) { toastErr(e); }
+  showNow(); showScreen("home");
   if (S.cfg.hint === "xcb_cursor") toast("Running in your web browser", "For the desktop window install one small library, then restart the app:\nsudo apt install libxcb-cursor0", { timeout: 0 });
   if (S.cfg.hint === "old_qt" && !store.get("oldQtHint", false)) {
     store.set("oldQtHint", true);
     toast("Running in your web browser", "This system's built-in window engine is too old for the editor. For the desktop window, run once in a terminal:\nodroid-ros-studio --install-window", { timeout: 0 });
   }
-  try {
-    const st = await api("/api/status");
-    applyStatus(st);
-    if (st.connected) { enterIDE(); return; }
-  } catch (e) {}
-  showScreen("home");
-  if (configRead && S.cfg.autoscan && !S.cfg.boards.length) {    // nothing saved yet: look for the board right away
-    const look = () => { if (!scanning && !$("#home").hidden) startScan(true); };
-    if (evWs?.readyState === 1) look(); else document.addEventListener("studio:events", look, { once: true });      // else the results get lost
-  }
+  try { const st = await api("/api/status"); if (!S.connected || st.connected) applyStatus(st); if (S.connected) enterIDE(); } catch (e) {}
+  S.booted = true;
+  if (evWs?.readyState === 1) started(); else document.addEventListener("studio:events", started, { once: true });      // before that, the results of a search would get lost
 })();

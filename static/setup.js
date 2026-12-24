@@ -55,16 +55,18 @@ const wzWire = (a, b) => `<tr><td>${a}</td><td class="to">${icon("chev")}</td><t
 /** step: "move" | "pins" | "topic" | "wheels" | "sensor" | "measure", or its number. */
 async function robotWizard({ step } = {}) {
   if (WZ?.el.isConnected) return; WZ?.dispose();
-  if (!S.connected) return toast("Connect the robot first", "The set-up tries the wheels and sensors of the real robot.", { type: "warn", actions: [{ label: "Connect", run: goHome }] });
+  if (!S.connected) return toast("Connect the robot first", "The set-up tries the wheels and sensors of the real robot.", { type: "warn", actions: [{ label: "Connect", run: askConnect }] });
   if (BK.running || BK.launching) {
     if (!(await confirmModal("A program is running", "The set-up tests the wheels itself, so the program has to stop first.", { okLabel: "Stop it and go on" }))) return;
     await stopProgram(); if (BK.running) return toast("The program is still running", "Press Stop and try again.", { type: "warn" });
   }
   if (!BK.inv) { const done = toast("One moment", "Looking at what is connected.", { timeout: 0 }); try { await loadInventory(); } finally { done(); } }
+  await ensureEditor({ open: false });      // it reads the motor block of the open program
   if (!BK.inv || WZ || !S.connected) return;
   const w = WZ = newWizard(BK.inv), steps = wizardSteps(w.kind); w.step = steps.includes(step) ? step : steps[(step | 0) - 1] || steps[0];
-  try { await modal({ icon: "wrench", title: "Set up my robot", subtitle: "Short steps. You can skip each one and come back later.", wide: true, body: w.el, actions: [], onOpen: (ctl) => { w.ctl = ctl; ctl.el.classList.add("wz-back"); $(".modal-foot", ctl.el).remove(); w.draw(); } }); }
-  finally { w.dispose(); renderDevices(); }
+  try { await modal({ icon: "wrench", title: "Set up my robot", subtitle: "Short steps. You can skip each one and come back later.", wide: true, body: w.el, actions: [], onOpen: (ctl) => { w.ctl = ctl; ctl.el.classList.add("wz-back"); $(".modal-foot", ctl.el).remove(); w.draw();
+    setTimeout(() => { for (const x of $$("*", ctl.el)) if (x.scrollTop) x.scrollTop = 0; }, 50); } }); }      // the focus goes to the name at the end; the question stays in view
+  finally { w.dispose(); refreshPage(); }
 }
 
 function newWizard(inv) {
@@ -81,9 +83,11 @@ function newWizard(inv) {
   w.start = (kind, code) => {
     if (w.test || w.closed) return;
     const t = w.test = { kind, state: "starting" }; w.err = ""; if (!w.held) w.draw();       // a redraw would take the held button away
+    const stops = BK.stops; BK.launching = (BK.launching || 0) + 1; runButton();      // the big Stop works from now on
     t.done = (async () => {
-      try { await runCode(code, { mode: "robot", name: "setup" }); if (w.closed || t.stop) await stopProgram(); }       // closed or stopped while it was still starting
+      try { await runCode(code, { mode: "robot", name: "setup" }); if (w.closed || t.stop) await stopProgram(); else if (BK.stops !== stops && t.state !== "on") { t.stop = true; w.over(t); } }       // closed or stopped while it was still starting
       catch (e) { t.error = e.message; w.over(t); }
+      finally { BK.launching--; runButton(); }
     })();
   };
   /** Ends the test and waits until the robot has really finished it. quiet: the page changes, so its result does not matter. */
@@ -167,7 +171,8 @@ function newWizard(inv) {
     const on = (id, fn) => { const b = $(`[data-w=${id}]`, w.el); if (b) b.onclick = fn; };
     on("stop", () => w.stop()); on("back", () => w.turnPage("back", -1)); on("skip", () => w.turnPage("skip", 1)); on("next", () => w.next()); on("close", () => w.ctl.close());
     $$("[data-step]", w.el).forEach((b) => b.onclick = () => w.go(b.dataset.step));
-    const nx = $("[data-w=next]", w.el); if (nx) nx.disabled = w.busy || !!w.test && ["drive", "turn"].includes(w.test.kind) || page.ready?.(w) === false;
+    const nx = $("[data-w=next]", w.el); if (nx && $(".wz-step .btn.primary", w.el)) nx.classList.remove("primary");      // one blue button: the step itself comes first
+    if (nx) nx.disabled = w.busy || !!w.test && ["drive", "turn"].includes(w.test.kind) || page.ready?.(w) === false;
     page.wire?.(w, (sel, fn) => $$(sel, w.el).forEach((b) => fn(b))); w.status(); w.number();
     if (had) $(`[data-w=${had}]`, w.el)?.focus();
   };
@@ -181,7 +186,7 @@ const WIZARD_PAGES = {
       ${wzChoice("kind", "pins", w.kind === "pins", "Two motors on a motor driver", "A small board like the L298N or TB6612, with wires to the pins.", robotSvg({ cls: "small", on: "left" }))}
       ${wzChoice("kind", "ros", w.kind === "ros", "It is a ROS robot", w.inv.ros ? "Its own ROS program drives the wheels." : "ROS 2 was not found on this robot.", robotSvg({ cls: "small" }))}
       ${wzChoice("kind", "none", w.kind === "none", "No wheels", "It only measures, shows or moves servos.", robotSvg({ cls: "small", wheels: false }))}</div>
-      <label class="field"><span>What is it called?</span><input data-w="name" maxlength="24" value="${esc(w.name)}"></label>`,
+      <label class="fld"><span>What is it called?</span><input data-w="name" maxlength="24" value="${esc(w.name)}"></label>`,
     wire(w, all) { all("[data-kind]", (b) => b.onclick = () => { w.kind = b.dataset.kind; w.draw(); }); $("[data-w=name]", w.el).oninput = (e) => w.name = e.target.value; },
     // wheels on pins are only stored once the pins were chosen, on the next page
     result: (w) => (w.kind === "pins" && w.inv.robot?.drive?.kind !== "pins" ? null : { name: robotName(w.name), ...(w.kind === "pins" ? {} : { drive: { kind: w.kind, ...(w.kind === "ros" && w.topic ? { topic: w.topic } : {}) } }) }),
@@ -191,8 +196,8 @@ const WIZARD_PAGES = {
     html(w) {
       const t = w.inv.drive_topics || [];
       return `<h4>Where does it listen for drive commands?</h4>${t.length ? `<p>These programs on the robot wait for drive commands right now.</p><div class="wz-choices list">${t.map((x) => wzChoice("topic", x, w.topic === x, x)).join("")}</div>`
-        : `<p>Nothing listens for drive commands at the moment. If you know the name, type it. Most robots use <code>/cmd_vel</code>. Start the robot's own driver before you drive (Advanced, Packages).</p>`}
-        <label class="field"><span>Topic</span><input data-w="topic" class="mono" value="${esc(w.topic)}" spellcheck="false"></label>`;
+        : `<p>Nothing listens for drive commands at the moment. If you know the name, type it. Most robots use <code>/cmd_vel</code>. Start the robot's own driver before you drive (Tools, Packages).</p>`}
+        <label class="fld"><span>Topic</span><input data-w="topic" class="mono" value="${esc(w.topic)}" spellcheck="false"></label>`;
     },
     wire(w, all) { all("[data-topic]", (b) => b.onclick = () => { w.topic = b.dataset.topic; w.draw(); }); $("[data-w=topic]", w.el).oninput = (e) => w.topic = e.target.value.trim(); },
     result: (w) => (/^\/?[A-Za-z_][\w/]{0,99}$/.test(w.topic) ? { drive: { kind: "ros", topic: w.topic[0] === "/" ? w.topic : "/" + w.topic } } : "Please choose or type a topic, like /cmd_vel."),
@@ -210,7 +215,7 @@ const WIZARD_PAGES = {
       return `<h4>Which pins go to the motor driver?</h4><p>These are free. If your wires are somewhere else, click a name and then the pin. Swapped wires don't matter, the next step finds that out.</p>
         <div class="wz-slots"><div><em>Left motor</em>${[0, 1, 2].map(slot).join("")}</div><div><em>Right motor</em>${[3, 4, 5].map(slot).join("")}</div></div>
         ${w.slot % 3 === 2 ? `<p class="wz-note">ENA and ENB set the speed. If the driver has a little jumper there instead of a wire: ${wzButton("nowire", "No wire", "sm")}</p>` : ""}
-        <div class="wz-pins">${Array.from({ length: 40 }, (_, i) => pin(i + 1)).join("")}</div>${blind ? `<p class="wz-note">I can't see the pins of this board, so please check the numbers yourself.</p>` : ""}
+        <div class="wz-pins">${Array.from({ length: 40 }, (_, i) => pin(i + 1)).join("")}</div>${blind ? `<p class="wz-note">I can't see the pins of this robot, so please check the numbers yourself.</p>` : ""}
         <table class="wz-wires">${this.slots.map(([s, , name], k) => (used[k] ? wzWire(`Driver <b>${name}</b>`, `pin <b class="${s}">${used[k]}</b>`) : "")).join("")}${wzWire("Driver <b>GND</b>", "a <b>GND</b> pin, for example 6, and minus of the battery")}</table>
         <p class="wz-note">The motors need their own battery on the driver. Never power them from the pins.</p>`;
     },
@@ -268,7 +273,7 @@ const WIZARD_PAGES = {
       return `<h4>Do you have an ultrasonic sensor?</h4><p>The HC-SR04 is the one with two round “eyes”. It lets the robot see what is in front.${others.length ? ` I already found: ${esc(others.map((s) => s.label).join(", "))}.` : ""}</p>
         <div class="wz-choices two">${wzChoice("has", "yes", w.has === "yes", "Yes, it has one", "", EYES_SVG)}${wzChoice("has", "no", w.has === "no", "No", "")}</div>
         ${w.has !== "yes" ? "" : `<div class="wz-two even"><table class="wz-wires">${wzWire("<b>VCC</b>", "a <b>5V</b> pin, for example 2")}${wzWire("<b>GND</b>", "a <b>GND</b> pin, for example 6")}${wzWire("<b>TRIG</b>", `pin ${pick("trig")}`)}${wzWire("<b>ECHO</b>", `1 kΩ resistor, then pin ${pick("echo")}`)}${wzWire("the same pin", "2 kΩ resistor, then <b>GND</b>")}</table>
-        <div class="wz-live"><b class="n">–</b><div class="bar"><i></i></div><div class="wz-status" aria-live="polite"></div>${w.test ? wzButton("endtest", "End the test") : wzButton("try", "Try it", "primary")}</div></div><p class="wz-warn">Don't leave out the two resistors: ECHO gives 5 V, and the pins of the board take only 3.3 V.</p>`}`;
+        <div class="wz-live"><b class="n">–</b><div class="bar"><i></i></div><div class="wz-status" aria-live="polite"></div>${w.test ? wzButton("endtest", "End the test") : wzButton("try", "Try it", "primary")}</div></div><p class="wz-warn">Don't leave out the two resistors: ECHO gives 5 V, and the pins of the robot take only 3.3 V.</p>`}`;
     },
     status: (w) => (w.test?.state === "starting" ? "Getting ready…" : w.test ? (typeof w.reading === "number" ? "It works. Move your hand in front of it." : w.reading === null ? "No answer yet. Hold your hand in front of it. If nothing comes, check the four wires." : "Move your hand in front of it.") : w.readings ? "It works." : ""),
     number(w) { const n = $(".wz-live .n", w.el); if (!n) return; const v = w.reading, ok = typeof v === "number"; n.textContent = ok ? `${Math.round(v)} cm` : "–"; $(".bar i", w.el).style.width = (ok ? Math.min(100, v / 2) : 0) + "%"; w.status(); },
@@ -328,11 +333,11 @@ const WIZARD_PAGES = {
   end: {
     html(w) {
       const r = w.inv.robot, d = r?.drive || {}, row = (ok, t) => `<li class="${ok ? "ok" : ""}">${icon(ok ? "check" : "info")}<span>${esc(t)}</span></li>`;
-      if (!r) return `<h4>Nothing changed</h4><p>You skipped all the steps. You find the set-up again under Devices.</p>`;
+      if (!r) return `<h4>Nothing changed</h4><p>You skipped all the steps. You find the set-up again on the Robot page.</p>`;
       return `<h4>${esc(r.name)} is ready</h4><div class="wz-two"><div>${robotSvg({ wheels: d.kind !== "none" })}</div><ul class="wz-sum">${row(true, driveWords(d))}
         ${d.kind === "pins" ? row(w.done.has("wheels"), w.done.has("wheels") ? "The wheels turn the right way" : "The wheels were not tested") : ""}${d.kind === "none" ? "" : row(d.measured, d.measured ? `${Math.round(d.top_cm_s)} cm per second at full speed` : "The speed was not measured, so distances are a guess")}
         ${row(!!(w.inv.sources?.distance || []).length, (w.inv.sources?.distance || []).length ? `It looks ahead with: ${(w.inv.sources.distance[0].label)}` : "It has no distance sensor, so it can't avoid things")}</ul></div>
-        <p>${wheelBlocks(bkSave()).length ? "The open program has its own motor or speed block, and that one wins. Remove it, then the program uses what we found out." : "Every program knows this robot now."} You can change it any time under Devices, My robot.</p>`;
+        <p>${wheelBlocks(bkSave()).length ? "The open program has its own motor or speed block, and that one wins. Remove it, then the program uses what we found out." : "Every program knows this robot now."} You can change it any time on the Robot page.</p>`;
     },
   },
 };

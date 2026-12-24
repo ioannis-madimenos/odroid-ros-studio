@@ -1,0 +1,6 @@
+/* Settings and Help. */
+.looks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; } .looks button { padding: 0; border: 1px solid var(--line2); border-radius: 14px; background: var(--surface); overflow: hidden; text-align: left; } .looks button:hover { border-color: var(--field); } .looks button[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.looks button > span { display: flex; align-items: center; justify-content: space-between; min-height: 41px; padding: 0 14px; font-weight: 560; } .looks .ic { width: 16px; height: 16px; color: var(--accent); } .looks svg.lk { display: block; width: 100%; }
+.looks .both { position: relative; } .looks .both > div { position: absolute; inset: 0; clip-path: polygon(56% 0, 100% 0, 100% 100%, 44% 100%); }
+.li.key { min-height: 44px; padding: 4px 0; } .li.key kbd { color: var(--text); } #settingsPage div.li { cursor: pointer; }
+.news { display: grid; gap: 14px; margin-bottom: 20px; } .news > div { display: flex; gap: 14px; } .news .ic { flex: none; width: 20px; height: 20px; margin-top: 1px; color: var(--accent); } .news b { display: block; font-weight: 580; } .news small { display: block; font-size: 13.5px; color: var(--text2); }

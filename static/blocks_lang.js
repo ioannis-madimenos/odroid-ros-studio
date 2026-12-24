@@ -12,7 +12,7 @@ const Lang = (() => {
     "=": ["equals", "is equal to", "equal to", "==", "="], "!=": ["is not equal to", "is not", "!=", "≠"],
     "<=": ["is at most", "<=", "is less than or equal to"], ">=": ["is at least", ">=", "is greater than or equal to"],
     backward: ["back", "backwards", "reverse"], forward: ["ahead", "forwards", "straight", "straight ahead"],
-    "tilt_fb": ["tilt", "pitch"], tilt_lr: ["roll"], heading: ["compass", "heading", "direction"], cpu_temp: ["cpu temperature"], light: ["brightness"],
+    "tilt_fb": ["tilt", "pitch"], tilt_lr: ["roll"], heading: ["compass", "heading", "direction"], cpu_temp: ["board temperature", "cpu temperature", "processor temperature"], cpu_load: ["board load", "cpu load", "processor load"], light: ["brightness"],
     distance: ["the distance", "distance in front", "front distance"], temperature: ["the temperature", "temp"], humidity: ["the humidity"], shake: ["shake"],
     True: ["on", "yes", "true"], False: ["off", "no", "false"] };
   const COMPARE = [["is less than or equal to", "<="], ["is greater than or equal to", ">="], ["is not equal to", "!="], ["is at most", "<="], ["is at least", ">="],

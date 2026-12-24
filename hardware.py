@@ -89,11 +89,11 @@ def evaluate_checks(kv: dict, laptop_epoch: float, ws_ok: bool) -> list:
         skew = 0
     synced = kv.get("NTP") == "yes"
     if skew > 120:
-        add("time", "Board clock", "fail", f"The board's clock is off by {fmt_seconds(skew)}.",
+        add("time", "Clock of the robot", "fail", f"The robot's clock is off by {fmt_seconds(skew)}.",
             "The ODROID N2 has no clock battery. A wrong date breaks installing software "
             "(“Release file is not valid yet”) and confuses ROS timestamps.", "time")
     else:
-        add("time", "Board clock", "ok" if synced else "info",
+        add("time", "Clock of the robot", "ok" if synced else "info",
             "Correct" + ("" if synced else " (automatic time sync is off)"),
             "", None if synced else "time")
 
@@ -148,10 +148,10 @@ def evaluate_checks(kv: dict, laptop_epoch: float, ws_ok: bool) -> list:
         None if not missing_tools or not apt else "hwtools")
 
     if not on("NET"):
-        add("net", "Internet on the board", "warn", "The board can't reach packages.ros.org.",
+        add("net", "Internet on the robot", "warn", "The robot can't reach packages.ros.org.",
             "Installing ROS packages and micro-ROS needs internet. Check the cable/Wi-Fi.")
     if not on("SUDO_NOPASS"):
-        add("sudo", "Administrator password", "info", "Fixes will ask for your board password once.", "")
+        add("sudo", "Administrator password", "info", "Fixes will ask for the password of your robot once.", "")
     return checks
 
 
@@ -169,7 +169,7 @@ FIXES = {
               "sudo apt-get install -y ros-dev-tools || sudo apt-get install -y python3-colcon-common-extensions python3-rosdep"),
     "rosdep": ("Set up rosdep",
                "ls /etc/ros/rosdep/sources.list.d 2>/dev/null | grep -q . || sudo rosdep init\nrosdep update"),
-    "time": ("Set the board clock",
+    "time": ("Set the clock of the robot",
              "sudo timedatectl set-ntp false 2>/dev/null || true\nsudo date -s @{epoch}\n"
              "sudo timedatectl set-ntp true 2>/dev/null || true"),
     "swap": ("Create a 2 GB swap file",
@@ -179,8 +179,8 @@ FIXES = {
              "  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null\n"
              "fi\nfree -h"),
     "groups": ("Allow access to devices",
-               "for g in dialout i2c gpio video plugdev input; do getent group $g >/dev/null && "
-               "sudo usermod -aG $g \"$USER\"; done\necho 'Done. Reconnect to the board so it takes effect.'"),
+               "bad=; for g in dialout i2c gpio video plugdev input; do if getent group $g >/dev/null; then "
+               "sudo usermod -aG $g \"$USER\" || bad=1; fi; done\n[ -z \"$bad\" ] || exit 1\necho 'Done. Reconnect to the robot so it takes effect.'"),
     "i2cdev": ("Load the I2C driver",
                "sudo modprobe i2c-dev\necho i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null"),
     "brltty": ("Remove brltty", "sudo apt-get remove -y brltty"),

@@ -198,6 +198,7 @@ class Job:
         self.ended = None
         self.buffer = bytearray()
         self.total = 0  # bytes produced so far (the buffer keeps only the tail)
+        self.stops, self.restarting = 0, False      # how often it was stopped by its own button; its Restart is under way
 
     def summary(self):
         return {"id": self.id, "title": self.title, "kind": self.kind, "status": self.status,
@@ -218,11 +219,13 @@ def conn_alive(conn) -> bool:
 class Studio:
     def __init__(self):
         self.conn = None
+        self.seen = False         # there was a connection, and nobody has said yet that it is gone
         self.sftp = None
         self.info = {}
         self.board = None
         self.jobs = {}
         self.next_job = 1
+        self.stops = 0            # how often the user pressed Stop
         self.clients = set()
         self.lock = asyncio.Lock()
         self.cpu_prev = None
@@ -237,7 +240,7 @@ class Studio:
 
     def require(self):
         if not self.connected:
-            raise AppError("Not connected to a board.", 409)
+            raise AppError("Not connected to a robot.", 409)
         return self.conn
 
     async def broadcast(self, message: dict):
@@ -328,7 +331,7 @@ INSTALL_ROS = r"""set -e
 CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
 case "$CODENAME" in
   jammy) D=humble;; noble) D=jazzy;; resolute) D=lyrical;;
-  *) echo "Automatic install supports Ubuntu 22.04, 24.04 and 26.04. This board runs: $PRETTY_NAME"; exit 1;;
+  *) echo "Automatic install supports Ubuntu 22.04, 24.04 and 26.04. This robot runs: $PRETTY_NAME"; exit 1;;
 esac
 echo "Installing ROS 2 $D for $PRETTY_NAME."
 echo "This downloads about 300 MB and takes 10-30 minutes on an ODROID N2. Type your password if asked."
@@ -452,7 +455,7 @@ def build_command(spec: dict) -> tuple:
         ids = [i for i in spec.get("ids") or [] if i in hardware.FIXES]
         if not ids:
             raise AppError("Nothing to fix.")
-        return "Fix board setup", wrap_command(hardware.fix_script(ids, time.time()), False, ros=False)
+        return "Fix the robot setup", wrap_command(hardware.fix_script(ids, time.time()), False, ros=False)
     elif kind == "blocks_deps":
         try:
             cmd = blocks_api.install_packages_command(spec.get("packages") or [])
@@ -503,12 +506,17 @@ def ros_distro_name() -> str:
     return m.group(1) if m else ((studio.info.get("ros_distros") or ["humble"])[-1])
 
 
+def in_bash(command: str) -> str:
+    """For any login shell of the robot user: fish, for example, would refuse a whole line with a "for" in it."""
+    return "bash -c " + shlex.quote(command)
+
+
 async def run_remote(command: str, timeout: float = 40):
     conn = studio.require()
     try:
-        return await asyncio.wait_for(conn.run(command, check=False), timeout)
+        return await asyncio.wait_for(conn.run(in_bash(command), check=False), timeout)
     except asyncio.TimeoutError:
-        raise AppError("The board did not answer in time.", 504)
+        raise AppError("The robot did not answer in time.", 504)
 
 
 # --------------------------------------------------------------------------
@@ -586,7 +594,8 @@ async def api_ui_save(request):
     d = await request.json()
     cfg = load_config()
     cfg["ui"].update({k: v for k, v in d.items() if k in ("fontSize", "autoSave", "wordWrap", "minimap", "sidebar", "bottomHeight", "advanced")
-                      or k in ("missions", "seen") and isinstance(v, dict) and len(json.dumps(v)) < 20000})
+                      or k == "look" and v in ("dark", "light", "auto") or k in ("autoConnect", "moreBlocks") and isinstance(v, bool)
+                      or k in ("missions", "seen", "faces") and isinstance(v, dict) and len(json.dumps(v)) < 20000})
     save_config(cfg)
     return web.json_response(cfg["ui"])
 
@@ -617,7 +626,7 @@ def connect_error(host: str, exc: BaseException) -> AppError:
         return AppError("Something answers at this address, but the login service (SSH) is off or still starting. "
                         f"Wait a minute and try again. ({raw})", 502)
     if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or codes & {errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN}:
-        return AppError(f"Nothing answers at this address. Is the board on and on the same network? ({raw})", 504)
+        return AppError(f"Nothing answers at this address. Is the robot on and on the same network? ({raw})", 504)
     return AppError(f"I can't reach {host}. ({raw})", 502)
 
 
@@ -627,7 +636,7 @@ async def board_host_key(host: str, port: int):
     except (OSError, asyncio.TimeoutError, asyncssh.ConnectionLost) as exc:
         raise connect_error(host, exc)
     if key is None:
-        raise AppError("Could not read the host key from the board.", 502)
+        raise AppError("Could not read the host key from the robot.", 502)
     return key
 
 
@@ -657,7 +666,12 @@ async def api_connect(request):
     KNOWN_HOSTS.touch(mode=0o600, exist_ok=True)
 
     async with studio.lock:
+        if studio.connected and board.get("id") == (studio.board or {}).get("id") and (host, port, user) == tuple(studio.info.get(k) for k in ("host", "port", "user")):
+            return web.json_response(status_payload())      # another window was faster: never end its connection for a second one to the same robot
+        others = studio.connected
         await studio.disconnect()
+        if others:                    # it was another robot. Told now, because the login below may fail
+            await studio.broadcast({"type": "status", **status_payload()})
         if d.get("trust"):
             key = await board_host_key(host, port)
             line = f"{known_hosts_pattern(host, port)} {key.export_public_key('openssh').decode().strip()}\n"
@@ -670,24 +684,24 @@ async def api_connect(request):
         except asyncssh.HostKeyNotVerifiable:
             if trusted_keys_for(host, port):
                 raise AppError(
-                    "The board's identity key CHANGED since you last connected. This is normal after "
-                    "re-flashing the board; otherwise someone may be intercepting the connection.",
+                    "The robot's identity key CHANGED since you last connected. This is normal after "
+                    "re-flashing the robot; otherwise someone may be intercepting the connection.",
                     409, host_key_changed=True)
             key = await board_host_key(host, port)
-            raise AppError("First connection to this board: please confirm its fingerprint.", 409,
+            raise AppError("First connection to this robot: please confirm its fingerprint.", 409,
                            need_trust=True, fingerprint=key.get_fingerprint(), algorithm=key.algorithm.decode())
         except asyncssh.PermissionDenied:
-            raise AppError("Wrong user or password." if password else "This board needs a password.", 401,
+            raise AppError("Wrong user or password." if password else "This robot needs a password.", 401,
                            need_password=True)
         except (OSError, asyncio.TimeoutError, asyncssh.ConnectionLost) as exc:
             raise connect_error(host, exc)
 
-        studio.conn = conn
+        studio.conn, studio.seen = conn, True
         studio.sftp = await conn.start_sftp_client()
-        probe = await conn.run(
+        probe = await conn.run(in_bash(
             "echo \"$HOME\"; ls /opt/ros 2>/dev/null | tr '\\n' ' '; echo; "
             "tr -d '\\0' < /proc/device-tree/model 2>/dev/null; echo; "
-            ". /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\"; uname -m; hostname", check=False)
+            ". /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\"; uname -m; hostname"), check=False)
         lines = (probe.stdout or "").split("\n") + [""] * 6
         home, distros, model, os_name, arch, hostname = (x.strip() for x in lines[:6])
         distros = distros.split()
@@ -758,7 +772,7 @@ async def api_install_key(request):
            f"(grep -qxF {q} ~/.ssh/authorized_keys || echo {q} >> ~/.ssh/authorized_keys) && echo OK")
     res = await run_remote(cmd, 20)
     if "OK" not in (res.stdout or ""):
-        raise AppError("Could not add the key on the board: " + (res.stderr or "").strip())
+        raise AppError("Could not add the key on the robot: " + (res.stderr or "").strip())
     if studio.board:
         studio.board["key_auth"] = True
         upsert_board(studio.board)
@@ -983,7 +997,7 @@ async def api_fs_write(request):
         try:
             current = (await studio.sftp.stat(path)).mtime or 0
             if current != expected:
-                raise AppError("The file changed on the board since you opened it.", 409, conflict=True)
+                raise AppError("The file changed on the robot since you opened it.", 409, conflict=True)
         except asyncssh.SFTPNoSuchFile:
             pass
     data = str(d.get("content", "")).encode("utf-8")
@@ -1492,7 +1506,7 @@ async def api_hardware_node(request):
     except (TypeError, ValueError):
         raise AppError("Invalid bus or address")
     port = dev_arg(d) if tmpl == "serial_bridge" else "/dev/ttyUSB0"
-    base = await ensure_python_package(HW_PKG, "Nodes for the sensors and devices connected to this board")
+    base = await ensure_python_package(HW_PKG, "Nodes for the sensors and devices connected to this robot")
     target = f"{base}/{HW_PKG}/{name}.py"
     if await sftp_exists(target) and not d.get("overwrite"):
         raise AppError(f"{name}.py already exists in {HW_PKG}.", 409, exists=True, file=target)
@@ -1633,8 +1647,11 @@ async def pump_job(job: Job):
     await studio.broadcast({"type": "exit", "job": job.id, "code": job.code, "summary": job.summary()})
 
 
+MOVES = ("run", "launch", "custom", "pub", "call")        # what may move the robot, like moveJobs() on the page
+
+
 async def start_job(spec: dict) -> Job:
-    conn = studio.require()
+    conn, asked = studio.require(), studio.stops
     title, command = build_command(spec)
     cols, rows = int(spec.get("cols") or 120), int(spec.get("rows") or 30)
     job = Job(studio.next_job, title, command, spec)
@@ -1649,6 +1666,8 @@ async def start_job(spec: dict) -> Job:
         studio.jobs.pop(old.id, None)
     asyncio.create_task(pump_job(job))
     await studio.broadcast({"type": "start", "job": job.summary()})
+    if studio.stops != asked and job.kind in MOVES:      # Stop was pressed while it was starting
+        await stop_job(job)
     return job
 
 
@@ -1687,25 +1706,36 @@ async def stop_job(job: Job):
 
 async def api_job_stop(request):
     job = get_job(request)
+    job.stops += 1
     await stop_job(job)
     return web.json_response(job.summary())
 
 
 async def api_jobs_stop_all(request):
+    studio.stops += 1
     for job in list(studio.jobs.values()):
         await stop_job(job)
     return web.json_response({"ok": True})
 
 
 async def api_job_restart(request):
-    old = get_job(request)
-    if old.status == "running":
-        await stop_job(old)
-        for _ in range(40):
-            if old.status != "running":
-                break
-            await asyncio.sleep(0.25)
-    job = await start_job(dict(old.spec))
+    old = job = get_job(request)
+    if old.restarting:                       # a second click: one new copy is enough
+        return web.json_response(old.summary())
+    asked, old.restarting = (studio.stops, old.stops), True
+    try:
+        if old.status == "running":
+            await stop_job(old)
+            for _ in range(40):
+                if old.status != "running":
+                    break
+                await asyncio.sleep(0.25)
+        if (studio.stops, old.stops) == asked:       # else Stop was pressed meanwhile
+            job = await start_job(dict(old.spec))
+            if old.stops != asked[1]:                # or while the new one was starting
+                await stop_job(job)
+    finally:
+        old.restarting = False
     return web.json_response(job.summary())
 
 
@@ -1771,8 +1801,8 @@ STATS_CMD = ("cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null | tr '\\n' '
              "grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo | awk '{print $2}' | tr '\\n' ' '; echo; "
              "cat /proc/loadavg; head -1 /proc/stat; nproc; df -B1 --output=size,used / | tail -1; "
              "cut -d' ' -f1 /proc/uptime; "
-             "cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null | sort -n | tail -1; "
-             "ip -4 -o addr show scope global 2>/dev/null | awk '{print $2\"=\"$4}' | tr '\\n' ' '; echo")
+             "echo $(cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq 2>/dev/null | sort -n | tail -1); "       # always one line
+             "ip -4 -o addr show scope global 2>/dev/null | awk '{print $2\"=\"$4}' | tr '\\n' ' '; echo; " + blocks_api.AUTO_NAME)
 
 
 async def api_board_stats(request):
@@ -1789,7 +1819,7 @@ async def api_board_stats(request):
         freq = int(lines[7]) * 1000 if lines[7].strip().isdigit() else 0
         ips = lines[8].split()
     except (ValueError, IndexError):
-        raise AppError("Could not read board stats")
+        raise AppError("Could not read the health of the robot")
     usage = None
     if cpu:
         idle, total = cpu[3] + (cpu[4] if len(cpu) > 4 else 0), sum(cpu)
@@ -1801,7 +1831,7 @@ async def api_board_stats(request):
         "temp": max(temps) if temps else None, "temps": temps,
         "mem_total": mem[0], "mem_avail": mem[1], "swap_total": mem[2], "swap_free": mem[3],
         "load": [float(x) for x in load] if load else [], "cpus": ncpu, "cpu": usage,
-        "disk_total": disk[0], "disk_used": disk[1], "uptime": uptime, "freq": freq, "ips": ips,
+        "disk_total": disk[0], "disk_used": disk[1], "uptime": uptime, "freq": freq, "ips": ips, "autostart_running": lines[9].strip(),
     })
 
 
@@ -1858,7 +1888,7 @@ async def ws_term(request):
     ws = web.WebSocketResponse(heartbeat=20)
     await ws.prepare(request)
     if not studio.connected:
-        await ws.send_str("\r\n\x1b[31mNot connected to a board.\x1b[0m\r\n")
+        await ws.send_str("\r\n\x1b[31mNot connected to a robot.\x1b[0m\r\n")
         await ws.close()
         return ws
     cols, rows = int(request.query.get("cols", 100)), int(request.query.get("rows", 28))
@@ -1911,18 +1941,19 @@ async def ws_term(request):
 
 async def watchdog(app):
     """Tell the UI when the SSH connection drops on its own (board rebooted, Wi-Fi lost...)."""
-    was = False
     while True:
         await asyncio.sleep(3)
+        if studio.lock.locked():      # somebody is connecting or disconnecting, and says so at the end
+            continue
         now = studio.connected
-        if was and not now:
+        if studio.seen and not now:
             for job in studio.jobs.values():
                 if job.status == "running":
                     job.status, job.code, job.ended = "exited", -1, time.time()
-            lost = dict(studio.info)
+            lost = {"lost": dict(studio.info)} if studio.conn else {}      # without a connection somebody has disconnected
             studio.conn = studio.sftp = None
-            await studio.broadcast({"type": "status", **status_payload(), "lost": lost})
-        was = now
+            await studio.broadcast({"type": "status", **status_payload(), **lost})
+        studio.seen = now
 
 
 # --------------------------------------------------------------------------

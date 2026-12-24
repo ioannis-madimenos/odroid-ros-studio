@@ -164,7 +164,7 @@ const missionNext = (after = 0) => [...MISSIONS.slice(after), ...MISSIONS.slice(
 function missionLoaded() {
   const m = missionOpen(), v = MissionView; Object.assign(v, { state: null, hint: 0, allTools: false, shown: "" }); if (m && v.id !== m.id) v.tries[m.id] = 0; v.id = m?.id || "";
   if (m) { v.held ||= BK.wantMode !== "practice"; BK.wantMode = "practice"; if (BK.mode === "robot" && !BK.running) setMode("practice"); }
-  else if (v.held) { v.held = false; BK.wantMode = ""; }      // Practice was the mission's choice, not the user's
+  else if (v.held) { v.held = false; BK.wantMode = ""; if (!BK.running) setMode("robot"); }      // Practice was the mission's choice, not the user's
   missionShow();
 }
 /** Brings the card, the block groups and the map in line with the mission. Safe to call at any time, also after a change of mode. */
@@ -205,7 +205,7 @@ function missionAct(what, m) {
   else if (what === "solution") missionSolution(m);
   else if (what === "block") { const b = BK.ws.getBlockById(v.state?.block); if (b) { BK.ws.centerOnBlock(b.id); Blockly.common?.setSelected?.(b); } else toast("That block is gone", "You changed the program since then."); }
   else if (what === "next") startMission(MISSIONS[missionNo(m)]?.id);
-  else if (what === "robot") { if (S.connected && typeof robotWizard === "function") robotWizard(); else goHome(); }
+  else if (what === "robot") { if (S.connected && typeof robotWizard === "function") robotWizard(); else askConnect(); }
 }
 function missionHint(m) {
   const v = MissionView, box = $("#bkMission .ms-hint"), n = v.hint, last = n >= m.hints.length; if (!box || !n) return; box.hidden = false;
@@ -227,7 +227,7 @@ async function missionsDialog() {
     const b = document.createElement("button"), best = missionBest(m.id); b.dataset.id = m.id; b.className = m === next ? "on" : "";
     b.append(roomPicture(missionWorld(m), 96)); b.insertAdjacentHTML("beforeend", `<div><b>${missionNo(m)}. ${esc(m.title)}</b><span>${esc(m.goal)}</span></div>${missionStars(best)}`); body.appendChild(b);
   }
-  const id = await modal({ icon: "rocket", title: "Missions", subtitle: solved ? `${solved} of ${MISSIONS.length} solved.${next ? "" : " You did them all!"}` : "Eight small challenges in the practice room. They check themselves.", wide: true, body, actions: [{ label: "Close", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.id)) });
+  const id = await modal({ icon: "rocket", title: "Missions", subtitle: solved ? `${solved} of ${MISSIONS.length} solved.${next ? "" : " You did them all!"}` : "Eight small challenges in the practice room. They check themselves.", wide: "more", body, actions: [{ label: "Close", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.id)) });
   if (id) await startMission(id);
 }
 /** Opens a mission: your own attempt if there is one, else a new program with the first blocks. */
@@ -237,7 +237,6 @@ async function startMission(id) {
     if ($("#blocks").hidden) { BK.noGallery = true; try { await enterBlocks(); } finally { BK.noGallery = false; } }
     if (!(await mayLeave())) return;
     if (BK.running || BK.launching) await stopProgram();
-    if (BK.mode === "robot") { BK.wantMode = "practice"; setMode("practice"); }
     const name = missionName(m), { programs } = await api("/api/blocks/programs");
     for (const p of programs.filter((x) => x.name.startsWith(name) && /^( \d+)?$/.test(x.name.slice(name.length)))) {      // the newest attempt comes first
       const old = await api("/api/blocks/program?" + qs({ name: p.name })).catch(() => null);      // damaged: begin a new one
@@ -256,7 +255,7 @@ async function missionBegin(m) {
 function leaveMission() {
   if (!missionOpen()) return; if (BK.running || BK.launching) stopProgram();
   delete BK.meta.mission; missionLoaded(); changed("mission");
-  toast("You left the mission", "The program is still yours. Missions are in the menu next to its name.");
+  toast("You left the mission", "The program is still yours. Missions are under Help.");
 }
 
 if (typeof module !== "undefined") module.exports = { MISSIONS, judge, feed, missionById, missionName, missionWorld, missionBlocks, missionCard, missionMissing };
