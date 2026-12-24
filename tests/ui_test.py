@@ -17,14 +17,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu --autoplay-policy=no-user-gesture-required --disable-audio-output")
 try:
-    from PySide6.QtCore import QEvent, QPointF, Qt, QUrl
+    from PySide6.QtCore import QEvent, QEventLoop, QPointF, Qt, QTimer, QUrl
     from PySide6.QtGui import QKeyEvent, QMouseEvent
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QApplication
 except ImportError:
     try:
-        from PyQt6.QtCore import QEvent, QPointF, Qt, QUrl
+        from PyQt6.QtCore import QEvent, QEventLoop, QPointF, Qt, QTimer, QUrl
         from PyQt6.QtGui import QKeyEvent, QMouseEvent
         from PyQt6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
         from PyQt6.QtWebEngineWidgets import QWebEngineView
@@ -246,6 +246,14 @@ def main():
             app.sendEvent(to, QMouseEvent(t, p, to.mapToGlobal(p), none if kind == "move" else left, none if kind == "release" else left, Qt.KeyboardModifier.NoModifier))
         page.runJavaScript("window.__qtDone = (window.__qtDone || 0) + 1; 0")
 
+    def spin(seconds):
+        """A real event loop, as in the app. With pauses in between, the engine of Ubuntu 24.04 needs 12 seconds for a page."""
+        loop = QEventLoop()
+        QTimer.singleShot(int(seconds * 1000), loop.quit)
+        loop.exec()
+        while asked:
+            in_the_window(*asked.pop(0))
+
     def js(code, limit=240):
         """Runs an async function body in the page and waits for it. Its sleep() also waits until the server has answered and the page is drawn."""
         code = "const sleep = window.settle || ((ms) => new Promise((r) => setTimeout(r, ms))); " + code
@@ -253,12 +261,7 @@ def main():
         box, end = [], time.monotonic() + limit
         while time.monotonic() < end:
             page.runJavaScript("JSON.stringify(window.__r ?? null)", lambda v: box.append(v)) if QApplicationIsPySide else page.runJavaScript("JSON.stringify(window.__r ?? null)", box.append)
-            t = time.monotonic() + 0.05
-            while time.monotonic() < t:
-                app.processEvents()
-                while asked:
-                    in_the_window(*asked.pop(0))
-                time.sleep(0.005)
+            spin(0.05)
             if box and box[-1] not in (None, "", "null"):
                 r = json.loads(box[-1])
                 if "err" in r:
@@ -272,8 +275,7 @@ def main():
         page.load(QUrl(url))
         end = time.monotonic() + 20
         while not done and time.monotonic() < end:
-            app.processEvents()
-            time.sleep(0.01)
+            spin(0.02)
         js("const t = Date.now(); while (typeof enterBlocks !== 'function' || typeof robotWizard !== 'function') { if (Date.now() - t > 8000) throw new Error('scripts missing'); await new Promise((r) => setTimeout(r, 50)); }")
         js(SETTLE + helpers + "await until(() => S.ready && screenNow()); window.atStart = [screenNow(), document.getElementById('home').innerText, BK.mode]; await enterBlocks(); setMode('practice', true); await until(() => BK.ws && BK.name); await sleep(700); document.getElementById('modalRoot').innerHTML = '';")
 

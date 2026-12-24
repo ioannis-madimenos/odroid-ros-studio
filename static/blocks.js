@@ -245,7 +245,7 @@ function initBin() {
   new MutationObserver(() => work.classList.toggle("drop-now", box.classList.contains("blocklyToolboxDelete"))).observe(box, { attributes: true, attributeFilter: ["class"] });
   BK.ws.addChangeListener((e) => {
     if (e.type === Blockly.Events.BLOCK_DELETE && !e.wasShadow) { const l = BK.ws.trashcan.contents; if (Removed.skip.delete(e.blockId) || !e.recordUndo) l.splice(0, l.length, ...Removed.kept); else Removed.kept = [...l]; }
-    else if (e.type === Blockly.Events.BLOCK_CREATE) { fresh = e.blockId; setTimeout(() => { fresh = ""; }, 400); }      // just pulled out of a group: nobody wants to throw it away yet
+    else if (e.type === Blockly.Events.BLOCK_CREATE && e.group !== OPENING) { fresh = e.blockId; setTimeout(() => { fresh = ""; }, 400); }      // just pulled out of a group: nobody wants to throw it away yet
     else if (e.type === Blockly.Events.BLOCK_DRAG) work.classList.toggle("dropping", e.isStart && e.blockId !== fresh);
   });
 }
