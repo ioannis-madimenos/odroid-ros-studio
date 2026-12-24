@@ -107,6 +107,16 @@ def typed_words_stay_when_another_window_saves():
 
 
 @case
+def opening_is_not_a_change():
+    r"""
+    await setMode("practice", true); const raf = window.requestAnimationFrame, own = window.fetch, saved = [], text = "when the program starts\n    beep"; await openText("Slow A", text); await openText("Slow B", text); await sleep(900);
+    try { window.requestAnimationFrame = (f) => raf(() => setTimeout(f, 200)); window.fetch = (u, o) => { if (u === "/api/blocks/program" && o?.method === "POST") saved.push(JSON.parse(o.body).name); return own(u, o); };      // a computer that draws late
+      await openProgram("Slow A"); await openProgram("Slow B"); await new Promise((r) => setTimeout(r, 1300)); same([saved, BK.saveTimer, BK.ws.getUndoStack().length], [[], 0, 0], "nothing saved, nothing to undo");
+      addNode(newBlock("say")); await until(() => saved.length, 3000, "a real change is saved"); same(saved, ["Slow B"]); await until(() => BK.ws.getUndoStack().length, 2000, "and can be undone"); } finally { window.requestAnimationFrame = raf; window.fetch = own; }
+    """
+
+
+@case
 def typed_words_never_replace_newer_blocks_unasked():
     r"""
     await setMode("practice", true); const save = (text, reason) => post("/api/blocks/program", { name: "Shared2", data: LangProgram("when the program starts\n    " + text), reason }), w = $("#bkWords"), type = () => { blocksTab("words"); w.value = 'when the program starts\n    say "typed"'; w.oninput(); };

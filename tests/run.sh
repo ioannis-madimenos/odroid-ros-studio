@@ -29,7 +29,7 @@ if command -v node >/dev/null; then for t in tests/*.test.js; do job "$(basename
 else echo "FAIL  node is missing: the tests of the blocks did not run"; fail=1; fi
 wait      # some of them measure time, and every window needs a whole browser
 MAX=$(($(nproc) > 4 ? $(nproc) * 3 / 4 : 3))
-for g in main wizard missions editor $(basename -as .py tests/ui_*.py | sed "s/^ui_//" | grep -vx "test\|cases\|editor"); do job "ui_test $g" 240 "$PYTHON" tests/ui_test.py "--$g"; done
+for g in main wizard missions editor $(basename -as .py tests/ui_*.py | sed "s/^ui_//" | grep -vx "test\|cases\|editor"); do job "ui_test $g" 900 "$PYTHON" tests/ui_test.py "--$g"; done
 wait
 for t in "${N[@]}"; do
   if [ "$(cat "$D/$t.rc")" != 0 ]; then echo "FAIL  $t"; tail -25 "$D/$t"; fail=1

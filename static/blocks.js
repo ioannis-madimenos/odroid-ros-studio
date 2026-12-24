@@ -210,8 +210,9 @@ function initBlocks() {
   flyouts();
   canvasMenus(); initZoom(); initBin();
   BK.ws.addChangeListener((e) => {
+    if (e.group === OPENING) BK.ws.clearUndo();      // on a slow computer this arrives when BK.loading is long over
     undoButtons(); if (e.type === Blockly.Events.VIEWPORT_CHANGE) showZoom(); else if (!e.isUiEvent) showEmpty();
-    if (e.isUiEvent || BK.loading) return;
+    if (e.isUiEvent || BK.loading || e.group === OPENING) return;
     if (e.type === Blockly.Events.BLOCK_CHANGE && e.element === "field") refreshDependent(e.blockId, e.name);
     changed();
   });
@@ -341,12 +342,14 @@ async function openLast() {
   loadProgram("My program", LangProgram(`when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); if (!BK.noGallery) gallery(true);
 }
 const LangProgram = (text) => Lang.program(text, { smart: smartValue }).program;
+/** The mark on what the canvas reports because a program was opened, and not changed by the user. */
+const OPENING = "opening";
 function loadProgram(name, data, tidyUp = true) {
   const { studio, ...tree } = splitKnown(data).program; let broken = null;
   BK.loading = true; BK.wordsEdited = BK.wordsOld = false; clearTimeout(BK.saveTimer); BK.saveTimer = 0; BK.reason = "";
-  BK.moreUsed = false; exchanging(true);
+  BK.moreUsed = false; exchanging(true); Blockly.Events.setGroup(OPENING);
   try { BK.ws.clear(); Blockly.serialization.workspaces.load(tree, BK.ws); BK.moreUsed = BK.ws.getAllBlocks(false).some((b) => !b.isShadow() && b.type !== "compare" && !DEF[b.type]?.literal && CAT_MORE.includes(DEF[b.type]?.cat)); const tops = tree.blocks?.blocks || []; if (tidyUp || (tops.length > 1 && tops.some((b) => b.x === undefined))) layout(); viewStart(); }      // without places the stacks would lie on top of each other
-  catch (e) { broken = e; }
+  catch (e) { broken = e; } finally { Blockly.Events.setGroup(false); }
   BK.readOnly = !!broken; BK.meta = { ...(studio || {}) };      // a program that did not open completely is never saved over
   finishLoad(name);
   if (broken) showError(`“${name}” could not be opened completely. Your file is safe: nothing is saved while it looks like this.`, null, broken.message, { title: "This program is damaged", copy: true });

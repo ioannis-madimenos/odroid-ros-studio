@@ -170,6 +170,14 @@ def reconnect_after_ros_was_installed():
 
 
 @case
+def the_code_editor_has_its_helper():
+    r"""
+    await monacoReady; const box = document.createElement("div"); box.style = "position:fixed;left:0;top:0;width:600px;height:300px"; document.body.append(box); const m = (t) => monacoRef.editor.createModel(t, "python"), d = monacoRef.editor.createDiffEditor(box), a = m("one\ntwo"), b = m("one\nthree");
+    try { d.setModel({ original: a, modified: b }); await until(() => d.getLineChanges()?.length === 1, 8000, "an answer of the helper"); } finally { d.dispose(); a.dispose(); b.dispose(); box.remove(); }
+    """
+
+
+@case
 def files_of_another_robot_are_never_written_to_this_one():
     r"""
     const L = LINK, [a, b] = savedRobots(), writes = [], own = window.fetch, status = (board) => evHandlers.status.forEach((f) => f({ connected: !!board, info: board ? { host: board.host, user: "odroid", home: "/home/odroid", ros_distros: [] } : {}, board, jobs: [] })), names = () => [...S.files.keys()], file = (path, dirty) => S.files.set(path, { path, dirty, board: a.id, mtime: 1, saved: "", model: monacoRef.editor.createModel("mine", "python", monacoRef.Uri.file(path)) });

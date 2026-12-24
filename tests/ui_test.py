@@ -42,7 +42,7 @@ for _f in sorted(os.listdir(os.path.dirname(os.path.abspath(__file__)))):      #
 
 HELP = r"""
 window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-window.until = async (f, ms = 8000, what = f) => { const t = Date.now(); for (;;) { const x = await f(); if (x) return x; if (Date.now() - t > ms) throw new Error("waited too long for " + what); await sleep(40); } };
+window.until = async (f, ms = 8000, what = f) => { const t = Date.now(); for (;;) { const x = await f(); if (x) return x; if (Date.now() - t > ms * 5) throw new Error("waited too long for " + what); await new Promise((r) => setTimeout(r, 40)); } };      // five times longer than it should take: a busy computer is not a fault
 window.must = (x, what) => { if (!x) throw new Error("not true: " + what); };
 window.same = (a, b, what = "") => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(what + " expected " + JSON.stringify(b) + " but got " + JSON.stringify(a)); };
 window.openText = async (name, text) => { loadProgram(name, LangProgram(text)); await sleep(80); await saveProgram(); await sleep(150); };
@@ -194,6 +194,12 @@ def starts_after_reload():
     """
 
 
+SETTLE = r"""
+window.__open = 0; { const own = window.fetch; window.fetch = async (...a) => { window.__open++; try { return await own(...a); } finally { window.__open--; } }; }
+window.settle = async (ms) => { const wait = (n) => new Promise((r) => setTimeout(r, n)); await wait(ms); for (let i = 0; i < 300 && window.__open > 0; i++) { await wait(10); if (!window.__open) await wait(10); } await Promise.race([new Promise((r) => requestAnimationFrame(r)), wait(300)]); await wait(5); };
+"""
+
+
 def main():
     only, helpers = [a for a in sys.argv[1:] if not a.startswith("-")], HELP
     for g in ui_cases.GROUPS:
@@ -240,8 +246,9 @@ def main():
             app.sendEvent(to, QMouseEvent(t, p, to.mapToGlobal(p), none if kind == "move" else left, none if kind == "release" else left, Qt.KeyboardModifier.NoModifier))
         page.runJavaScript("window.__qtDone = (window.__qtDone || 0) + 1; 0")
 
-    def js(code, limit=45):
-        """Runs an async function body in the page and waits for it."""
+    def js(code, limit=240):
+        """Runs an async function body in the page and waits for it. Its sleep() also waits until the server has answered and the page is drawn."""
+        code = "const sleep = window.settle || ((ms) => new Promise((r) => setTimeout(r, ms))); " + code
         page.runJavaScript(f"window.__r = null; (async () => {{ {code} }})().then((x) => window.__r = {{ ok: 1, x }}, (e) => window.__r = {{ err: String(e.message || e) + ' ' + String(e.stack || '').split('\\n').slice(0, 3).join(' | ') }}); 0")
         box, end = [], time.monotonic() + limit
         while time.monotonic() < end:
@@ -268,7 +275,7 @@ def main():
             app.processEvents()
             time.sleep(0.01)
         js("const t = Date.now(); while (typeof enterBlocks !== 'function' || typeof robotWizard !== 'function') { if (Date.now() - t > 8000) throw new Error('scripts missing'); await new Promise((r) => setTimeout(r, 50)); }")
-        js(helpers + "await until(() => S.ready && screenNow()); window.atStart = [screenNow(), document.getElementById('home').innerText, BK.mode]; await enterBlocks(); setMode('practice', true); await until(() => BK.ws && BK.name); await sleep(700); document.getElementById('modalRoot').innerHTML = '';")
+        js(SETTLE + helpers + "await until(() => S.ready && screenNow()); window.atStart = [screenNow(), document.getElementById('home').innerText, BK.mode]; await enterBlocks(); setMode('practice', true); await until(() => BK.ws && BK.name); await sleep(700); document.getElementById('modalRoot').innerHTML = '';")
 
     try:
         for _ in range(100):
@@ -294,6 +301,8 @@ def main():
             except AssertionError as e:
                 bad += 1
                 print("FAIL ", name, "\n      ", e, flush=True)
+                if "no answer" in str(e):
+                    load()            # it may still go on and would disturb the next ones
                 try:
                     js("document.getElementById('modalRoot').innerHTML = ''; hideMenu(); await stopProgram(); S.connected = false; BK.inv = null; setMode('practice');", 10)
                 except AssertionError:

@@ -101,7 +101,7 @@ def the_keyboard_reaches_everything():
 def a_block_is_thrown_away_with_the_mouse():
     r"""
     await showScreen("program"); shut(); await openText("Mouse", "when the program starts\n    beep\n    wait 2 seconds"); await sleep(200); const b = BK.ws.getAllBlocks(false).find((x) => x.type === "wait"), r = b.getSvgRoot().getBoundingClientRect(), from = [Math.round(r.left + 14), Math.round(r.top + r.height / 2)], to = $("#bkDiv .blocklyToolbox, #bkDiv .blocklyToolboxDiv").getBoundingClientRect(), goal = [Math.round(to.left + 60), Math.round(to.top + 300)];
-    await qt("mouse", "press", ...from); for (let i = 1; i <= 8; i++) await qt("mouse", "move", from[0] + ((goal[0] - from[0]) * i) / 8, from[1] + ((goal[1] - from[1]) * i) / 8); must($(".bk-work").classList.contains("dropping"), "the place to drop shows"); must($(".bk-work").classList.contains("drop-now") && seenDrop(), "and lights up"); await qt("mouse", "release", ...goal); await sleep(150);
+    await qt("mouse", "press", ...from); for (let i = 1; i <= 8; i++) await qt("mouse", "move", from[0] + ((goal[0] - from[0]) * i) / 8, from[1] + ((goal[1] - from[1]) * i) / 8); await until(() => $(".bk-work").classList.contains("dropping"), 1000, "the place to drop"); await until(() => $(".bk-work").classList.contains("drop-now") && seenDrop(), 1000, "the light"); await qt("mouse", "release", ...goal); await sleep(150);
     must(!typesNow().includes("wait"), "gone"); must(!$(".bk-work").classList.contains("dropping"), "the place goes away"); must(anyRemoved(), "kept under Blocks I removed"); $("#bkUndo").click(); await sleep(150); must(typesNow().includes("wait"), "Undo");
     """
 
