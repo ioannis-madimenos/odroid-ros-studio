@@ -541,7 +541,7 @@ class SimWorld:
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             note("The practice room could not be read, so this is the living room.")
             self._load(LIVING)
-        self.bumped, self.hits = False, []           # hits: bumps that still have to be reported
+        self.bumped, self.hits, self.near = False, [], 0.0       # hits: bumps that still have to be reported
 
     def _load(self, d):
         self.W, self.H = _finite((d["w"], d["h"]), 2)
@@ -579,11 +579,14 @@ class SimWorld:
         """Move for dt seconds. Returns the cm driven."""
         self.th = (self.th + ang * dt) % (2 * math.pi)
         d = lin * 100 * dt
-        hit = d != 0 and abs(d) > self._way(0 if d > 0 else 180, self.R) + 1e-7       # just touching is not a bump
+        way = self._way(0 if d > 0 else 180, self.R)
+        hit = d != 0 and abs(d) > way + 1e-7         # just touching is not a bump
         if hit and not self.bumped:
             self.hits.append({"x": round(self.x, 1), "y": round(self.y, 1), "blocks": sorted(set(_active.values()))})
-        self.bumped = hit
+        # steps differ in length, on Windows a lot: one that still fits before the wall does not end this bump
+        self.bumped = hit or self.bumped and d != 0 and way < self.near
         if hit:
+            self.near = abs(d)
             return 0.0
         self.x, self.y = self.x + math.cos(self.th) * d, self.y - math.sin(self.th) * d
         return abs(d)

@@ -700,7 +700,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.robot.conn = mock.Mock(run=run)
         loop = "for i in $(seq 2); do echo \"it's $i\"; done; exit 3"
         await RUN_REMOTE(loop)
-        for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish")):
+        for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish") if BASH else ()):      # "bash" of Windows is WSL
             r = subprocess.run([shell, "-c", said[0]], capture_output=True, text=True, timeout=20, env={"HOME": str(self.tmp), "PATH": os.environ["PATH"]})
             self.assertEqual((r.stdout, r.returncode), ("it's 1\nit's 2\n", 3), (shell, r.stderr))
         self.assertEqual(shlex.split(said[0]), ["bash", "-c", loop])

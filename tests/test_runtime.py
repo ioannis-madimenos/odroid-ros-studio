@@ -941,6 +941,17 @@ class Practice(unittest.TestCase):
         self.assertLess(abs(e[0]["x"] - 139), 4)
         self.assertTrue([t for t in r.texts if t.startswith("Bump!")])
 
+    def test_one_push_is_one_bump(self):
+        w = rt.SimWorld({**rt.LIVING, "boxes": [[150, 100, 20, 80]]})
+        for dt in (0.05, 0.05, 0.016, 0.003, 0.03, 0.047, 0.016, 0.062) * 20:      # steps of different length, like those of a coarse clock
+            w.step(0.4, 0, dt)
+        self.assertGreater(w.x, 136)
+        self.assertEqual(len(w.hits), 1)
+        w.step(0, 0, 0.05), w.step(0.4, 0, 0.05)                  # it stood still, and pushes again
+        self.assertEqual(len(w.hits), 2)
+        w.step(-0.4, 0, 0.5), [w.step(0.4, 0, 0.05) for _ in range(20)]      # away, and back
+        self.assertEqual(len(w.hits), 3)
+
     def test_blue_is_not_there(self):
         w = {**rt.LIVING, "balls": {"red": [345, 60]}}
         r = self.play(start('follow_color("blue", 60)'), w, limit=21)
