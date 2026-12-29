@@ -546,9 +546,13 @@ class Safety(unittest.TestCase):
         code = "import sys, time\nsys.path.insert(0, %r)\nimport blocks_runtime as rt\nfrom blocks_runtime import *\n" % ROOT + textwrap.dedent('''
             class P:
                 pwm, open = {}, {}
-                def write(self, p, on): print("PIN", p, int(on), flush=True)
-                def pulse(self, p, t, per): print("PWM", p, t, flush=True)
-                def all_off(self): print("ALLOFF", flush=True)
+                def out(self, *words):                       # a whole line at once: other threads write with emit()
+                    with rt._out_lock:
+                        sys.stdout.write(" ".join(map(str, words)) + "\\n")
+                        sys.stdout.flush()
+                def write(self, p, on): self.out("PIN", p, int(on))
+                def pulse(self, p, t, per): self.out("PWM", p, t)
+                def all_off(self): self.out("ALLOFF")
             rt.pins = P()
             motor_pins(11, 13, 12, 15, 16, 33)
         ''') + textwrap.dedent(body) + "\nrun()\n"
