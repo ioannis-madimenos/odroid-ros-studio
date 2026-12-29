@@ -31,8 +31,11 @@ from aiohttp import web  # noqa: E402
 
 import blocks_api as api  # noqa: E402
 import blocks_runtime as rt  # noqa: E402
+import computer  # noqa: E402
 import server  # noqa: E402
 
+BASH = os.name != "nt" and shutil.which("bash")
+needs_bash = unittest.skipUnless(BASH, "the pretend robot needs bash")
 WATCHDOG, RUN_REMOTE, WRAP = server.watchdog, server.run_remote, server.wrap_command      # the tests replace them
 LIVING = {"v": 1, "id": "living", "name": "Living room", "w": 400, "h": 300, "start": [60, 135, 0], "boxes": [[130, 45, 42, 38]],
           "balls": {"red": [345, 60]}, "zones": [{"id": "star", "name": "Star", "x": 10, "y": 10, "w": 40, "h": 40, "color": "#ffcc00"}],
@@ -83,6 +86,8 @@ class FakeRobot:
             f = self.home / ".odroid_blocks" / "robot.json"
             inv = {**self.inv, **({"robot": json.loads(f.read_text())} if f.exists() else {})}
             return subprocess.CompletedProcess(command, 0, api.MARK + json.dumps(inv) + "\n", "")
+        if not BASH:                             # on Windows its commands simply succeed
+            return mock.Mock(stdout="", stderr="", returncode=0, exit_status=0)
         r = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=20,
                            env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"})
         r.exit_status = r.returncode
@@ -345,6 +350,42 @@ class Api(unittest.IsolatedAsyncioTestCase):
         async with self.http.post("/api/ui", data="{") as r:
             self.assertEqual(r.status, 400)
 
+    async def test_names_that_windows_refuses(self):
+        names = ["Mission 1: Wake up", "What?", 'a<b>|"*', "C: drive", "A:b", "con", "Aux.json", "LPT1 ", "dots..", "100%25 sure", "Γειά σου"]
+        for windows in {os.name == "nt", True}:
+            with mock.patch.object(api, "to_file_name", lambda n, w=windows: computer.to_file_name(n, w)), \
+                    mock.patch.object(api, "from_file_name", lambda n, w=windows: computer.from_file_name(n, w)):
+                for n, name in enumerate(names):
+                    await self.save(name, program(1))
+                    await self.save(name, program(n + 2), reason="fix")
+                names = [n.strip() for n in names]
+                self.assertEqual({p["name"] for p in (await self.get("/api/blocks/programs"))["programs"]}, set(names))
+                for f in self.programs.rglob("*") if windows else ():
+                    self.assertNotRegex(f.name, r'[<>:"|?*]|[. ]$')
+                for n, name in enumerate(names):
+                    self.assertEqual(await self.get("/api/blocks/program", name=name), program(n + 2))
+                    self.assertEqual([v["blocks"] for v in await self.versions(name)], [1])
+                    await self.post("/api/blocks/op", {"op": "rename", "name": name, "to": name + "?"})
+                    await self.post("/api/blocks/op", {"op": "delete", "name": name + "?"})
+                files = (await self.get("/api/blocks/bin"))["files"]
+                self.assertEqual({f["name"] for f in files}, {n + "?" for n in names})
+                for f in files:
+                    self.assertEqual((await self.post("/api/blocks/op", {"op": "undelete", "file": f["file"]}))["name"], f["name"])
+                    self.assertEqual([v["blocks"] for v in await self.versions(f["name"])], [1])
+            shutil.rmtree(self.programs)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows makes no difference between capitals and small letters")
+    async def test_only_capitals_change(self):
+        await self.save("dance", program(1))
+        await self.save("dance", program(2), reason="fix")
+        await self.save("Other", program(1))
+        await self.post("/api/blocks/op", {"op": "rename", "name": "dance", "to": "OTHER"}, 409)
+        await self.post("/api/blocks/op", {"op": "rename", "name": "dance", "to": "dance"}, 409)
+        await self.post("/api/blocks/op", {"op": "rename", "name": "dance", "to": "Dance"})
+        r = await self.get("/api/blocks/programs")
+        self.assertEqual((sorted(p["name"] for p in r["programs"]), r["caseless"]), (["Dance", "Other"], True))
+        self.assertEqual([v["blocks"] for v in await self.versions("Dance")], [1])
+
     async def test_text_that_is_not_real_text(self):
         data = {"blocks": {"blocks": [{"type": "say", "fields": {"X": "\ud83e"}}]}}      # half an emoji
         await self.save("A", data)
@@ -384,6 +425,11 @@ class Api(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.05)
         return r if status != 200 else json.loads(next(e["text"] for e in self.robot.events if e.get("t") == "log"))
+
+    async def test_what_a_practice_program_prints(self):
+        await self.post("/api/blocks/run", {"name": "p", "mode": "practice", "code": "print('a ✓')\nprint()\nprint('b')"})
+        await self.until(lambda: any(e.get("t") == "ended" for e in self.robot.events))
+        self.assertEqual([e["text"] for e in self.robot.events if e.get("t") == "log"], ["a ✓", "b"])
 
     async def test_the_world_reaches_the_program(self):
         self.assertEqual(await self.practice(world=LIVING), [["--sim", "--world", "world.json"], LIVING])
@@ -458,6 +504,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         await self.post("/api/blocks/robot", ROBOT, 409)
 
     # ---------- starting with the robot ----------
+    @needs_bash
     async def test_autostart_tells_which_version_is_on_the_robot(self):
         inv = await self.get("/api/blocks/inventory")
         self.assertEqual((inv["autostart"], inv["autostart_hash"]), ("", ""))
@@ -476,6 +523,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         inv = await self.get("/api/blocks/inventory")
         self.assertEqual((inv["autostart"], inv["autostart_hash"]), ("", ""))
 
+    @needs_bash
     async def test_a_new_name_reaches_the_robot(self):
         for n in ("A", "B"):
             await self.save(n, program(1))
@@ -500,6 +548,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
         await self.post("/api/blocks/op", {"op": "rename", "name": "D", "to": "E"})
         self.assertTrue((self.programs / "E.json").exists())
 
+    @needs_bash
     async def test_only_the_users_stop_ends_the_program_that_started_with_the_robot(self):
         home, on = self.robot.home, self.robot.home / "on"
         for name, text in (("pgrep", 'case "$*" in *autostart*) test -e "$HOME/on";; *) exit 1;; esac'), ("sleep", "exit 0"),
@@ -651,11 +700,12 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.robot.conn = mock.Mock(run=run)
         loop = "for i in $(seq 2); do echo \"it's $i\"; done; exit 3"
         await RUN_REMOTE(loop)
-        for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish")):
+        for shell in filter(shutil.which, ("sh", "bash", "zsh", "fish") if BASH else ()):      # "bash" of Windows is WSL
             r = subprocess.run([shell, "-c", said[0]], capture_output=True, text=True, timeout=20, env={"HOME": str(self.tmp), "PATH": os.environ["PATH"]})
             self.assertEqual((r.stdout, r.returncode), ("it's 1\nit's 2\n", 3), (shell, r.stderr))
         self.assertEqual(shlex.split(said[0]), ["bash", "-c", loop])
 
+    @needs_bash
     async def test_the_login_files_of_the_robot_never_get_what_is_meant_for_the_program(self):
         link, home = SlowLink(), self.robot.home
         link.go.set()
@@ -800,6 +850,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
                 await WATCHDOG(None)
             self.assertEqual(["lost" in e for e in self.robot.events], [lost])
 
+    @needs_bash
     async def test_what_the_autostart_program_said(self):
         self.assertEqual(await self.get("/api/blocks/autostart_log"), {"text": "", "time": None})
         f = self.robot.home / ".odroid_blocks" / "autostart.log"
@@ -835,6 +886,14 @@ class Api(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(asyncssh, "get_server_host_key", fail):
             return (await self.post("/api/connect", {"host": "odroid.local", "user": "odroid", **more}, status))["error"]
 
+    @staticmethod
+    def windows_error(number):
+        if os.name == "nt":
+            return OSError(None, "what Windows says", None, number)
+        e = OSError(errno.EINVAL, "what Windows says")
+        e.winerror = number
+        return e
+
     async def test_connection_errors_in_plain_words(self):
         name = "I can't find a device called odroid.local on this network. (Name or service not known)"
         off = "Something answers at this address, but the login service (SSH) is off or still starting. Wait a minute and try again. ("
@@ -845,10 +904,26 @@ class Api(unittest.IsolatedAsyncioTestCase):
                                   (asyncssh.ConnectionLost("Connection lost"), off, 502), (ConnectionResetError(errno.ECONNRESET, "Connection reset by peer"), off, 502),
                                   (asyncio.TimeoutError(), silent, 504), (OSError(errno.EHOSTUNREACH, "No route to host"), silent + "No route to host)", 504),
                                   (OSError(errno.ENETUNREACH, "Network is unreachable"), silent, 504), (both(errno.EHOSTUNREACH), silent, 504),
+                                  (self.windows_error(1225), off, 502), (self.windows_error(121), silent, 504), (self.windows_error(1231), silent, 504), (self.windows_error(1232), silent, 504),
+                                  (OSError("Multiple exceptions: [WinError 1232] The network location cannot be reached, [WinError 1232] ..."), silent, 504),
                                   (OSError(errno.EPERM, "Operation not permitted"), "I can't reach odroid.local. (Operation not permitted)", 502)):
             for how in ({}, {"trust": True}, {"first": False}):          # while connecting, while trusting, while asking who it is
                 said = await self.connect(exc, status, **how)
                 self.assertTrue(said.startswith(want), (exc, how, said))
+
+    async def test_lists_of_known_devices_from_windows_programs(self):
+        key = lambda: asyncssh.generate_private_key("ssh-ed25519").export_public_key("openssh").decode().strip()  # noqa: E731
+        server.KNOWN_HOSTS.parent.mkdir(parents=True)
+        lines = f"10.0.0.5 {key()}\r\n10.0.0.6 {key()}"
+        for raw in (lines.encode(), b"\xef\xbb\xbf" + lines.encode(), lines.encode("utf-16")):
+            server.KNOWN_HOSTS.write_bytes(raw)
+            self.assertEqual([bool(server.trusted_keys_for(h, 22)) for h in ("10.0.0.5", "10.0.0.6", "10.0.0.7")], [True, True, False])
+            self.assertEqual(server.KNOWN_HOSTS.read_bytes(), lines.encode() + b"\n")
+            self.assertEqual(computer.forget_known_host(server.KNOWN_HOSTS, "10.0.0.5"), 1)
+            self.assertEqual([bool(server.trusted_keys_for(h, 22)) for h in ("10.0.0.5", "10.0.0.6")], [False, True])
+        server.KNOWN_HOSTS.write_text("damaged\n")
+        r = await self.post("/api/connect", {"host": "10.0.0.5", "user": "odroid"}, 400)
+        self.assertIn("known", r["error"])
 
     async def test_the_identity_of_the_board_is_still_checked(self):
         key = mock.Mock(algorithm=b"ssh-ed25519", get_fingerprint=lambda: "SHA256:abc")
@@ -856,7 +931,7 @@ class Api(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(asyncssh, "get_server_host_key", mock.AsyncMock(return_value=key)):
             r = await self.post("/api/connect", {"host": "odroid.local", "user": "odroid"}, 409)
         self.assertEqual((r["need_trust"], r["fingerprint"], r["algorithm"]), (True, "SHA256:abc", "ssh-ed25519"))
-        self.assertEqual(connect.call_args.kwargs["known_hosts"], str(server.KNOWN_HOSTS))
+        self.assertIsInstance(connect.call_args.kwargs["known_hosts"], type(asyncssh.import_known_hosts("")), "None or () would trust everybody")
         self.assertEqual(server.KNOWN_HOSTS.read_text(), "", "nothing is trusted without asking")
 
 

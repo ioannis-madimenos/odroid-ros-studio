@@ -16,6 +16,18 @@ CSS = {f: re.sub(r"/\*.*?\*/", "", read("static", f), flags=re.S) for f in sorte
 JS = {f: read("static", f) for f in sorted(os.listdir(STATIC)) if f.endswith(".js")}
 
 
+class Packages(unittest.TestCase):
+    def test_every_module_is_in_the_packages(self):
+        for script in (("packaging", "build_deb.sh"), ("packaging", "windows", "build.py")):
+            for f in os.listdir(ROOT):
+                if f.endswith(".py"):
+                    self.assertRegex(read(*script), rf"\b{re.escape(f)}\b", script)
+
+    def test_the_taskbar_of_windows_knows_the_app(self):
+        app_id = re.search(r'^WINDOWS_APP_ID = "(.+?)"', read("computer.py"), re.M)[1]
+        self.assertIn(f'!define APP_ID "{app_id}"', read("packaging", "windows", "installer.nsi"))
+
+
 class OldEngines(unittest.TestCase):
     """Chromium 102, the engine of Ubuntu 22.04 and 24.04."""
 

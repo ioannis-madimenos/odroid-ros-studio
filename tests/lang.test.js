@@ -110,7 +110,7 @@ check("every block makes valid Python", () => {
   const src = fs.readFileSync(f, "utf8"), rt = fs.readFileSync(path.join(__dirname, "../blocks_runtime.py"), "utf8");
   for (const n of new Set([...src.matchAll(/(?<![\w."])([a-z_]\w*)\(/g)].map((m) => m[1]))) if (!["range", "int", "stack_1", "forever"].includes(n) && !/^(stack_|my_|f_)/.test(n)) assert.ok(new RegExp(`^def ${n}\\(`, "m").test(rt), "missing in runtime: " + n);
 });
-const r = spawnSync("python3", ["-m", "py_compile", ...files], { encoding: "utf8" }); if (r.status) { bad++; console.log("FAIL python", r.stderr.slice(0, 1500)); }
+const r = spawnSync(process.env.PYTHON || "python3", ["-m", "py_compile", ...files], { encoding: "utf8" }); if (r.status !== 0) { bad++; console.log("FAIL python", String(r.stderr || r.error).slice(0, 1500)); }
 fs.rmSync(tmp, { recursive: true });
 check("search", () => { for (const [q, id] of [["led", "pin_set"], ["obstacle", "explore"], ["servo", "servo"], ["temperature", null], ["graph", "show"]]) { const f = L.search(q); assert.ok(f.length, q); if (id) assert.strictEqual(f[0].id, id, q + " -> " + f[0].id); } });
 // --- 3.1: how people really talk ---

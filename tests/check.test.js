@@ -205,7 +205,7 @@ test("all scripts of the page can live together", () => {      // plain scripts 
   assert.ok(own.length > 5); new (require("vm").Script)(own.map((f) => fs.readFileSync(f, "utf8")).join("\n;\n"));
 });
 
-const r = spawnSync(PY, ["-m", "py_compile", ...files], { encoding: "utf8" }); if (r.status) fail("python", r.stderr.slice(0, 1500));
+const r = spawnSync(PY, ["-m", "py_compile", ...files], { encoding: "utf8" }); if (r.status !== 0) fail("python", String(r.stderr || r.error).slice(0, 1500));
 
 /* =====================================================================
    In the practice room: the repaired program really goes somewhere
@@ -213,7 +213,7 @@ const r = spawnSync(PY, ["-m", "py_compile", ...files], { encoding: "utf8" }); i
 function drive(p) {      // -> how far from the start the robot is at the end, in cm
   return new Promise((done, no) => {
     const f = path.join(tmp, `run${drive.n = (drive.n || 0) + 1}.py`); fs.writeFileSync(f, D.toPython(p));
-    const c = spawn(PY, [f, "--sim"], { env: { ...process.env, PYTHONPATH: ROOT, HOME: tmp }, cwd: tmp }); let out = "", err = "", first = null, last = null; const t = setTimeout(() => c.kill("SIGKILL"), 20000);
+    const c = spawn(PY, [f, "--sim"], { env: { ...process.env, PYTHONPATH: ROOT, HOME: tmp, USERPROFILE: tmp, PYTHONIOENCODING: "utf-8" }, cwd: tmp }); let out = "", err = "", first = null, last = null; const t = setTimeout(() => c.kill("SIGKILL"), 20000);
     c.stdout.on("data", (x) => { out += x; }); c.stderr.on("data", (x) => { err += x; });
     c.on("close", () => { clearTimeout(t); for (const l of out.split("\n")) { const m = l.indexOf("{"); if (m < 0) continue; let e; try { e = JSON.parse(l.slice(m)); } catch (x) { continue; } if ((e.t || e.kind) === "robot") { first ||= e; last = e; } } last ? done(Math.hypot(last.x - 60, last.y - 135)) : no(new Error("no robot events\n" + err + out.slice(0, 500))); });
   });

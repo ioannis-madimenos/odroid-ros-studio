@@ -14,7 +14,7 @@
   --dots: #262a32; --veil: rgba(8, 9, 12, .62); --now: #ffffff;
   --bot2: rgba(20, 28, 44, .2); --bot3: #2b313c; --bot-eye: #7fd4ff; --bot-wheel: #5b6577;
   --rail-w: 80px; --top-h: 64px; --groups-w: 206px; --side-panel: 336px;
-  --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, "DejaVu Sans Mono", monospace; --side-w: 290px; --panel-h: 300px;
+  --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, "DejaVu Sans Mono", Consolas, monospace; --side-w: 290px; --panel-h: 300px;
 }
 [data-theme="light"] {
   color-scheme: light;

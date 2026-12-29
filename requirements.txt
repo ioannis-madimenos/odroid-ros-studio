@@ -1,2 +1,4 @@
-aiohttp>=3.9
+# Windows: older ones open network paths like \\server\x, which gives away the login of the user
+aiohttp>=3.9; sys_platform != "win32"
+aiohttp>=3.13.4; sys_platform == "win32"
 asyncssh>=2.14

@@ -106,7 +106,7 @@ async function showBin() {
 async function exportProgram(name = BK.name) {
   let data; try { data = await programData(name); } catch (e) { return toastErr(e, "Could not save it as a file"); }
   const a = document.createElement("a"), url = URL.createObjectURL(new Blob([toExchange(name, data, APP())], { type: "application/json" }));
-  a.href = url; a.download = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_") + ".robot"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  a.href = url; a.download = plainFileName(name) + ".robot"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
   toast("Saved as a file", `“${a.download}” is in your downloads. Send it to a friend, or open it on another computer.`, { type: "success" });
 }
 function pickFile() { const i = document.createElement("input"); i.type = "file"; i.accept = ".robot,.json"; i.onchange = () => i.files[0] && importFile(i.files[0]); i.click(); }

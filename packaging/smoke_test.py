@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""End-to-end smoke test of an installed ODROID ROS Studio (used by CI on Ubuntu).
+"""End-to-end smoke test of an installed ODROID ROS Studio (used by CI on Ubuntu and Windows).
 
 Starts the installed backend, connects over SSH to this machine (needs a running sshd that
-accepts ~/.ssh/id_ed25519), then exercises files, jobs, examples and board stats.
+accepts ~/.ssh/id_ed25519; on Windows a Linux in WSL), then exercises files, jobs, examples and board stats.
 Exit code 0 = everything worked.
 """
 import json
@@ -56,7 +56,7 @@ def main():
         assert "ODROID ROS Studio" in html and "app.js?v=" in html, "index page"
 
         step("connect over SSH (first time: trust the host key)")
-        user = os.environ.get("USER") or subprocess.check_output(["id", "-un"], text=True).strip()
+        user = os.environ.get("SSH_USER") or os.environ.get("USER") or subprocess.check_output(["id", "-un"], text=True).strip()
         r = call("POST", "/api/connect", {"host": "127.0.0.1", "port": SSH_PORT, "user": user, "name": "CI"}, ok=False)
         if r.get("need_trust"):
             r = call("POST", "/api/connect", {"host": "127.0.0.1", "port": SSH_PORT, "user": user, "name": "CI", "trust": True})
@@ -116,7 +116,7 @@ def main():
                 time.sleep(0.2)
                 if not call("GET", "/api/blocks/programs")["running"]:
                     break
-            text = open(csv).read() if mode == "practice" else call("GET", "/api/fs/read?path=" + on_board)["content"]
+            text = open(csv, encoding="utf-8").read() if mode == "practice" else call("GET", "/api/fs/read?path=" + on_board)["content"]
             assert "42" in text, (mode, text)
         inv = call("GET", "/api/blocks/inventory")
         assert "sources" in inv and "pins" in inv, inv

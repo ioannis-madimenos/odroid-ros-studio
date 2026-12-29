@@ -18,8 +18,11 @@ import sys
 import threading
 from pathlib import Path
 
+import computer
+from computer import WINDOWS
+
 HERE = Path(__file__).resolve().parent
-VENV_PY = HERE / ".venv" / "bin" / "python"
+VENV_PY = computer.venv_python(HERE / ".venv")
 # a per-user environment with a modern Qt, for systems whose own Qt WebEngine is too old (Ubuntu 22.04)
 USER_VENV = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "odroid-ros-studio" / "venv"
 QT_PACKAGES = ["PySide6-Essentials>=6.6", "PySide6-WebEngine>=6.12"]
@@ -48,37 +51,53 @@ def ensure_env(want_qt: bool):
     """
     have_base = have("aiohttp") and have("asyncssh")
     if (HERE / ".packaged").exists():
+        if WINDOWS:                          # the installer brings everything
+            try:
+                import aiohttp, asyncssh  # noqa: E401, F401
+                if want_qt:
+                    import PySide6.QtWebEngineWidgets  # noqa: F401
+            except ImportError as exc:
+                raise SystemExit(f"Some files of the app are missing. Please install ODROID ROS Studio again.\n\n({exc})")
+            return
         if not have_base:
             raise SystemExit("Missing Python packages. Install them with:\n"
                              "  sudo apt install python3-aiohttp python3-asyncssh")
         return  # without Qt, main() falls back to the browser
+    if WINDOWS and "WindowsApps" in sys.base_prefix:
+        raise SystemExit("Python from the Microsoft Store hides the files that programs write. Please install Python from\n"
+                         "https://www.python.org/downloads/ (or: winget install Python.Python.3.13) and delete the folder .venv, if there is one.")
     if have_base and (not want_qt or have_qt()):
         return
     script, args = str(HERE / "studio.py"), sys.argv[1:]
     in_venv = Path(sys.prefix).resolve() == (HERE / ".venv").resolve()
-    venv_ok = VENV_PY.exists() and subprocess.call([str(VENV_PY), "-c", "pass"]) == 0
+    venv_ok = VENV_PY.exists() and subprocess.call([str(VENV_PY), "-c", "pass"], **computer.QUIET) == 0
     if not in_venv and venv_ok:  # e.g. started with the system python: let the venv try first
-        os.execv(str(VENV_PY), [str(VENV_PY), script, *args])
+        computer.restart([VENV_PY, script, *args])
     if os.environ.get("STUDIO_BOOTSTRAPPED"):  # we already installed once: don't loop
         if have_base:
             print("The desktop window is not available; opening in the browser instead.", flush=True)
-            os.execv(str(VENV_PY), [str(VENV_PY), script, "--browser", *args])
-        raise SystemExit("Could not install the dependencies (aiohttp, asyncssh). Run ./install.sh to see why.")
+            os.environ.update({"STUDIO_HINT": "no_window"} if WINDOWS else {})
+            computer.restart([VENV_PY, script, "--browser", *args])
+        raise SystemExit(f"Could not install the dependencies (aiohttp, asyncssh). Run {'install.ps1' if WINDOWS else './install.sh'} to see why.")
     if not venv_ok:
         print("First run: creating a private Python environment (.venv) ...", flush=True)
-        subprocess.check_call([sys.executable, "-m", "venv", "--clear", str(HERE / ".venv")])
+        subprocess.check_call([sys.executable, "-m", "venv", "--clear", str(HERE / ".venv")], **(computer.QUIET if computer.WINDOWLESS else {}))
+    quiet = computer.QUIET if computer.WINDOWLESS else {}
     os.environ["STUDIO_BOOTSTRAPPED"] = "1"
     print("Installing dependencies (one time; the desktop window is a ~400 MB download) ...", flush=True)
-    subprocess.check_call([str(VENV_PY), "-m", "pip", "install", "--quiet", "-r", str(HERE / "requirements.txt")])
+    subprocess.check_call([str(VENV_PY), "-m", "pip", "install", "--quiet", "-r", str(HERE / "requirements.txt")], **quiet)
     if want_qt and subprocess.call([str(VENV_PY), "-m", "pip", "install", "--quiet", "-r",
-                                    str(HERE / "requirements-desktop.txt")]) != 0:
+                                    str(HERE / "requirements-desktop.txt")], **quiet) != 0:
         print("Could not install the desktop window; using the browser instead.", flush=True)
         args = ["--browser", *args]
-    os.execv(str(VENV_PY), [str(VENV_PY), script, *args])
+        os.environ.update({"STUDIO_HINT": "no_window"} if WINDOWS else {})
+    computer.restart([VENV_PY, script, *args])
 
 
 def install_window():
     """odroid-ros-studio --install-window: put a modern Qt WebEngine into USER_VENV (about 400 MB)."""
+    if WINDOWS:
+        raise SystemExit("This is only for Linux. On Windows the desktop window comes with the installer, or with install.ps1.")
     print(f"Installing the desktop window into {USER_VENV} (one-time download, about 400 MB) ...", flush=True)
     if subprocess.call([sys.executable, "-m", "venv", "--system-site-packages", str(USER_VENV)]) != 0:
         raise SystemExit("Could not create the environment. On Ubuntu install python3-venv first:\n"
@@ -114,6 +133,8 @@ def load_qt():
 def qt_platform_ok() -> bool:
     """Qt 6 on X11 aborts at start without libxcb-cursor; on Wayland prefer the native backend."""
     import ctypes.util
+    if WINDOWS:
+        return True
     if os.environ.get("QT_QPA_PLATFORM"):
         return True
     if os.environ.get("WAYLAND_DISPLAY"):
@@ -144,8 +165,11 @@ def start_server():
         holder["loop"], holder["stop"] = loop, asyncio.Event()
         loop.run_until_complete(server.serve(sock, token, ready, holder["stop"]))
 
+    if WINDOWS:
+        threading.stack_size(8 * 1024 * 1024)        # as on Linux: long programs are nested deeply
     t = threading.Thread(target=run, name="studio-server", daemon=True)
     t.start()
+    threading.stack_size(0)
     if not ready.wait(15):
         raise SystemExit("The backend did not start.")
 
@@ -163,7 +187,8 @@ def run_browser():
     print(f"\n  ODROID ROS Studio\n  Open: {url}\n  (Ctrl+C to quit)\n", flush=True)
     webbrowser.open(url)
     try:
-        threading.Event().wait()
+        while not threading.Event().wait(0.5):       # Windows notices Ctrl+C only between two waits
+            pass
     except KeyboardInterrupt:
         stop()
 
@@ -176,6 +201,9 @@ def run_desktop(qt):
     WA = lambda n: qenum(Q.QWebEngineSettings, "WebAttribute", n)  # noqa: E731
     MB = lambda n: qenum(Q.QMessageBox, "StandardButton", n)  # noqa: E731
     debug = bool(os.environ.get("STUDIO_DEBUG"))
+    if WINDOWS:                                      # else the taskbar takes us for Python
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(computer.WINDOWS_APP_ID + (".safe-mode" if "--no-gpu" in sys.argv else "")))
     if debug:
         print(f"[studio] Qt binding: {Q.binding}", flush=True)
 
@@ -223,7 +251,7 @@ def run_desktop(qt):
             if debug:
                 print(f"[js] {message} ({source}:{line})", flush=True)
 
-    loc = qenum(Q.QStandardPaths, "StandardLocation", "AppDataLocation")
+    loc = qenum(Q.QStandardPaths, "StandardLocation", "AppLocalDataLocation")      # the same folder as AppDataLocation, except on Windows
     data_dir = Path(Q.QStandardPaths.writableLocation(loc) or Path.home() / ".local/share/odroid-ros-studio")
     profile = Q.QWebEngineProfile("odroid-ros-studio")
     profile.setPersistentStoragePath(str(data_dir / "web"))
@@ -242,6 +270,11 @@ def run_desktop(qt):
             self.setWindowTitle("ODROID ROS Studio")
             self.setWindowIcon(icon)
             self.resize(1480, 920)
+            screen, self.small_screen = app.primaryScreen(), False
+            if WINDOWS and screen:                   # Windows does not make a window fit by itself
+                room = screen.availableGeometry()
+                self.small_screen = room.width() < 1500 or room.height() < 960
+                self.resize(min(1480, room.width() - 40), min(920, room.height() - 60))
             self.view = Q.QWebEngineView(self)
             self.page = Page(profile, self.view)
             self.view.setPage(self.page)
@@ -283,7 +316,7 @@ def run_desktop(qt):
             self.page.runJavaScript("window.studioQuitInfo ? window.studioQuitInfo() : [0, 0]", 0, decide)
 
     win = Window()
-    win.show()
+    win.showMaximized() if win.small_screen else win.show()
 
     # quit cleanly on Ctrl+C / SIGTERM (Qt's loop must hand control back to Python now and then)
     import signal
@@ -311,7 +344,8 @@ def run_desktop(qt):
     except Exception:
         pass
     stop()
-    sys.stdout.flush()
+    if sys.stdout:
+        sys.stdout.flush()
     os._exit(code)
 
 
@@ -325,6 +359,11 @@ def main():
         install_window()
         return
     qt = load_qt()
+    if WINDOWS and qt is None:
+        os.environ["STUDIO_HINT"] = "no_window"
+        print("The desktop window is not installed (install.ps1 adds it); opening in the browser instead.", flush=True)
+        run_browser()
+        return
     if qt is None or qt.binding == "PyQt5":
         # Qt 5's WebEngine (Chromium 87) can't run the editor: prefer the per-user modern Qt, else the browser
         upy = USER_VENV / "bin" / "python"
@@ -350,5 +389,32 @@ def main():
     run_desktop(qt)
 
 
+def main_windows():
+    """Started from the menu there is no console: what goes wrong goes into a log file, and why the app can't start into a small window."""
+    if sys.stdout and sys.stderr:
+        return main()
+    try:
+        computer.log_file().parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(computer.log_file(), "w", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        pass                                         # print() is silent then
+    try:
+        main()
+    except Exception as exc:                         # noqa: BLE001
+        import traceback
+        traceback.print_exc()
+        why = f"{type(exc).__name__}: {exc}\n\nMore about it is in {computer.log_file()}"
+    except SystemExit as exc:
+        if not isinstance(exc.code, str):
+            raise
+        print(exc.code, flush=True)
+        why = exc.code
+    else:
+        return
+    import ctypes
+    ctypes.windll.user32.MessageBoxW(None, why, "ODROID ROS Studio", 0x10)
+    sys.exit(1)
+
+
 if __name__ == "__main__":
-    main()
+    main_windows() if WINDOWS else main()

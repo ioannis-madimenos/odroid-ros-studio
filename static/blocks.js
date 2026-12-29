@@ -403,7 +403,7 @@ function markLoose() {   // stacks that are not under a "when" block don't run: 
   const tops = BK.ws.getTopBlocks(false), hats = tops.some((b) => DEF[b.type]?.hat);
   for (const b of tops) b.getSvgRoot().classList.toggle("bk-loose", !!DEF[b.type] && !DEF[b.type].hat && (hats || !!DEF[b.type].out));
 }
-async function freeName(base) { const have = new Set((await api("/api/blocks/programs")).programs.map((p) => p.name)); let n = base, i = 2; while (have.has(n)) n = `${base} ${i++}`; return n; }
+async function freeName(base) { const r = await api("/api/blocks/programs"), key = (n) => r.caseless ? n.toUpperCase() : n, have = new Set(r.programs.map((p) => key(p.name))); let n = base, i = 2; while (have.has(key(n))) n = `${base} ${i++}`; return n; }
 function programMenu(btn) {
   menuFor(btn, [{ label: "New program", icon: "plus", kbd: inWindow ? "Ctrl N" : "", action: () => gallery(false) }, { label: "Open another", icon: "folderOpen", kbd: inWindow ? "Ctrl O" : "", action: () => openFinder({ only: "programs" }) }, "-",
     { label: "Rename", icon: "edit", kbd: "F2", action: editName }, { label: "Make a copy", icon: "copy", action: () => copyProgram() }, { label: "Tidy up the blocks", icon: "broom", action: layout }, { label: "Earlier versions", icon: "clock", action: showHistory }, { label: "Save as a file", icon: "download", action: () => exportProgram() }, "-",
@@ -814,6 +814,7 @@ function addNode(json) {
       if (c) c.connect(b.previousConnection);
     }
     Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40);
+    changed();      // now: the canvas tells it when the page is drawn, and until then another program may be open
     if (d.out && blocksActive()) toast(INTO_GAP, "", { timeout: 5000 }); return b;
   } catch (e) { toastErr(e, "Could not add that block"); } finally { Blockly.Events.setGroup(false); }
 }

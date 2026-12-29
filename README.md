@@ -2,6 +2,7 @@
 
 Program a robot on an ODROID N2 (or any Linux board) **with building blocks**. No coding, no build step:
 snap blocks together, press **Run**, and watch each block light up while the robot does it.
+The app runs on **Linux** and on **Windows** 10 and 11.
 
 * **101 blocks** for driving, sensors, camera, pins, servos, sound, remote control, memory, maths and ROS.
 * **Home** shows your robot and all your programs. One tap runs a program, and the red **Stop** is always in the same place.
@@ -73,7 +74,17 @@ sudo apt install ./odroid-ros-studio_latest_all.deb
 Works on Ubuntu 22.04 and newer (and Debian 12). Everything it needs comes from Ubuntu's own repositories.
 On Ubuntu 22.04 it opens in your browser; run `odroid-ros-studio --install-window` once for the desktop window.
 
-## Install from source (any Linux)
+## Install on Windows (10 or 11)
+
+Download [odroid-ros-studio_latest_windows_x64_setup.exe](https://github.com/ioannis-madimenos/odroid-ros-studio/releases/latest/download/odroid-ros-studio_latest_windows_x64_setup.exe)
+and open it. It brings everything it needs, wants no administrator rights, and adds **ODROID ROS Studio** to the Start menu.
+
+* The file is not signed, so Windows may say *Windows protected your PC*: choose **More info** → **Run anyway**.
+* To update, open the newer setup file. To remove the app: **Settings** → **Apps**. Your programs and saved robots stay in both cases.
+* It needs a 64-bit Windows 10 (version 1809) or newer, and about 450 MB on the disk.
+* A game controller works when it is plugged into the robot. In practice on Windows, use the one on the app's screen.
+
+## Install from source (any Linux, or Windows)
 
     ./install.sh
 
@@ -84,6 +95,8 @@ command. No PyCharm needed.
 * `./install.sh --no-desktop`: skip the desktop window; the app opens in your web browser.
 * `./install.sh --uninstall`: remove the menu entry and command.
 * Without installing: `./run.sh` (desktop window) or `./run.sh --browser`.
+* On Windows, with Python 3.10 or newer from [python.org](https://www.python.org/downloads/): `powershell -ExecutionPolicy Bypass -File install.ps1`
+  (also with `-NoDesktop` or `-Uninstall`), or `run.bat` without installing.
 * From PyCharm: run `studio.py` (desktop window) or `server.py` (browser).
 
 ## Connecting to the robot
@@ -158,7 +171,8 @@ All commands: `Ctrl+Shift+P`. `Ctrl+K` finds them too.
 
 **Settings → ROS and code editor**, or **Robot → ROS settings**: ROS setup file (detected from `/opt/ros`), workspace folder
 (default `~/ros2_ws`), build workers (keep 1–2 on the N2's 4 GB), `ROS_DOMAIN_ID`, extra colcon arguments,
-editor font size and auto-save before build. Saved robots: `~/.config/odroid-ros-studio/config.json`.
+editor font size and auto-save before build. Saved robots: `~/.config/odroid-ros-studio/config.json`
+(Windows: `%APPDATA%\odroid-ros-studio\config.json`).
 
 ## Security
 
@@ -171,7 +185,8 @@ editor font size and auto-save before build. Saved robots: `~/.config/odroid-ros
 ## Troubleshooting
 
 * Window stays blank or crashes: `odroid-ros-studio --no-gpu` (or add `--no-gpu` to `Exec=` in
-  `~/.local/share/applications/odroid-ros-studio.desktop`).
+  `~/.local/share/applications/odroid-ros-studio.desktop`). On Windows: **ODROID ROS Studio (safe mode)** in the Start menu.
+* The app does not start on Windows: what went wrong is in `%LOCALAPPDATA%\odroid-ros-studio\studio.log`.
 * Nodes/topics don't show: check the ROS setup file and `ROS_DOMAIN_ID` under **Settings → ROS and code editor**, or
   press `Ctrl+K` in Tools and type **Check ROS setup**.
 * Debug logging: `STUDIO_DEBUG=1 odroid-ros-studio`.
@@ -179,12 +194,13 @@ editor font size and auto-save before build. Saved robots: `~/.config/odroid-ros
 ## Files
 
 * `studio.py`: desktop app (starts the backend and the window).
+* `computer.py`: what Linux and Windows do differently on your computer.
 * `server.py`: backend (SSH, SFTP, jobs, ROS); also runs alone in browser mode.
 * `blocks_runtime.py`: runs block programs on the robot (sensor drivers, driving, camera, practice world). `blocks_api.py`: its server side.
 * `static/blocks_defs.js`: the table of all blocks. Add a line there to add a block. `blocks_lang.js` understands sentences.
 * `tests/run.sh`, `node tests/lang.test.js`: tests, no hardware needed.
 * `examples.py`: the example projects and node templates (beginner-commented).
-* `packaging/`: .deb build script and the end-to-end test. Pushing a tag `vX.Y.Z` builds, tests
-  (Ubuntu 22.04 + 24.04) and publishes a release automatically (`.github/workflows/release.yml`).
+* `packaging/`: .deb build script, the Windows installer (`packaging/windows/build.py`, runs on Linux too) and the end-to-end test.
+  Pushing a tag `vX.Y.Z` builds, tests (Ubuntu 22.04 + 24.04, Windows) and publishes a release automatically (`.github/workflows/release.yml`).
 * `static/`: user interface. Bundled: Blockly (Apache-2.0), Monaco Editor and xterm.js (MIT).
 * The previous version of the app is the first commit in the git history.

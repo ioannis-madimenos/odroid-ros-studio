@@ -13,6 +13,13 @@ On **Ubuntu 22.04** the built-in window engine is too old for the editor, so the
 browser. For the desktop window run once: `odroid-ros-studio --install-window` (about 400 MB). `apt` installs everything it needs
 (Python, SSH and the Qt window) from Ubuntu's own repositories.
 
+## Install on Windows (10 or 11)
+
+Download **`odroid-ros-studio_@VERSION@_windows_x64_setup.exe`** below and open it. It brings everything it needs and wants no
+administrator rights. The file is not signed: if Windows says *Windows protected your PC*, choose **More info** → **Run anyway**.
+
+**New: the app runs on Windows**. (The robot itself still runs Linux.)
+
 **New in 3.2: one clear place for everything.**
 
 * **Home** shows your robot and all your programs, with pictures of their blocks. Run any of them with one tap.
@@ -55,3 +62,4 @@ Your programs, robots and settings stay as they are.
 in the practice world, over SSH and with simulated sensors, not yet with every real sensor and motor driver.
 
 Remove it with `sudo apt remove odroid-ros-studio` (your programs and saved robots stay in `~/.config/odroid-ros-studio`).
+On Windows: **Settings** → **Apps** (they stay in `%APPDATA%\odroid-ros-studio`).
