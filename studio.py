@@ -63,6 +63,9 @@ def ensure_env(want_qt: bool):
             raise SystemExit("Missing Python packages. Install them with:\n"
                              "  sudo apt install python3-aiohttp python3-asyncssh")
         return  # without Qt, main() falls back to the browser
+    if WINDOWS and "WindowsApps" in sys.base_prefix:
+        raise SystemExit("Python from the Microsoft Store hides the files that programs write. Please install Python from\n"
+                         "https://www.python.org/downloads/ (or: winget install Python.Python.3.13) and delete the folder .venv, if there is one.")
     if have_base and (not want_qt or have_qt()):
         return
     script, args = str(HERE / "studio.py"), sys.argv[1:]
@@ -200,7 +203,7 @@ def run_desktop(qt):
     debug = bool(os.environ.get("STUDIO_DEBUG"))
     if WINDOWS:                                      # else the taskbar takes us for Python
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(computer.WINDOWS_APP_ID))
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(computer.WINDOWS_APP_ID + (".safe-mode" if "--no-gpu" in sys.argv else "")))
     if debug:
         print(f"[studio] Qt binding: {Q.binding}", flush=True)
 
@@ -266,9 +269,12 @@ def run_desktop(qt):
             super().__init__()
             self.setWindowTitle("ODROID ROS Studio")
             self.setWindowIcon(icon)
-            room = app.primaryScreen().availableGeometry()       # Windows does not make a window fit by itself
-            self.small_screen = WINDOWS and (room.width() < 1500 or room.height() < 960)
-            self.resize(min(1480, room.width() - 40), min(920, room.height() - 60)) if self.small_screen else self.resize(1480, 920)
+            self.resize(1480, 920)
+            screen, self.small_screen = app.primaryScreen(), False
+            if WINDOWS and screen:                   # Windows does not make a window fit by itself
+                room = screen.availableGeometry()
+                self.small_screen = room.width() < 1500 or room.height() < 960
+                self.resize(min(1480, room.width() - 40), min(920, room.height() - 60))
             self.view = Q.QWebEngineView(self)
             self.page = Page(profile, self.view)
             self.view.setPage(self.page)

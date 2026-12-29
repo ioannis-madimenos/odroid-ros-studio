@@ -295,11 +295,15 @@ def known_hosts_pattern(host: str, port: int) -> str:
 
 def known_hosts():
     """~/.ssh/known_hosts, read as UTF-8 on every computer."""
-    raw = KNOWN_HOSTS.read_bytes()
+    raw = was = KNOWN_HOSTS.read_bytes()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):      # PowerShell's "ssh-keyscan ... > known_hosts" writes UTF-16, which ssh can't read either
         raw = raw.decode("utf-16", "replace").encode("utf-8")
+    raw = raw.removeprefix(b"\xef\xbb\xbf")        # nor this mark at the start, from old Notepads
+    if raw and not raw.endswith(b"\n"):            # else the next robot would end up on the last line
+        raw += b"\n"
+    if raw != was:
         KNOWN_HOSTS.write_bytes(raw)
-    return asyncssh.import_known_hosts(raw.decode("utf-8-sig", "replace"))
+    return asyncssh.import_known_hosts(raw.decode("utf-8", "replace"))
 
 
 def ssh_config() -> dict:

@@ -4,9 +4,8 @@ rem   run.bat            desktop window
 rem   run.bat --browser  open in your web browser instead
 setlocal
 cd /d "%~dp0"
-if exist ".venv\Scripts\python.exe" (
-  ".venv\Scripts\python.exe" studio.py %*
-) else (
-  where py >nul 2>nul && (py -3 studio.py %*) || (python studio.py %*)
-)
-if errorlevel 1 pause
+set "PY=python"
+where py >nul 2>nul && set "PY=py -3"
+if exist ".venv\Scripts\python.exe" set "PY=.venv\Scripts\python.exe"
+%PY% studio.py %*
+if not "%errorlevel%"=="0" pause

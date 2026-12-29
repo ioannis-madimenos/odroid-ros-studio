@@ -120,10 +120,10 @@ jobs:
           "PYTHON=$dir\python\python.exe" >> $env:GITHUB_ENV
           # the taskbar knows the window by this name
           $menu = (New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath("Programs"))
-          foreach ($name in "ODROID ROS Studio", "ODROID ROS Studio (safe mode)") {
-            $id = $menu.ParseName("$name.lnk").ExtendedProperty("System.AppUserModel.ID")
-            "$name -> $id"
-            if ($id -ne "ioannis-madimenos.odroid-ros-studio") { throw "the shortcut has no application id" }
+          foreach ($x in ("ODROID ROS Studio", ""), ("ODROID ROS Studio (safe mode)", ".safe-mode")) {
+            $id = $menu.ParseName("$($x[0]).lnk").ExtendedProperty("System.AppUserModel.ID")
+            "$($x[0]) -> $id"
+            if ($id -ne "ioannis-madimenos.odroid-ros-studio$($x[1])") { throw "the shortcut has the wrong application id" }
           }
       - name: Tests (server, saved programs, practice world, blocks)
         shell: bash

@@ -21,11 +21,11 @@ function Run($exe) { & $exe @args; if ($LASTEXITCODE -ne 0) { throw "$exe $args 
 
 $Py = "$App\.venv\Scripts\python.exe"
 Write-Host "==> Preparing the Python environment (.venv)"
+# not the one from the Microsoft Store: Windows hides the files its programs write, and "python" without Python is only a link to the Store
+$new = "import sys; sys.exit(sys.version_info < (3, 10) or 'WindowsApps' in sys.base_prefix)"
 $works = $false
-if (Test-Path $Py) { & $Py -c "pass"; $works = $LASTEXITCODE -eq 0 }
+if (Test-Path $Py) { & $Py -c $new; $works = $LASTEXITCODE -eq 0 }
 if (-not $works) {
-  # not the one from the Microsoft Store: Windows hides the files its programs write, and "python" without Python is only a link to the Store
-  $new = "import sys; sys.exit(sys.version_info < (3, 10) or 'WindowsApps' in sys.base_prefix)"
   if ((Get-Command py -ErrorAction SilentlyContinue) -and $(py -3 -c $new; $LASTEXITCODE -eq 0)) { Run py -3 -m venv --clear "$App\.venv" }
   elseif ((Get-Command python -ErrorAction SilentlyContinue) -and $(python -c $new; $LASTEXITCODE -eq 0)) { Run python -m venv --clear "$App\.venv" }
   else { Write-Host "Python 3.10 or newer is required (not the one from the Microsoft Store): https://www.python.org/downloads/ or  winget install Python.Python.3.13"; exit 1 }
@@ -39,14 +39,19 @@ if ($window) {
 }
 
 Write-Host "==> Adding the menu entry"
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)
-# in the browser it keeps its console window: closing that ends the app
-$s.TargetPath = if ($window) { "$App\.venv\Scripts\pythonw.exe" } else { $Py }
-$s.Arguments = "-X utf8 `"$App\studio.py`"" + $(if ($window) { "" } else { " --browser" })
-$s.WorkingDirectory = $env:USERPROFILE
-$s.IconLocation = "$App\static\icons\odroid-ros-studio.ico,0"
-$s.Description = "Program your robot with building blocks"
-$s.Save()
+try {
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)
+  # in the browser it keeps its console window: closing that ends the app
+  $s.TargetPath = if ($window) { "$App\.venv\Scripts\pythonw.exe" } else { $Py }
+  $s.Arguments = "-X utf8 `"$App\studio.py`"" + $(if ($window) { "" } else { " --browser" })
+  $s.WorkingDirectory = $env:USERPROFILE
+  $s.IconLocation = "$App\static\icons\odroid-ros-studio.ico,0"
+  $s.Description = "Program your robot with building blocks"
+  $s.Save()
+} catch {      # it can't write every alphabet
+  Write-Host "Could not add the menu entry ($($_.Exception.Message)). Start the app with $App\run.bat"
+  exit 1
+}
 
 Write-Host ""
 Write-Host "Done. Start it from the Start menu: ODROID ROS Studio (source)"

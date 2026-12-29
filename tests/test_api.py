@@ -911,6 +911,20 @@ class Api(unittest.IsolatedAsyncioTestCase):
                 said = await self.connect(exc, status, **how)
                 self.assertTrue(said.startswith(want), (exc, how, said))
 
+    async def test_lists_of_known_devices_from_windows_programs(self):
+        key = lambda: asyncssh.generate_private_key("ssh-ed25519").export_public_key("openssh").decode().strip()  # noqa: E731
+        server.KNOWN_HOSTS.parent.mkdir(parents=True)
+        lines = f"10.0.0.5 {key()}\r\n10.0.0.6 {key()}"
+        for raw in (lines.encode(), b"\xef\xbb\xbf" + lines.encode(), lines.encode("utf-16")):
+            server.KNOWN_HOSTS.write_bytes(raw)
+            self.assertEqual([bool(server.trusted_keys_for(h, 22)) for h in ("10.0.0.5", "10.0.0.6", "10.0.0.7")], [True, True, False])
+            self.assertEqual(server.KNOWN_HOSTS.read_bytes(), lines.encode() + b"\n")
+            self.assertEqual(computer.forget_known_host(server.KNOWN_HOSTS, "10.0.0.5"), 1)
+            self.assertEqual([bool(server.trusted_keys_for(h, 22)) for h in ("10.0.0.5", "10.0.0.6")], [False, True])
+        server.KNOWN_HOSTS.write_text("damaged\n")
+        r = await self.post("/api/connect", {"host": "10.0.0.5", "user": "odroid"}, 400)
+        self.assertIn("known", r["error"])
+
     async def test_the_identity_of_the_board_is_still_checked(self):
         key = mock.Mock(algorithm=b"ssh-ed25519", get_fingerprint=lambda: "SHA256:abc")
         with mock.patch.object(asyncssh, "connect", mock.AsyncMock(side_effect=asyncssh.HostKeyNotVerifiable("new"))) as connect, \

@@ -121,7 +121,10 @@ LICENSES = """ODROID ROS Studio brings these programs along, with their licenses
 
 Python (PSF License)                               python\\LICENSE.txt
 Qt 6 with Qt WebEngine, PySide6 (LGPL 3)           licenses\\LGPL-3.txt and GPL-3.txt. Source: https://code.qt.io
-  Qt WebEngine contains Chromium (BSD and others)  https://doc.qt.io/qt-6/qtwebengine-licensing.html
+  Qt WebEngine contains Chromium (BSD)             licenses\\Chromium.txt
+    with FFmpeg (LGPL 2.1)                         licenses\\LGPL-2.1.txt. Source: https://ffmpeg.org
+    and other libraries                            https://doc.qt.io/qt-6/qtwebengine-licensing.html
+  opengl32sw.dll is Mesa (MIT)                     licenses\\Mesa.txt
 aiohttp, asyncssh, cryptography and others         python\\Lib\\site-packages\\*.dist-info
 Monaco Editor, xterm.js (MIT), Blockly (Apache 2)  app\\static\\vendor\\*\\LICENSE
 

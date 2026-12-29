@@ -92,8 +92,17 @@ FunctionEnd
 !insertmacro WaitForApp ""
 !insertmacro WaitForApp "un."
 
+; Only what we have put there: a folder of ours is known by its file app\.packaged
+!macro RemoveApp dir
+  ${If} ${FileExists} "${dir}\app\.packaged"
+    RMDir /r "${dir}\python"
+    RMDir /r "${dir}\licenses"
+    RMDir /r "${dir}\app"
+  ${EndIf}
+!macroend
+
 ; A shortcut that belongs to the window of the app: its name in the taskbar, and "Pin to taskbar" works
-!macro Shortcut link args
+!macro Shortcut link args id
   CreateShortcut "${link}" "$INSTDIR\python\pythonw.exe" '${PYTHON_ARGS} "$INSTDIR\app\studio.py"${args}' "$INSTDIR\odroid-ros-studio.ico" 0 SW_SHOWNORMAL "" "Program your robot with building blocks"
   !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
   ${If} $0 P<> 0
@@ -102,7 +111,7 @@ FunctionEnd
       ${IPersistFile::Load} $1 '("${link}",2)'
       ${IUnknown::QueryInterface} $0 '("${IID_IPropertyStore}",.r2)'
       ${If} $2 P<> 0
-        System::Call 'OLEAUT32::SysAllocString(w "${APP_ID}")p.r5'
+        System::Call 'OLEAUT32::SysAllocString(w "${id}")p.r5'
         System::Call '*${SYSSTRUCT_PROPERTYKEY}(${PKEY_AppUserModel_ID})p.r3'
         System::Call '*(&i2 8,&i2,&i2,&i2,p r5,p)p.r4'           ; a PROPVARIANT with a VT_BSTR
         ${IPropertyStore::SetValue} $2 '($3,$4)'
@@ -132,7 +141,7 @@ Function StartApp
 FunctionEnd
 
 Function DesktopShortcut
-  !insertmacro Shortcut "$DESKTOP\${NAME}.lnk" ""
+  !insertmacro Shortcut "$DESKTOP\${NAME}.lnk" "" "${APP_ID}"
 FunctionEnd
 
 Section
@@ -145,11 +154,18 @@ Section
     ${EndIf}
   ${EndIf}
   Call WaitForApp
-  ${If} ${FileExists} "$INSTDIR\app\.packaged"
-    RMDir /r "$INSTDIR\python"
-    RMDir /r "$INSTDIR\licenses"
-    RMDir /r "$INSTDIR\app"
+  ReadRegStr $R0 HKCU "Software\${ID}" "InstallDir"      ; an older version in another folder
+  GetFullPathName $R0 "$R0"
+  GetFullPathName $R1 "$INSTDIR"
+  ${If} $R0 == $R1
+    StrCpy $R0 ""
+  ${ElseIf} $R0 != ""
+    StrCpy $R2 $INSTDIR
+    StrCpy $INSTDIR $R0
+    Call WaitForApp
+    StrCpy $INSTDIR $R2
   ${EndIf}
+  !insertmacro RemoveApp "$INSTDIR"
 
   SetOutPath "$INSTDIR\app"
   File "${STAGE}\app\.packaged"
@@ -159,12 +175,19 @@ Section
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   SetOutPath "$PROFILE"          ; the app starts in the folder of the user, and the shortcuts don't hold the program folder
-  !insertmacro Shortcut "$SMPROGRAMS\${NAME}.lnk" ""
-  !insertmacro Shortcut "$SMPROGRAMS\${NAME} (safe mode).lnk" " --no-gpu"
+  !insertmacro Shortcut "$SMPROGRAMS\${NAME}.lnk" "" "${APP_ID}"
+  !insertmacro Shortcut "$SMPROGRAMS\${NAME} (safe mode).lnk" " --no-gpu" "${APP_ID}.safe-mode"      ; the Start menu shows one entry for each id
   ${If} ${FileExists} "$DESKTOP\${NAME}.lnk"
-    !insertmacro Shortcut "$DESKTOP\${NAME}.lnk" ""
+    !insertmacro Shortcut "$DESKTOP\${NAME}.lnk" "" "${APP_ID}"
   ${EndIf}
 
+  ${If} $R0 != ""
+  ${AndIf} ${FileExists} "$R0\app\.packaged"
+    !insertmacro RemoveApp "$R0"
+    Delete "$R0\odroid-ros-studio.ico"
+    Delete "$R0\uninstall.exe"
+    RMDir "$R0"
+  ${EndIf}
   WriteRegStr HKCU "Software\${ID}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
@@ -182,17 +205,19 @@ SectionEnd
 ; Programs, robots and settings stay in %APPDATA%\odroid-ros-studio, as on Linux.
 Section "Uninstall"
   Call un.WaitForApp
-  ${If} ${FileExists} "$INSTDIR\app\.packaged"
-    RMDir /r "$INSTDIR\python"
-    RMDir /r "$INSTDIR\licenses"
-    RMDir /r "$INSTDIR\app"
-  ${EndIf}
+  !insertmacro RemoveApp "$INSTDIR"
   Delete "$INSTDIR\odroid-ros-studio.ico"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\${NAME}.lnk"
-  Delete "$SMPROGRAMS\${NAME} (safe mode).lnk"
-  Delete "$DESKTOP\${NAME}.lnk"
-  DeleteRegKey HKCU "${UNINSTALL}"
-  DeleteRegKey HKCU "Software\${ID}"
+  ReadRegStr $R0 HKCU "Software\${ID}" "InstallDir"
+  GetFullPathName $R0 "$R0"
+  GetFullPathName $R1 "$INSTDIR"
+  ${If} $R0 == $R1                ; else they belong to a newer one in another folder
+  ${OrIf} $R0 == ""
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+    Delete "$SMPROGRAMS\${NAME} (safe mode).lnk"
+    Delete "$DESKTOP\${NAME}.lnk"
+    DeleteRegKey HKCU "${UNINSTALL}"
+    DeleteRegKey HKCU "Software\${ID}"
+  ${EndIf}
 SectionEnd
