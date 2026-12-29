@@ -1,0 +1,8 @@
+# LF everywhere, also on Windows: parts of this app are copied to the robot, which runs Linux
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.gif binary
+*.cur binary
+*.ttf binary

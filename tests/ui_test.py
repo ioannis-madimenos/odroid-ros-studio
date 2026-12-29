@@ -210,7 +210,7 @@ def main():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    env = {**os.environ, "HOME": home, "XDG_CONFIG_HOME": home + "/.config", "STUDIO_TOKEN": "uitest", "STUDIO_NO_SCAN": "1"}
+    env = {**os.environ, "HOME": home, "USERPROFILE": home, "XDG_CONFIG_HOME": home + "/.config", "STUDIO_TOKEN": "uitest", "STUDIO_NO_SCAN": "1"}
     srv = subprocess.Popen([sys.executable, ROOT + "/server.py", "--port", str(port), "--no-browser"], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=home)
     url, bad, errors, asked = f"http://127.0.0.1:{port}/?token=uitest", 0, [], []

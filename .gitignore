@@ -4,3 +4,4 @@ __pycache__/
 .idea/
 legacy_v1_backup.tar.gz
 dist/
+build/

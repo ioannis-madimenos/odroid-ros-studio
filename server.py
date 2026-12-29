@@ -23,6 +23,7 @@ import hmac
 import ipaddress
 import json
 import os
+import posixpath
 import re
 import secrets
 import shlex
@@ -38,6 +39,9 @@ import webbrowser
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+import computer
+from computer import _cmd, local_networks, neighbours
+
 HERE = Path(__file__).resolve().parent
 
 
@@ -50,14 +54,14 @@ def _ensure_dependencies():
     except ModuleNotFoundError:
         pass
     venv = HERE / ".venv"
-    py = venv / "bin" / "python"
+    py = computer.venv_python(venv)
     if not py.exists():
         print("First run: creating a private Python environment in .venv ...", flush=True)
         subprocess.check_call([sys.executable, "-m", "venv", str(venv)])
     print("Installing dependencies (aiohttp, asyncssh) ...", flush=True)
     subprocess.check_call([str(py), "-m", "pip", "install", "--quiet", "-r", str(HERE / "requirements.txt")])
     if Path(sys.prefix).resolve() != venv.resolve():
-        os.execv(str(py), [str(py), sys.argv[0], *sys.argv[1:]])
+        computer.restart([py, *sys.argv])
 
 
 if __name__ == "__main__":
@@ -85,7 +89,7 @@ except OSError:
     VERSION = "dev"
 STATIC = HERE / "static"
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "odroid-ros-studio"
+CONFIG_DIR = computer.config_dir()
 CONFIG_FILE = CONFIG_DIR / "config.json"
 MAX_EDIT_BYTES = 2 * 1024 * 1024
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024
@@ -119,7 +123,7 @@ class AppError(Exception):
 # --------------------------------------------------------------------------
 def load_config() -> dict:
     try:
-        cfg = json.loads(CONFIG_FILE.read_text())
+        cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))      # Notepad may add the "sig"
         if not isinstance(cfg, dict):
             raise ValueError
     except (OSError, ValueError):
@@ -134,7 +138,7 @@ def save_config(cfg: dict):
     tmp = CONFIG_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(cfg, indent=2))
     os.chmod(tmp, 0o600)
-    tmp.replace(CONFIG_FILE)
+    computer.move(tmp, CONFIG_FILE)
 
 
 def clean_board(d: dict, base: dict | None = None) -> dict:
@@ -289,10 +293,31 @@ def known_hosts_pattern(host: str, port: int) -> str:
     return host if port == 22 else f"[{host}]:{port}"
 
 
+def known_hosts():
+    """~/.ssh/known_hosts, read as UTF-8 on every computer."""
+    raw = KNOWN_HOSTS.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):      # PowerShell's "ssh-keyscan ... > known_hosts" writes UTF-16, which ssh can't read either
+        raw = raw.decode("utf-16", "replace").encode("utf-8")
+        KNOWN_HOSTS.write_bytes(raw)
+    return asyncssh.import_known_hosts(raw.decode("utf-8-sig", "replace"))
+
+
+def ssh_config() -> dict:
+    """Options for asyncssh, which reads ~/.ssh/config like ssh does. On Windows a name in there may be in letters it can't read: go without."""
+    if computer.WINDOWS:
+        try:
+            with open(Path.home() / ".ssh" / "config") as fh:
+                fh.read()
+        except UnicodeDecodeError:
+            return {"config": None}
+        except OSError:
+            pass
+    return {}
+
+
 def trusted_keys_for(host: str, port: int) -> int:
     try:
-        known = asyncssh.read_known_hosts(str(KNOWN_HOSTS))
-        return len(known.match(host, host, port)[0])
+        return len(known_hosts().match(host, host, port)[0])
     except (OSError, asyncssh.Error, ValueError):
         return 0
 
@@ -550,6 +575,8 @@ async def security(request: web.Request, handler):
         return web.json_response({"error": f"{exc.reason}"}, status=400)
     except (asyncssh.Error, OSError, asyncio.TimeoutError) as exc:
         return web.json_response({"error": f"{type(exc).__name__}: {exc}"}, status=502)
+    except RecursionError:
+        return web.json_response({"error": "This stack of blocks is too long. Put a part of it into a block of your own."}, status=400)
     except ValueError as exc:                # request.json() of something that isn't JSON, text where a number belongs
         if not isinstance(exc, (json.JSONDecodeError, UnicodeError)):
             traceback.print_exc()
@@ -619,20 +646,21 @@ async def api_status(request):
 def connect_error(host: str, exc: BaseException) -> AppError:
     """Why a board can't be reached, in plain words; what the system said stays in brackets."""
     raw = str(getattr(exc, "strerror", None) or exc or type(exc).__name__)
-    codes = {exc.errno} if getattr(exc, "errno", None) else {int(n) for n in re.findall(r"\[Errno (\d+)\]", raw)}   # several addresses: only text
+    codes = {exc.errno} if getattr(exc, "errno", None) else {int(n) for n in re.findall(r"\[(?:Errno|WinError) (\d+)\]", raw)}   # several addresses: only text
+    codes |= {getattr(exc, "winerror", None)} - {None}       # Windows has numbers of its own: 1225 refused, 121 timeout, 1231 and 1232 unreachable
     if isinstance(exc, socket.gaierror):
         return AppError(f"I can't find a device called {host} on this network. ({raw})", 502)
-    if isinstance(exc, (ConnectionError, asyncssh.ConnectionLost)) or errno.ECONNREFUSED in codes:
+    if isinstance(exc, (ConnectionError, asyncssh.ConnectionLost)) or codes & {errno.ECONNREFUSED, 1225}:
         return AppError("Something answers at this address, but the login service (SSH) is off or still starting. "
                         f"Wait a minute and try again. ({raw})", 502)
-    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or codes & {errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN}:
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or codes & {errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, 121, 1231, 1232}:
         return AppError(f"Nothing answers at this address. Is the robot on and on the same network? ({raw})", 504)
     return AppError(f"I can't reach {host}. ({raw})", 502)
 
 
 async def board_host_key(host: str, port: int):
     try:
-        key = await asyncio.wait_for(asyncssh.get_server_host_key(host, port), 12)
+        key = await asyncio.wait_for(asyncssh.get_server_host_key(host, port, **ssh_config()), 12)
     except (OSError, asyncio.TimeoutError, asyncssh.ConnectionLost) as exc:
         raise connect_error(host, exc)
     if key is None:
@@ -662,8 +690,12 @@ async def api_connect(request):
     if not SAFE_USER.match(user):
         raise AppError("Enter a valid user name.")
 
-    KNOWN_HOSTS.parent.mkdir(mode=0o700, exist_ok=True)
+    computer.private_dir(KNOWN_HOSTS.parent)
     KNOWN_HOSTS.touch(mode=0o600, exist_ok=True)
+    try:
+        trusted = known_hosts()              # before anything is added to it
+    except ValueError as exc:
+        raise AppError(f"The list of known devices is damaged: {KNOWN_HOSTS}. Repair or remove that file. ({exc})")
 
     async with studio.lock:
         if studio.connected and board.get("id") == (studio.board or {}).get("id") and (host, port, user) == tuple(studio.info.get(k) for k in ("host", "port", "user")):
@@ -675,11 +707,12 @@ async def api_connect(request):
         if d.get("trust"):
             key = await board_host_key(host, port)
             line = f"{known_hosts_pattern(host, port)} {key.export_public_key('openssh').decode().strip()}\n"
-            with open(KNOWN_HOSTS, "a") as fh:
+            with open(KNOWN_HOSTS, "a", encoding="utf-8", newline="\n") as fh:
                 fh.write(line)
+            trusted = known_hosts()
         try:
             conn = await asyncio.wait_for(asyncssh.connect(          # else a silent address takes minutes
-                host, port, username=user, password=password, known_hosts=str(KNOWN_HOSTS),
+                host, port, username=user, password=password, known_hosts=trusted, **ssh_config(),
                 login_timeout=15, keepalive_interval=15, keepalive_count_max=3), 30)
         except asyncssh.HostKeyNotVerifiable:
             if trusted_keys_for(host, port):
@@ -732,8 +765,12 @@ async def api_forget_host(request):
     host, port = str(d.get("host", "")).strip(), int(d.get("port") or 22)
     if not SAFE_HOST.match(host):
         raise AppError("Invalid host")
-    if not shutil.which("ssh-keygen"):
-        raise AppError("ssh-keygen not found; remove the line from ~/.ssh/known_hosts yourself.")
+    if computer.WINDOWS or not shutil.which("ssh-keygen"):
+        try:
+            computer.forget_known_host(KNOWN_HOSTS, known_hosts_pattern(host, port))
+        except OSError as exc:
+            raise AppError(f"Could not change {KNOWN_HOSTS}: {exc.strerror}")
+        return web.json_response({"ok": True, "output": ""})
     res = subprocess.run(["ssh-keygen", "-R", known_hosts_pattern(host, port), "-f", str(KNOWN_HOSTS)],
                          capture_output=True, text=True)
     return web.json_response({"ok": res.returncode == 0, "output": (res.stdout + res.stderr).strip()})
@@ -750,21 +787,36 @@ def local_public_key():
     return None
 
 
+def make_key(target: Path, pub: Path, comment: str):
+    """What ssh-keygen does, for computers without it. A key that is there already is never replaced."""
+    try:
+        if target.exists():                  # only its public half is missing
+            asyncssh.read_private_key(str(target)).write_public_key(str(pub))
+            return
+        key = asyncssh.generate_private_key("ssh-ed25519", comment=comment)
+        with open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fh:
+            fh.write(key.export_private_key())
+        key.write_public_key(str(pub))
+    except (OSError, asyncssh.KeyImportError, asyncssh.KeyExportError) as exc:
+        raise AppError(f"Could not create an SSH key: {exc}")
+
+
 async def api_install_key(request):
     studio.require()
     pub = local_public_key()
     if pub is None:
-        if not shutil.which("ssh-keygen"):
-            raise AppError("ssh-keygen is not installed on this computer.")
         target = Path.home() / ".ssh" / "id_ed25519"
-        target.parent.mkdir(mode=0o700, exist_ok=True)
-        res = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C",
-                              f"{os.environ.get('USER', 'user')}@odroid-ros-studio", "-f", str(target)],
-                             capture_output=True, text=True)
-        if res.returncode != 0:
-            raise AppError("Could not create an SSH key: " + (res.stderr or res.stdout).strip())
+        computer.private_dir(target.parent)
         pub = target.with_suffix(".pub")
-    key = pub.read_text().strip()
+        comment = f"{os.environ.get('USER') or os.environ.get('USERNAME') or 'user'}@odroid-ros-studio"
+        if computer.WINDOWS or not shutil.which("ssh-keygen"):
+            make_key(target, pub, comment)
+        else:
+            res = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", str(target)],
+                                 capture_output=True, text=True)
+            if res.returncode != 0:
+                raise AppError("Could not create an SSH key: " + (res.stderr or res.stdout).strip())
+    key = pub.read_text(encoding="utf-8", errors="replace").strip()
     if not key.startswith(("ssh-", "ecdsa-")) or "\n" in key:
         raise AppError(f"{pub} does not look like a public key.")
     q = shlex.quote(key)
@@ -782,50 +834,6 @@ async def api_install_key(request):
 # --------------------------------------------------------------------------
 # Network scan (find the board)
 # --------------------------------------------------------------------------
-def _cmd(cmd, timeout=8):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-
-
-def local_networks():
-    res = _cmd(["ip", "-j", "-4", "addr", "show"])
-    nets = []
-    if not res or res.returncode != 0:
-        return nets
-    try:
-        data = json.loads(res.stdout)
-    except ValueError:
-        return nets
-    skip = ("docker", "veth", "br-", "virbr", "tun", "tailscale", "zt", "wg")
-    for itf in data:
-        name = itf.get("ifname", "")
-        if not name or name == "lo" or name.startswith(skip):
-            continue
-        if str(itf.get("operstate", "")).upper() == "DOWN":
-            continue
-        for a in itf.get("addr_info", []):
-            if a.get("family") == "inet" and a.get("local"):
-                iface = ipaddress.ip_interface(f'{a["local"]}/{a.get("prefixlen", 24)}')
-                nets.append((name, str(iface.ip), iface.network))
-    return nets
-
-
-def neighbours():
-    res = _cmd(["ip", "-j", "neigh", "show"])
-    out = {}
-    if res and res.returncode == 0:
-        try:
-            for e in json.loads(res.stdout):
-                dst, mac = e.get("dst", ""), e.get("lladdr")
-                if mac and ":" not in dst:
-                    out[dst] = mac.lower()
-        except ValueError:
-            pass
-    return out
-
-
 def probe_ssh(ip, port=22, timeout=0.6):
     try:
         with socket.create_connection((ip, port), timeout=timeout) as s:
@@ -860,9 +868,10 @@ def scan_worker(cancel: threading.Event, emit):
         emit({"type": "scan_host", "host": dict(h)})
 
     pool = ThreadPoolExecutor(max_workers=8)
-    for n in KNOWN_NAMES:
+    asked, until = [(n, pool.submit(socket.gethostbyname, n)) for n in KNOWN_NAMES], time.monotonic() + 2.5      # Windows needs seconds for a name nobody has
+    for n, answer in asked:
         try:
-            ip = pool.submit(socket.gethostbyname, n).result(timeout=2)
+            ip = answer.result(timeout=max(0.05, until - time.monotonic()))
         except Exception:
             continue
         if ip.startswith("127.") or ip in found:
@@ -1080,7 +1089,7 @@ async def api_fs_download(request):
         raise AppError("Only files up to 64 MB can be downloaded.")
     async with studio.sftp.open(path, "rb") as fh:
         data = await fh.read()
-    name = os.path.basename(path).replace('"', "")
+    name = posixpath.basename(path).replace('"', "")
     return web.Response(body=data, content_type="application/octet-stream",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -1156,7 +1165,7 @@ async def api_ws_packages(request):
         owner = max((p for p in pkgs.values() if full.startswith(p["path"] + "/")),
                     key=lambda p: len(p["path"]), default=None)
         if owner:
-            owner["launch"].append({"file": os.path.basename(lf), "path": full})
+            owner["launch"].append({"file": posixpath.basename(lf), "path": full})
     for name, p in pkgs.items():
         p["executables"] = sorted(exes.get(name, []))
     others = {k: sorted(v) for k, v in sorted(exes.items()) if k not in pkgs}
@@ -1488,7 +1497,7 @@ async def ensure_python_package(pkg: str, description: str) -> str:
             "setup.cfg": SETUP_CFG.format(pkg=pkg), f"resource/{pkg}": "", f"{pkg}/__init__.py": "",
         }
         for rel, text in files.items():
-            await studio.sftp.makedirs(os.path.dirname(f"{base}/{rel}"), exist_ok=True)
+            await studio.sftp.makedirs(posixpath.dirname(f"{base}/{rel}"), exist_ok=True)
             await sftp_write_text(f"{base}/{rel}", text)
     return base
 
@@ -1568,7 +1577,7 @@ async def api_ws_example(request):
     files = example_files(ex_id, pkg)
     for rel, text in files.items():
         path = f"{base}/{rel}"
-        await studio.sftp.makedirs(os.path.dirname(path), exist_ok=True)
+        await studio.sftp.makedirs(posixpath.dirname(path), exist_ok=True)
         await sftp_write_text(path, text)
     return web.json_response({"ok": True, "package": pkg, "path": base,
                               "open": f"{base}/{pkg}/{EXAMPLES[ex_id]['open']}.py"})
@@ -2039,7 +2048,8 @@ def make_app(port: int, token: str) -> web.Application:
 
 def bind_socket(port: int) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # on Windows, REUSEADDR would let two programs share the port; EXCLUSIVEADDRUSE is what REUSEADDR means elsewhere
+    sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
     sock.bind(("127.0.0.1", port))
     sock.listen(128)
     sock.setblocking(False)

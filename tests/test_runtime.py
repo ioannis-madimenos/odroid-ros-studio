@@ -137,9 +137,10 @@ class Text(unittest.TestCase):
 
 def simulate(body, seconds=6, send=()):
     """Run a block program in the practice world and return its events."""
-    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
         f.write("import sys\nsys.path.insert(0, %r)\nfrom blocks_runtime import *\n" % ROOT + textwrap.dedent(body) + "\nrun()\n")
-    p = subprocess.Popen([sys.executable, f.name, "--sim"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, f.name, "--sim"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     for m in send:
         p.stdin.write(json.dumps(m) + "\n")
     p.stdin.flush()
@@ -291,6 +292,7 @@ class FakeOut:
         self.log[pin] = on_time
 
 
+@unittest.skipIf(os.name == "nt", "this part runs on the robot")
 class Safety(unittest.TestCase):
     """The robot must stand still when something goes wrong."""
 
@@ -593,6 +595,7 @@ class Safety(unittest.TestCase):
             p.stdin.close()
 
 
+@unittest.skipIf(os.name == "nt", "this part runs on the robot")
 class Hardware(unittest.TestCase):
     def chip(self, addr, regs, raw=b"\0" * 8):
         CHIPS.clear()
@@ -726,15 +729,15 @@ class Play:
     def __init__(self, body, world=None, send=(), limit=40, args=("--sim",)):
         self.dir = tempfile.mkdtemp()
         prog, room = os.path.join(self.dir, "program.py"), os.path.join(self.dir, "world.json")
-        with open(prog, "w") as f:
+        with open(prog, "w", encoding="utf-8") as f:
             f.write("import sys\nsys.path.insert(0, %r)\nfrom blocks_runtime import *\n" % ROOT + textwrap.dedent(body) + "\nrun()\n")
         args = list(args)
         if world is not None:
-            with open(room, "w") as f:
+            with open(room, "w", encoding="utf-8") as f:
                 f.write(world if isinstance(world, str) else json.dumps(world))
             args += ["--world", room]
         self.p = subprocess.Popen([sys.executable, "-u", prog, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  text=True, env={**os.environ, "HOME": self.dir})
+                                  encoding="utf-8", env={**os.environ, "HOME": self.dir, "USERPROFILE": self.dir, "PYTHONIOENCODING": "utf-8"})
         self.events, self.plain, self.err, self.began = [], [], "", threading.Event()
         self.threads = [threading.Thread(target=f, daemon=True) for f in (self._read, self._errors)]
         for t in self.threads:
@@ -1102,7 +1105,7 @@ class Endings(unittest.TestCase):
         self.assertEqual((e["reason"], e["finished"]), ("stop", False))
         self.assertEqual(self.reason(start("stop_program()"))[1]["reason"], "block")
         self.assertEqual(self.reason(start("raise BlockError('x')"))[1]["reason"], "error")
-        for how, why in ((lambda p: p.p.terminate(), "killed"), (lambda p: p.p.stdin.close(), "closed")):
+        for how, why in ((lambda p: p.p.terminate(), "killed"), (lambda p: p.p.stdin.close(), "closed"))[os.name == "nt":]:      # Windows ends it without asking
             p = Play(loop, limit=30)
             p.began.wait(10), time.sleep(0.3), how(p), p.done()
             self.assertEqual(p.all("stopped")[-1]["reason"], why)
@@ -1118,6 +1121,7 @@ class Endings(unittest.TestCase):
         self.assertIn("problem above", r.plain[1])
 
 
+@unittest.skipUnless(os.path.exists("/dev/full"), "needs /dev/full")
 class FullDisk(unittest.TestCase):
     def test_an_error_still_ends_the_program(self):
         keep = rt.SERVICE, rt.emit
@@ -1149,6 +1153,7 @@ PROFILE = {"v": 1, "name": "Robbie", "drive": {"kind": "pins", "left": [29, 31, 
 EMPTY = {"lidars": [], "sources": {}}
 
 
+@unittest.skipIf(os.name == "nt", "this part runs on the robot")
 class Real(unittest.TestCase):
     """The robot side, with pretend pins and sensors in this process."""
 

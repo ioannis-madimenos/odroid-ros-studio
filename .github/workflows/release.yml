@@ -1,4 +1,4 @@
-name: Build, test and release the .deb
+name: Build, test and release
 
 on:
   push:
@@ -78,9 +78,146 @@ jobs:
           grep "Qt binding" window.log
           if grep -E "\[js\].*(Uncaught|SyntaxError)" window.log; then echo "JavaScript errors in the window"; exit 1; fi
 
+  build-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the installer for Windows
+        run: |
+          VERSION="$(cat VERSION)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          python3 -m venv ~/build && ~/build/bin/pip install --quiet pefile
+          ~/build/bin/python packaging/windows/build.py "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.exe
+          compression-level: 0
+
+  test-windows:
+    needs: build-windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
+      - name: Install like a user would, without administrator rights
+        run: |
+          $p = Start-Process (Get-Item dist\*_setup.exe) /S -Wait -PassThru
+          if ($p.ExitCode) { throw "setup: exit code $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\ODROID ROS Studio"
+          & "$dir\python\python.exe" -E -s -c "import sys, aiohttp, asyncssh, PySide6.QtWebEngineWidgets; print(sys.version, aiohttp.__version__, asyncssh.__version__, PySide6.__version__)"
+          if ($LASTEXITCODE) { throw "a library does not load" }
+          "APPDIR=$dir" >> $env:GITHUB_ENV
+          "PYTHON=$dir\python\python.exe" >> $env:GITHUB_ENV
+          # the taskbar knows the window by this name
+          $menu = (New-Object -ComObject Shell.Application).Namespace([Environment]::GetFolderPath("Programs"))
+          foreach ($name in "ODROID ROS Studio", "ODROID ROS Studio (safe mode)") {
+            $id = $menu.ParseName("$name.lnk").ExtendedProperty("System.AppUserModel.ID")
+            "$name -> $id"
+            if ($id -ne "ioannis-madimenos.odroid-ros-studio") { throw "the shortcut has no application id" }
+          }
+      - name: Tests (server, saved programs, practice world, blocks)
+        shell: bash
+        run: |
+          "$PYTHON" -W ignore -m unittest tests.test_computer tests.test_api tests.test_look tests.test_runtime
+          for t in lang check robot; do node tests/$t.test.js; done
+          node tests/missions.test.js quick
+      - name: Tests of the page, in the window engine of the app
+        shell: bash
+        run: |
+          for g in main editor home shell; do echo "--- $g"; "$PYTHON" tests/ui_test.py --$g; done
+      - name: The window opens and loads the app
+        run: |
+          $env:STUDIO_DEBUG = "1"; $env:STUDIO_AUTOCLOSE = "20"
+          $p = Start-Process $env:PYTHON "-E -s -X utf8 `"$env:APPDIR\app\studio.py`"" -PassThru -NoNewWindow -RedirectStandardOutput window.log -RedirectStandardError errors.log
+          $null = $p.Handle          # else PowerShell forgets the exit code
+          Start-Sleep 14
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [Windows.Forms.SystemInformation]::VirtualScreen
+          $pic = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($pic).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+          $pic.Save("$PWD\window.png")
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "the app did not close" }
+          Get-Content window.log, errors.log
+          if ($p.ExitCode) { throw "exit code $($p.ExitCode)" }
+          if (-not (Select-String "page loaded: True" window.log)) { throw "the page did not load" }
+          if (Select-String "\[js\].*(Uncaught|SyntaxError)" window.log) { throw "JavaScript errors in the window" }
+      - name: The shortcut of the Start menu, without a console
+        run: |
+          $env:STUDIO_DEBUG = "1"; $env:STUDIO_AUTOCLOSE = "12"
+          $log = "$env:LOCALAPPDATA\odroid-ros-studio\studio.log"
+          Start-Process "$([Environment]::GetFolderPath('Programs'))\ODROID ROS Studio.lnk"
+          Start-Sleep 5
+          $setup = Start-Process (Get-Item dist\*_setup.exe) /S -Wait -PassThru
+          if ($setup.ExitCode -ne 2) { throw "setup must not touch the app while it is open (exit code $($setup.ExitCode))" }
+          for ($i = 0; $i -lt 60 -and (Get-Process pythonw -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+          Get-Content $log
+          if (Get-Process pythonw -ErrorAction SilentlyContinue) { throw "the app did not close" }
+          if (-not (Select-String "page loaded: True" $log) -or -not (Select-String "event loop ended" $log)) { throw "it did not run to its end" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-window
+          path: |
+            window.png
+            window.log
+            errors.log
+      - name: A Linux with an SSH server acts as the board (WSL)
+        run: |
+          curl.exe -sSL --retry 3 -o rootfs.tar.gz https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          wsl --set-default-version 1
+          wsl --import board "$env:RUNNER_TEMP\board" rootfs.tar.gz --version 1
+          if ($LASTEXITCODE) { throw "WSL did not start" }
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
+          ssh-keygen -q -t ed25519 -N '' -f "$env:USERPROFILE\.ssh\id_ed25519"
+          Copy-Item "$env:USERPROFILE\.ssh\id_ed25519.pub" key.pub
+          Set-Content -NoNewline board.sh (@'
+          set -e
+          command -v sshd || { apt-get update -qq; apt-get install -y -qq openssh-server cron; }
+          useradd -m -s /bin/bash robot && usermod -p '*' robot
+          install -d -m 700 -o robot ~robot/.ssh
+          tr -d '\r' < key.pub > ~robot/.ssh/authorized_keys && chown robot ~robot/.ssh/authorized_keys && chmod 600 ~robot/.ssh/authorized_keys
+          mkdir -p /run/sshd && ssh-keygen -A
+          /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -o UsePAM=no
+          '@ -replace "`r", "")
+          wsl -d board -u root bash board.sh
+          if ($LASTEXITCODE) { throw "the board did not start" }
+      - name: End-to-end smoke test (connect, files, jobs, examples)
+        run: |
+          $env:STUDIO_DIR = "$env:APPDIR\app"; $env:SSH_USER = "robot"; $env:SSH_PORT = "2222"
+          & $env:PYTHON packaging\smoke_test.py
+          if ($LASTEXITCODE) { throw "smoke test" }
+      - name: Uninstall leaves only the settings
+        run: |
+          Start-Process "$env:APPDIR\uninstall.exe" /S -Wait
+          for ($i = 0; $i -lt 30 -and (Test-Path $env:APPDIR); $i++) { Start-Sleep 1 }      # it goes on as a copy of itself
+          if (Test-Path $env:APPDIR) { Get-ChildItem -Recurse $env:APPDIR | Select-Object -First 20; throw "files are left" }
+          if (Get-ChildItem ([Environment]::GetFolderPath("Programs")) -Filter "ODROID*") { throw "a menu entry is left" }
+          if (-not (Test-Path "$env:APPDATA\odroid-ros-studio\config.json")) { throw "the settings are gone" }
+      - name: Install from source, for the browser
+        run: |
+          powershell -ExecutionPolicy Bypass -File install.ps1 -NoDesktop
+          if ($LASTEXITCODE) { throw "install.ps1" }
+          $env:STUDIO_TOKEN = "t"
+          $p = Start-Process .venv\Scripts\python.exe "server.py --port 8803 --no-browser" -PassThru -NoNewWindow
+          Start-Sleep 5
+          $page = curl.exe -s -H "Cookie: studio_token=t" http://127.0.0.1:8803/
+          Stop-Process $p
+          if (-not ("$page" -match "app.js\?v=")) { throw "no page" }
+          powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, test-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -90,10 +227,15 @@ jobs:
         with:
           name: deb
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: dist
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/odroid-ros-studio_*_all.deb dist/odroid-ros-studio_latest_all.deb
+          cp dist/odroid-ros-studio_*_windows_x64_setup.exe dist/odroid-ros-studio_latest_windows_x64_setup.exe
           sed "s/@VERSION@/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/*.deb --title "ODROID ROS Studio ${GITHUB_REF_NAME}" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/*.exe --title "ODROID ROS Studio ${GITHUB_REF_NAME}" --notes-file notes.md

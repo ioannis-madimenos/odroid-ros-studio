@@ -144,7 +144,7 @@ const PY = process.env.PYTHON || "python3", tmp = fs.mkdtempSync(path.join(os.tm
 function practise(m, kind, give = 14) {
   return new Promise((ok) => {
     const d = fs.mkdtempSync(path.join(tmp, m.id + "-" + kind + "-")), p = prog(m[kind]), t0 = Date.now(); fs.writeFileSync(path.join(d, "world.json"), JSON.stringify(M.missionWorld(m))); fs.writeFileSync(path.join(d, "program.py"), D.toPython(p, { brake: 0 }));
-    const c = spawn(PY, ["-u", "program.py", "--sim", "--world", "world.json"], { cwd: d, env: { ...process.env, HOME: d, PYTHONPATH: ROOT, PYTHONDONTWRITEBYTECODE: "1" } }), r = { m, kind, err: "", world: null, log: [] }; let st = M.judge(m, p), rest = ""; live.add(c); const send = (x) => { try { c.stdin.write(JSON.stringify(x) + "\n"); } catch (e) {} };
+    const c = spawn(PY, ["-u", "program.py", "--sim", "--world", "world.json"], { cwd: d, env: { ...process.env, HOME: d, USERPROFILE: d, PYTHONIOENCODING: "utf-8", PYTHONPATH: ROOT, PYTHONDONTWRITEBYTECODE: "1" } }), r = { m, kind, err: "", world: null, log: [] }; let st = M.judge(m, p), rest = ""; live.add(c); const send = (x) => { try { c.stdin.write(JSON.stringify(x) + "\n"); } catch (e) {} };
     c.stdin.on("error", () => {}); const t = setTimeout(() => send({ stop: 1 }), give * 1000), k = setTimeout(() => c.kill("SIGKILL"), (give + 5) * 1000);
     c.stderr.on("data", (x) => r.err += x); c.stdout.setEncoding("utf8"); c.stdout.on("data", (x) => {
       const l = (rest + x).split("\n"); rest = l.pop();

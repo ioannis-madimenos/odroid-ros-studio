@@ -13,6 +13,7 @@ const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const joinPath = (a, b) => a.replace(/\/+$/, "") + "/" + b;
 const dirname = (p) => p.replace(/\/[^/]*$/, "") || "/";
 const basename = (p) => p.split("/").pop();
+const onWindows = /Windows/.test(navigator.userAgent);      // this computer; the robot runs Linux
 const stripAnsi = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "").replace(/\r/g, "");
 const fmtDur = (s) => { s = Math.max(0, Math.round(s)); if (s < 60) return s + "s"; if (s < 3600) return Math.floor(s / 60) + "m " + (s % 60) + "s"; const h = Math.floor(s / 3600); if (h < 48) return h + "h " + Math.floor((s % 3600) / 60) + "m"; return Math.floor(h / 24) + " days"; };
 const ago = (t) => fmtDur(Date.now() / 1000 - t) + " ago";
@@ -705,12 +706,21 @@ const XTERM_THEMES = {
 };
 function makeXterm(el, opts = {}) {
   const term = new Terminal(Object.assign({
-    fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, "DejaVu Sans Mono", monospace', fontSize: 12.5, lineHeight: 1.15,
+    fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, "DejaVu Sans Mono", "Cascadia Mono", Consolas, monospace', fontSize: 12.5, lineHeight: 1.15,
     cursorBlink: true, theme: XTERM_THEMES[lookNow()], scrollback: 8000, allowProposedApi: true,
   }, opts));
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(el);
-  addPathLinks(term);
+  addPathLinks(term); if (onWindows) windowsKeys(term);
   return { term, fit };
+}
+/** Windows has no "select and middle click": Ctrl C copies when text is selected (else it stops the program, as always), and Ctrl V pastes. keyCode: the same key in every alphabet. */
+function windowsKeys(term) {
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== "keydown" || !e.ctrlKey || e.altKey || e.metaKey) return true;
+    if (e.keyCode === 86) return false;      // now the browser pastes, and the terminal gets that
+    if (e.keyCode === 67 && term.hasSelection()) { copyText(term.getSelection()); term.clearSelection(); e.preventDefault(); return false; }
+    return true;
+  });
 }
 /** Make "/path/file.py:12" and 'File "/path", line 12' clickable in terminals. */
 function addPathLinks(term) {
@@ -1169,7 +1179,9 @@ async function deleteEntry(path, isDir) {
     await loadTree(); S.fileIndex = null; loadPackages();
   } catch (e) { toastErr(e); }
 }
-function download(path) { const a = document.createElement("a"); a.href = "/api/fs/download?" + qs({ path }); a.download = basename(path); document.body.appendChild(a); a.click(); a.remove(); }
+/** A name that every computer accepts for a file. */
+const plainFileName = (n) => n.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").replace(/[. ]+$/, "").replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, "_$1") || "file";
+function download(path) { const a = document.createElement("a"); a.href = "/api/fs/download?" + qs({ path }); a.download = onWindows ? plainFileName(basename(path)) : basename(path); document.body.appendChild(a); a.click(); a.remove(); }
 let uploadDir = null;
 function pickUpload(dir) { uploadDir = dir || targetDir(); $("#uploadInput").value = ""; $("#uploadInput").click(); }
 async function uploadFiles(files, dir) {
@@ -1204,7 +1216,7 @@ const monacoReady = new Promise((resolve) => {
     monaco.languages.register({ id: "rosmsg", extensions: [".msg", ".srv", ".action"] });
     monaco.languages.setMonarchTokensProvider("rosmsg", { tokenizer: { root: [[/#.*$/, "comment"], [/^---$/, "keyword"], [/^\s*[\w/]+(\[\d*\])?(?=\s)/, "type"], [/=.*$/, "string"]] } });
     editor = monaco.editor.create($("#editor"), {
-      model: null, theme: lookNow() === "light" ? "studio-light" : "studio", automaticLayout: true, fontSize: S.ui.fontSize || 13, fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, monospace', fontLigatures: true,
+      model: null, theme: lookNow() === "light" ? "studio-light" : "studio", automaticLayout: true, fontSize: S.ui.fontSize || 13, fontFamily: '"JetBrains Mono", "Fira Code", ui-monospace, "Cascadia Mono", Consolas, monospace', fontLigatures: true,
       minimap: { enabled: !!S.ui.minimap }, scrollBeyondLastLine: false, tabSize: 4, renderWhitespace: "selection", wordWrap: S.ui.wordWrap ? "on" : "off",
       smoothScrolling: true, cursorSmoothCaretAnimation: "on", padding: { top: 10 }, bracketPairColorization: { enabled: true }, guides: { bracketPairs: true }, stickyScroll: { enabled: true },
     });
@@ -1218,6 +1230,8 @@ function applyEditorPrefs() {
   editor.updateOptions({ fontSize: +S.ui.fontSize || 13, minimap: { enabled: !!S.ui.minimap }, wordWrap: S.ui.wordWrap ? "on" : "off" });
 }
 
+/** New files get the line ends of Linux also when the app runs on Windows: the robot can't start a script with others. */
+function linuxLines(model, text) { if (!text.includes("\r\n")) model.setEOL(monacoRef.editor.EndOfLineSequence.LF); }
 async function openFile(path, line, col) {
   if (!S.connected) return;
   await monacoReady;
@@ -1227,7 +1241,7 @@ async function openFile(path, line, col) {
       const r = await api("/api/fs/read?" + qs({ path }));
       const uri = monacoRef.Uri.file(path);
       monacoRef.editor.getModel(uri)?.dispose();
-      const model = monacoRef.editor.createModel(r.content, undefined, uri);
+      const model = monacoRef.editor.createModel(r.content, undefined, uri); linuxLines(model, r.content);
       if (/\.(cpp|hpp|h|cc|xml|launch|ya?ml|urdf|xacro)$/.test(path) || basename(path) === "CMakeLists.txt") model.updateOptions({ tabSize: 2 });
       f = { path, model, mtime: r.mtime, saved: r.content, dirty: false, view: null, board: S.board?.id };
       model.onDidChangeContent(() => { const d = model.getValue() !== f.saved; if (d !== f.dirty) { f.dirty = d; renderTabs(); } });
@@ -1326,7 +1340,7 @@ async function refuseForeign(f, quiet) {
 function retargetTab(f, newPath) {
   const content = f.model.getValue(), wasActive = S.active === f.path;
   S.files.delete(f.path); f.model.dispose();
-  const model = monacoRef.editor.createModel(content, undefined, monacoRef.Uri.file(newPath));
+  const model = monacoRef.editor.createModel(content, undefined, monacoRef.Uri.file(newPath)); linuxLines(model, content);
   const nf = Object.assign(f, { path: newPath, model, view: null });
   model.onDidChangeContent(() => { const d = model.getValue() !== nf.saved; if (d !== nf.dirty) { nf.dirty = d; renderTabs(); } });
   S.files.set(newPath, nf);
@@ -1334,7 +1348,7 @@ function retargetTab(f, newPath) {
 }
 async function reloadFile(f) {
   if (await refuseForeign(f)) return;
-  try { const r = await api("/api/fs/read?" + qs({ path: f.path })); f.saved = r.content; f.mtime = r.mtime; f.model.setValue(r.content); f.dirty = false; renderTabs(); }
+  try { const r = await api("/api/fs/read?" + qs({ path: f.path })); f.saved = r.content; f.mtime = r.mtime; f.model.setValue(r.content); linuxLines(f.model, r.content); f.dirty = false; renderTabs(); }
   catch (e) { toastErr(e); }
 }
 async function saveFile(f, force = false, quiet = false) {
@@ -2105,8 +2119,8 @@ function initIDE() {
 /** Keys of the Tools screen, called by the key handler in shell.js before the code editor sees them. Returns what to do, or nothing. */
 function toolsKey(e, k, ctrl) {
   if (e.key === "F5") return runAgain;
-  if (ctrl && (e.key === "`" || e.code === "Backquote")) return togglePanel;
-  if (ctrl && e.shiftKey) return { p: () => openPalette(">"), b: buildCurrent, f: () => showView("search"), e: () => showView("files") }[k];
+  if (ctrl && !e.altKey && (e.key === "`" || e.code === "Backquote")) return togglePanel;      // AltGr is Ctrl and Alt on Windows
+  if (ctrl && !e.altKey && e.shiftKey) return { p: () => openPalette(">"), b: buildCurrent, f: () => showView("search"), e: () => showView("files") }[k];
   if (ctrl && !e.altKey && !e.target.closest?.(".xterm")) return { s: saveActive, p: () => openPalette(""), b: buildAll }[k];
 }
 window.addEventListener("beforeunload", (e) => { if ([...S.files.values()].some((f) => f.dirty)) { e.preventDefault(); e.returnValue = ""; } });
@@ -2124,6 +2138,7 @@ setTimeout(showNow, 400);      // even when the server is slow
   try { await loadConfig(); S.ready = true; } catch (e) { toastErr(e); }
   showNow(); showScreen("home");
   if (S.cfg.hint === "xcb_cursor") toast("Running in your web browser", "For the desktop window install one small library, then restart the app:\nsudo apt install libxcb-cursor0", { timeout: 0 });
+  if (S.cfg.hint === "no_window") toast("Running in your web browser", "The desktop window is not installed. To add it, run install.ps1 in the folder of the app.", { timeout: 0 });
   if (S.cfg.hint === "old_qt" && !store.get("oldQtHint", false)) {
     store.set("oldQtHint", true);
     toast("Running in your web browser", "This system's built-in window engine is too old for the editor. For the desktop window, run once in a terminal:\nodroid-ros-studio --install-window", { timeout: 0 });

@@ -17,6 +17,9 @@ from pathlib import Path
 
 from aiohttp import web
 
+import computer
+from computer import from_file_name, move, to_file_name
+
 HERE = Path(__file__).resolve().parent
 RUNTIME = HERE / "blocks_runtime.py"
 MARK = "\x1e"
@@ -236,21 +239,31 @@ def write_file(path: Path, data: bytes):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
-    tmp.replace(path)
+    move(tmp, path)
 
 
 class Library:
     """programs/<name>.json, programs/history/<name>/<stamp>[.<reason>].json and programs/deleted/<name>~<stamp>.json.
-    A deleted program takes its history along (folder deleted/<name>~<stamp>)."""
+    A deleted program takes its history along (folder deleted/<name>~<stamp>).
+    On Windows <name> is written with %XX for what file names can't have there: see to_file_name()."""
 
     def __init__(self, folder: Path):
         self.folder, self.bin = folder, folder / "deleted"
 
-    def path(self, name) -> Path:
+    @staticmethod
+    def clean(name) -> str:
         name = str(name or "").strip()
         if not SAFE_PROGRAM.fullmatch(name):
             raise Refused("Please use a simple name (no slashes, not starting with a dot).")
-        return self.folder / f"{name}.json"
+        return name
+
+    def path(self, name) -> Path:
+        return self.folder / f"{to_file_name(self.clean(name))}.json"
+
+    @staticmethod
+    def same(a: Path, b: Path) -> bool:
+        """One file under two names: Windows makes no difference between "Dance" and "dance"."""
+        return a.exists() and b.exists() and a.samefile(b)
 
     def history(self, name) -> Path:
         return self.folder / "history" / self.path(name).stem
@@ -320,31 +333,35 @@ class Library:
         try:
             if not src.is_dir():
                 return
+            if Library.same(src, dst):       # only capitals change
+                src.rename(dst)
+                return
             dst.mkdir(parents=True, exist_ok=True)
             for f in list(src.iterdir()):
-                f.replace(dst / f.name)
+                move(f, dst / f.name)
             src.rmdir()
         except OSError as exc:
             print(f"Could not move the earlier versions {src}: {exc}", file=sys.stderr, flush=True)
 
     def rename(self, name, to):
-        self.path(name).rename(self.path(to))
+        move(self.path(name), self.path(to))
         self._move_folder(self.history(name), self.history(to))
 
     def delete(self, name):
         p, now = self.path(name), time.time()
         self.bin.mkdir(parents=True, exist_ok=True)
-        short = os.fsencode(p.stem)[:220].decode("utf-8", "ignore")      # file names have at most 255 bytes
+        short = to_file_name(os.fsencode(self.clean(name))[:220].decode("utf-8", "ignore"))      # file names have at most 255 bytes
         while (self.bin / f"{short}~{make_stamp(now)}.json").exists():
             now += 1e-5
         target = self.bin / f"{short}~{make_stamp(now)}.json"
-        p.replace(target)
+        move(p, target)
         self._move_folder(self.history(name), self.bin / target.stem)
 
     def _binned(self, file):
         """(program name, time or None) of a file in the bin; before 3.1 files had no time in their name."""
         m = re.fullmatch(rf"(.+?)(?:~({STAMP}))?\.json", str(file or ""))
-        return (m[1], m[2] and stamp_time(m[2])) if m and SAFE_PROGRAM.fullmatch(m[1]) else (None, None)
+        name = from_file_name(m[1]) if m else ""
+        return (name, m[2] and stamp_time(m[2])) if SAFE_PROGRAM.fullmatch(name) else (None, None)
 
     def deleted(self) -> list:
         out = []
@@ -356,12 +373,12 @@ class Library:
 
     def undelete(self, file) -> str:
         name = self._binned(file)[0]
-        if not name or not (self.bin / file).is_file():
+        if not name or file not in {f.name for f in self.bin.glob("*.json")}:
             raise Refused("That program is not in the bin any more.")
         free, i = name, 2
         while self.path(free).exists():
             free, i = f"{name[:55].rstrip()} {i}", i + 1
-        (self.bin / file).replace(self.path(free))
+        move(self.bin / file, self.path(free))
         self._move_folder(self.bin / file[:-5], self.history(free))
         return free
 
@@ -396,9 +413,12 @@ class Runner:
             (d / "world.json").write_text(json.dumps(world, ensure_ascii=False), encoding="utf-8")
             args += ["--world", "world.json"]
         env = {**os.environ, "PYTHONPATH": str(HERE), "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+        if computer.WINDOWS:                 # the Python of the app, not mixed with one that is installed there
+            env["PYTHONNOUSERSITE"] = "1"
+            env.pop("PYTHONHOME", None)
         self.proc = await asyncio.create_subprocess_exec(
             sys.executable, "-u", str(d / "program.py"), *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE, env=env, cwd=str(d), limit=4 * 1024 * 1024)
+            stderr=asyncio.subprocess.PIPE, env=env, cwd=str(d), limit=4 * 1024 * 1024, **computer.QUIET)
         self.begin(name, "practice")
 
     async def start_robot(self, name, code):
@@ -440,14 +460,14 @@ class Runner:
 
         async def read_err():
             async for line in proc.stderr:
-                errors.append(text(line).rstrip("\n"))
+                errors.append(text(line).rstrip("\r\n"))
                 del errors[:-60]
 
         await self.event(t="run", mode=self.mode, name=self.name)
         err_task = asyncio.create_task(read_err())
         try:
             async for line in proc.stdout:
-                line = text(line).rstrip("\n")
+                line = text(line).rstrip("\r\n")
                 if line.startswith(MARK):
                     try:
                         await self.event(**json.loads(line[1:]))
@@ -551,8 +571,8 @@ def setup(app, srv):
 
     async def programs(request):
         folder.mkdir(parents=True, exist_ok=True)
-        items = [{"name": p.stem, "changed": p.stat().st_mtime} for p in folder.glob("*.json")]
-        return web.json_response({"programs": sorted(items, key=lambda x: -x["changed"]), "running": runner.running,
+        items = [{"name": from_file_name(p.stem), "changed": p.stat().st_mtime} for p in folder.glob("*.json")]
+        return web.json_response({"caseless": computer.WINDOWS, "programs": sorted(items, key=lambda x: -x["changed"]), "running": runner.running,
                                   "mode": runner.coming["mode"] if runner.coming and not runner.running else runner.mode, "name": runner.name, "starting": runner.starting})
 
     async def program_get(request):
@@ -570,7 +590,7 @@ def setup(app, srv):
             raise AppError("That is not a program.")
         if d.get("new") and p.exists():
             raise AppError("You already have a program with that name.", 409)
-        library.save(p.stem, data, d.get("reason"))
+        library.save(library.clean(d.get("name")), data, d.get("reason"))
         return web.json_response({"ok": True})
 
     async def rename_start(old, new):
@@ -597,12 +617,13 @@ def setup(app, srv):
             library.save(name, program, "restore")
             return web.json_response({"ok": True, "name": name})
         if op == "delete":
-            library.delete(existing(name).stem)
-        elif op == "rename":
             existing(name)
-            if ok(library.path, d.get("to")).exists():
+            library.delete(library.clean(name))
+        elif op == "rename":
+            source, target = existing(name), ok(library.path, d.get("to"))
+            if target.exists() and not (str(target) != str(source) and library.same(source, target)):
                 raise AppError("You already have a program with that name.", 409)
-            old, new = library.path(name).stem, library.path(d.get("to")).stem
+            old, new = library.clean(name), library.clean(d.get("to"))
             library.rename(old, new)
             if runner.name == old:
                 runner.name = new
@@ -772,7 +793,7 @@ def setup(app, srv):
             await srv.run_remote("crontab -l 2>/dev/null | grep -v odroid_blocks | crontab -; pkill -f '[o]droid_blocks/autostart[.](py|sh)'; "
                                  "rm -f ~/.odroid_blocks/autostart.name", 15)
             return web.json_response({"ok": True, "name": "", "hash": ""})
-        name, code = ok(library.path, d.get("name")).stem, str(d.get("code") or "")
+        name, code = ok(library.clean, d.get("name")), str(d.get("code") or "")
         if not code.strip():
             raise AppError("There is nothing to run yet.")
         if (await srv.run_remote("command -v crontab", 10)).exit_status != 0:

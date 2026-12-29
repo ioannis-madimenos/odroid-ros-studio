@@ -20,7 +20,6 @@ import base64
 import collections
 import csv
 import ctypes
-import fcntl
 import glob
 import json
 import math
@@ -33,13 +32,19 @@ import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import threading
 import time
 import wave
 
+try:
+    import fcntl
+    import termios
+except ImportError:              # Windows: only the practice world runs there
+    fcntl = termios = None
+
 SIM = "--sim" in sys.argv
 SERVICE = "--service" in sys.argv
+WINDOWS = os.name == "nt"        # the user's computer, in practice; a robot runs Linux
 
 
 # --------------------------------------------------------------------------
@@ -477,13 +482,20 @@ _told_file = set()
 
 def save_data(name, x):
     safe = re.sub(r"[^\w-]+", "_", text(name)) or "data"
+    if WINDOWS and re.fullmatch(r"(?i)con|prn|aux|nul|(com|lpt)\d", safe):
+        safe += "_"              # names of devices there
     path = os.path.join(data_dir(), safe + ".csv")
     new = not os.path.exists(path)
-    with open(path, "a", newline="") as f:
-        w = csv.writer(f)
-        if new:
-            w.writerow(["time", "value"])
-        w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), text(x)])
+    try:
+        with open(path, "a", newline="", encoding="utf-8-sig" if WINDOWS else "utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(["time", "value"])
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), text(x)])
+    except PermissionError:
+        if not WINDOWS:
+            raise
+        raise BlockError(f"I can't write to blocks_data/{safe}.csv. If it is open in another program, like Excel, close it there first.") from None
     if path not in _told_file:
         _told_file.add(path)
         note(f"Saving to blocks_data/{safe}.csv in your home folder on {'this computer' if SIM else 'the robot'}.", "msg")
@@ -1900,6 +1912,8 @@ _cache = {}
 
 
 def _board_value(q):
+    if WINDOWS:                                                  # /proc and /sys are Linux: pretend, like all of the practice robot
+        return _sim_value(q)
     if q == "cpu_temp":
         temps = [num(_read(p)) / 1000 for p in glob.glob("/sys/class/thermal/thermal_zone*/temp")]
         return max(temps) if temps else None
@@ -1926,7 +1940,7 @@ def _sim_value(q):
         return "red"
     base, swing = {"temperature": (24, 3), "humidity": (45, 5), "pressure": (1013, 2), "light": (300, 150), "voltage": (11.8, 0.3),
                    "current": (450, 80), "latitude": (40.2370, 0), "longitude": (23.2840, 0), "gps_speed": (0, 0), "satellites": (9, 0),
-                   "altitude": (12, 1), "battery": (80, 2)}.get(q, (0, 1))
+                   "altitude": (12, 1), "battery": (80, 2), "cpu_temp": (45, 3), "cpu_load": (20, 10), "memory": (40, 2), "wifi": (75, 10)}.get(q, (0, 1))
     return round(base + swing * math.sin(t / 4), 2 if q != "latitude" and q != "longitude" else 6)
 
 
@@ -3209,7 +3223,7 @@ ENDINGS = {"done": "Finished: all steps are done", "stop": "Stopped by you", "bl
 
 def run():
     import signal
-    for sig in (signal.SIGTERM, signal.SIGHUP):                  # always end through the safe stop below
+    for sig in filter(None, (signal.SIGTERM, getattr(signal, "SIGHUP", None))):      # always end through the safe stop below
         signal.signal(sig, lambda *_: threading.Thread(target=end, args=("killed",), daemon=True).start())
     _began[0] = time.monotonic()
     use_profile()                                                # before anything can drive
