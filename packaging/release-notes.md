@@ -18,7 +18,13 @@ browser. For the desktop window run once: `odroid-ros-studio --install-window` (
 Download **`odroid-ros-studio_@VERSION@_windows_x64_setup.exe`** below and open it. It brings everything it needs and wants no
 administrator rights. The file is not signed: if Windows says *Windows protected your PC*, choose **More info** → **Run anyway**.
 
-**New: the app runs on Windows**. (The robot itself still runs Linux.)
+**New in 3.3: the app runs on Windows.**
+
+* An installer for Windows 10 (version 1809 or newer) and 11 brings everything along. The robot itself still runs Linux.
+* A block you add from **Search** is saved right away. Before, it could be lost when another program opened at once.
+* In practice, one push against a wall counts as one bump, not as several.
+* A list of known robots (`known_hosts`) that was saved with Notepad or PowerShell is read correctly.
+* On Windows, a game controller plugged into the computer does not work in practice. The one on the app's screen does.
 
 **New in 3.2: one clear place for everything.**
 
