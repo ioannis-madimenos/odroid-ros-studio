@@ -6,10 +6,17 @@
 const QUANTITIES = [
   ["distance", "distance", "cm"], ["temperature", "temperature", "°C"], ["humidity", "humidity", "%"], ["light", "light", "lux"],
   ["tilt forward/back", "tilt_fb", "°"], ["tilt left/right", "tilt_lr", "°"], ["turning speed", "turn_rate", "°/s"], ["shaking", "shake", "%"],
-  ["compass direction", "heading", "°"], ["air pressure", "pressure", "hPa"], ["voltage", "voltage", "V"], ["current", "current", "mA"], ["battery", "battery", "%"],
+  ["g-force", "gforce", "g"], ["gravity on X", "grav_x", "g"], ["gravity on Y", "grav_y", "g"], ["gravity on Z", "grav_z", "g"],
+  ["compass direction", "heading", "°"], ["magnetic field", "magnet", "µT"], ["magnetic field on X", "mag_x", "µT"], ["magnetic field on Y", "mag_y", "µT"], ["magnetic field on Z", "mag_z", "µT"],
+  ["number of people", "people", ""], ["distance of a person", "person_dist", "cm"], ["direction of a person", "person_dir", "°"], ["speed of a person", "person_speed", "cm/s"],
+  ["CO2", "co2", "ppm"], ["bad air", "tvoc", "ppb"], ["dust", "dust", "µg/m³"], ["hottest spot", "hottest", "°C"], ["air pressure", "pressure", "hPa"], ["voltage", "voltage", "V"], ["current", "current", "mA"], ["battery", "battery", "%"],
   ["latitude", "latitude", ""], ["longitude", "longitude", ""], ["GPS speed", "gps_speed", "km/h"], ["satellites", "satellites", ""], ["altitude", "altitude", "m"],
   ["computer temperature", "cpu_temp", "°C"], ["computer load", "cpu_load", "%"], ["memory used", "memory", "%"], ["Wi-Fi signal", "wifi", "%"]];
 const BOARD_Q = ["cpu_temp", "cpu_load", "memory", "wifi"];
+const AXIS_Q = ["grav_x", "grav_y", "grav_z", "mag_x", "mag_y", "mag_z"];      // for those who want to know exactly
+/* the order of the measurements in the block list */
+const Q_GROUPS = [["Distance", ["distance"]], ["Motion and gravity", ["tilt_fb", "tilt_lr", "turn_rate", "shake", "gforce", "grav_x", "grav_y", "grav_z"]], ["Compass and magnets", ["heading", "magnet", "mag_x", "mag_y", "mag_z"]],
+  ["People (radar)", ["people", "person_dist", "person_dir", "person_speed"]], ["Weather, light and air", ["temperature", "hottest", "humidity", "pressure", "light", "co2", "tvoc", "dust"]], ["Power", ["voltage", "current", "battery"]], ["Place (GPS)", ["latitude", "longitude", "gps_speed", "satellites", "altitude"]]];
 const COLORS = ["red", "orange", "yellow", "green", "blue", "purple"].map((c) => [c, c]);
 const SIDES = [["left", "left"], ["right", "right"]];
 const ONOFF = [["on", "True"], ["off", "False"]];
@@ -27,7 +34,7 @@ const PIN = (d) => ({ k: "smart", src: "pin", d: String(d), raw: true });
 
 /* id, name, colour, icon. White words on every colour except Start: blocks.css knows its yellow */
 const CATS = [
-  ["start", "Start", "#e2a63a", "flag"], ["control", "Control", "#bb5718", "loop"], ["move", "Move", "#2f6fdb", "move"], ["sense", "Sensors", "#0f8074", "ruler"], ["camera", "Camera", "#0b7ba3", "camera"],
+  ["start", "Start", "#e2a63a", "flag"], ["control", "Control", "#bb5718", "loop"], ["move", "Move", "#2f6fdb", "move"], ["sense", "Sensors", "#0f8074", "ruler"], ["detect", "Detect", "#6b6f14", "radar"], ["camera", "Camera", "#0b7ba3", "camera"],
   ["show", "Show & sound", "#7650d8", "sound"], ["pins", "Pins", "#cc3d44", "pin"], ["smart", "Smart", "#9b45c9", "sparkle"],
   ["remote", "Remote control", "#5463cf", "gamepad"], ["math", "Math & text", "#36803f", "math"], ["vars", "Memory", "#a8483f", "box"], ["mine", "My blocks", "#b93689", "puzzle"], ["ros", "ROS topics", "#5a6b7e", "topic"]];
 const MY_ROBOT = ["robot", "My robot", "#0b7f93", "star"], CAT_MORE = ["remote", "math", "vars", "mine", "ros"];      // the last ones are folded into "More blocks"
@@ -98,6 +105,34 @@ const DEFS = [
   ["analog", "sense", "analog input {A} in %", { A: SMART("analog", "auto") }, "analog({A})", { out: "num", needs: ["analog"] }],
   ["serial", "sense", "value {V} from USB device {P}", { V: SMART("serialname", "value"), P: SMART("serial") }, "serial_value({P}, {V})", { out: "num", needs: ["serial"], words: (f) => (f.P === "auto" ? "value {V} from the USB device" : null), also: ["value {V} from the USB device"], tip: "Anything an Arduino prints like  name:123" }],
   ["serial_send", "sense", "send {X} to USB device {P}", { X: T("LED:1"), P: SMART("serial") }, "serial_send({P}, {X})", { needs: ["serial"] }],
+
+  // ---------- detect: what happens around a sensor. Nothing here needs wheels
+  ["when_motion", "detect", "when it gets {E} {DO}", { E: O([["shaken", "shaken"], ["tapped", "tapped"], ["dropped", "dropped"], ["turned over", "turned over"], ["moved", "moved"]]), DO }, "@when_true(lambda: motion({E}))",
+    { hat: 1, needs: ["q:gforce"], also: ["when it is {E} {DO}", "when the sensor gets {E} {DO}"], tip: "Uses a motion sensor. “Dropped” means it falls freely, before it lands." }],
+  ["when_person", "detect", "when somebody {E} {DO}", { E: O([["comes", "comes"], ["leaves", "leaves"]]), DO }, "@when_true(lambda: person_here() == ({E} == \"comes\"), {E} == \"leaves\")", { hat: 1, needs: ["q:people"], also: ["when someone {E} {DO}"], tip: "Uses a mmWave radar: it also notices people who sit still, and it works in the dark." }],
+  ["when_magnet", "detect", "when a magnet {E} {DO}", { E: O([["comes near", "near"], ["goes away", "away"]]), DO }, "@when_true(lambda: magnet_near() == ({E} == \"near\"), {E} == \"away\")", { hat: 1, needs: ["q:magnet"], tip: "Put a small magnet on a door or a wheel. It has to be away when the program starts." }],
+  ["motion_is", "detect", "the sensor is {E}", { E: O([["standing still", "still"], ["level", "level"], ["upside down", "upside down"], ["falling", "falling"], ["being shaken", "shaken"]]) }, "motion_state({E})", { out: "bool", needs: ["q:gforce"] }],
+  ["side_up", "detect", "side that is up", {}, "side_up()", { out: "txt", needs: ["q:gforce"], tip: "top, bottom, front, back, left or right. Gravity tells it." }],
+  ["set_level", "detect", "this position is level", {}, "set_level()", { needs: ["q:tilt_fb"], tip: "From now on both tilts are measured from here. For a sensor that is not mounted straight." }],
+  ["person_here", "detect", "somebody is here", {}, "person_here()", { out: "bool", needs: ["q:people"], also: ["someone is here"] }],
+  ["person", "detect", "{W} of person {N}", { W: O([["distance", "distance"], ["direction", "direction"], ["speed", "speed"]]), N: N(1) }, "person({W}, {N})", { out: "num", needs: ["q:people"], tip: "Person 1 is the nearest. Direction: 0 is straight ahead, positive is left. Speed: positive comes closer. Some radars only know the distance." }],
+  ["magnet_near", "detect", "a magnet is near", {}, "magnet_near()", { out: "bool", needs: ["q:magnet"] }],
+  ["compass_point", "detect", "compass point", {}, "compass_point()", { out: "txt", needs: ["q:heading"], tip: "north, northeast, east …" }],
+  ["compass_cal", "detect", "calibrate the compass for {N} seconds", { N: N(20) }, "calibrate_compass({N})", { needs: ["q:magnet"], tip: "Turn the sensor slowly in every direction meanwhile. The robot remembers it for all programs." }],
+  ["lidar_at", "detect", "laser distance at {A} degrees", { A: N(45) }, "lidar_at({A})", { out: "num", needs: ["lidar"], tip: "0 is straight ahead, 90 is left, -90 is right." }],
+  ["lidar_near", "detect", "{W} of the nearest thing", { W: O([["distance", "distance"], ["direction", "direction"]]) }, "lidar_nearest({W})", { out: "num", needs: ["lidar"], tip: "All around, seen by the laser scanner. Direction: 0 is straight ahead, positive is left." }],
+  ["lidar_things", "detect", "number of things closer than {D} cm", { D: N(100) }, "lidar_things({D})", { out: "num", needs: ["lidar"], tip: "Counts separate things around a laser scanner. A wall counts as one." }],
+  ["lidar_zone", "detect", "laser sees something between {A} and {B} degrees closer than {D} cm", { A: N(-30), B: N(30), D: N(80) }, "lidar_zone({A}, {B}, {D})", { out: "bool", needs: ["lidar"], tip: "Watches one part of the room. 0 is straight ahead, 90 is left, -90 is right." }],
+  ["room_learn", "detect", "remember the room with the laser", {}, "learn_room()", { needs: ["lidar"], tip: "Takes two seconds. The sensor has to stay where it is afterwards." }],
+  ["lidar_new", "detect", "something new is in the room", {}, "room_changed()", { out: "bool", needs: ["lidar"], tip: "Compares with the room it remembers. Without “remember the room” it takes the room as it is at the start." }],
+  ["lidar_new_at", "detect", "{W} of the new thing", { W: O([["distance", "distance"], ["direction", "direction"]]) }, "new_thing({W})", { out: "num", needs: ["lidar"] }],
+  ["lidar_turn", "detect", "the front of the laser is turned {A} degrees to the left", { A: N(180) }, "turn_lidar({A})", { needs: ["lidar"], tip: "For a scanner that is mounted turned round. Put it at the start. Negative is to the right." }],
+  ["radar_swap", "detect", "swap left and right of the radar", {}, "swap_radar()", { needs: ["q:people"], tip: "For a radar that is mounted upside down. Put it at the start." }],
+  ["passes", "detect", "how often something passed closer than {D} cm", { D: N(60) }, "passes({KEY}, {D})", { out: "num", needs: ["q:distance"], tip: "Counts by itself from the first time it is asked. A distance sensor beside a door counts people." }],
+  ["trend", "detect", "{X} is {W}", { X: ANY(0), W: O([["rising", "rising"], ["falling", "falling"], ["steady", "steady"]]) }, "trend({KEY}, {X}, {W})", { out: "bool", tip: "Looks at the last seconds and ignores small jitter. Use it in a loop." }],
+  ["rate", "detect", "change of {X} per second", { X: ANY(0) }, "rate({KEY}, {X})", { out: "num", tip: "How fast it goes up (positive) or down (negative). Use it in a loop." }],
+  ["extreme", "detect", "{W} {X} so far", { W: O([["highest", "highest"], ["lowest", "lowest"]]), X: ANY(0) }, "extreme({KEY}, {W}, {X})", { out: "num" }],
+  ["climbed", "detect", "height since the start in m", {}, "height_since_start()", { out: "num", needs: ["q:pressure"], tip: "From the air pressure: good for stairs and lifts. The weather changes it slowly." }],
 
   // ---------- camera
   ["cam_sees", "camera", "camera sees {C}", { C: O(COLORS) }, "see_color({C}, \"seen\")", { out: "bool", needs: ["camera"], also: ["the camera sees {C}", "i see {C}"] }],
@@ -194,8 +229,17 @@ function runningStacks(program) {
 }
 
 /** Does the robot have to brake by itself? Only when the program drives and doesn't watch the distance: otherwise its own limit might never be reached. */
+const NOT_AHEAD = new Set(["passes", "lidar_things", "room_learn", "lidar_new", "lidar_new_at", "lidar_turn"]);      // they measure, but don't keep the robot from hitting something
+/** Does this block say nothing about what is in front? Laser blocks can look to any side. An angle that is calculated may be the front. */
+function notAhead(b) {
+  if (NOT_AHEAD.has(b.type) || (b.type === "lidar_near" && field(b, "W") === "direction")) return true;
+  const n = (k) => { const x = inner(b, k); return x?.type === "num" ? Number(field(x, "NUM")) : NaN; };
+  if (b.type === "lidar_at") return Math.abs(((n("A") + 180) % 360 + 360) % 360 - 180) > 25;
+  if (b.type === "lidar_zone") { const lo = Math.min(n("A"), n("B")), hi = Math.max(n("A"), n("B")); return Number.isFinite(lo) && ![-360, 0, 360].some((x) => lo <= x && x <= hi); }
+  return false;
+}
 function wantsBrake(program) {
-  const p = { blocks: { blocks: runningStacks(program) } }, { needs, types } = programNeeds(p);      // a block lying around loose doesn't count
+  const p = { blocks: { blocks: runningStacks(program) } }, { needs, types } = programNeeds(p, notAhead);      // a block lying around loose doesn't count
   return needs.has("wheels") && !needs.has("q:distance") && !needs.has("lidar") && !types.has("ultra");
 }
 
@@ -251,18 +295,22 @@ function toPython(program, { brake = 0 } = {}) {
 
 /** The program in plain words. */
 function toWords(program) {
-  const out = [], tops = program.blocks?.blocks || [];
+  const out = [], tops = program.blocks?.blocks || [], names = new Set();      // the program's own names: a sensor with the same name is written "temperature from auto"
+  const collect = (b) => { for (; b; b = b.next?.block) { const d = DEF[b.type]; if (!d) continue; for (const [k, a] of Object.entries(d.args)) if (a.k === "name" && a.group === "var") names.add(field(b, k).toLowerCase()); Object.values(b.inputs || {}).forEach((i) => { collect(i?.block); collect(i?.shadow); }); } };
+  tops.forEach(collect);
+  const sensor = (label) => (names.has(label.toLowerCase()) ? `${label} from auto` : label);
   const expr = (b, nested) => {
     if (!b) return "?";
     const d = DEF[b.type]; if (!d) return "?";
     if (b.type === "num") return String(field(b, "NUM"));
     if (b.type === "txt") return `"${field(b, "TEXT").replace(/"/g, "'")}"`;
-    if (d.hideWords) return `${nested ? "(" : ""}${optLabel(d.args.Q, field(b, "Q"))} ${optLabel(d.args.OP, field(b, "OP"))} ${expr(inner(b, "N"), true)}${nested ? ")" : ""}`;
+    if (d.hideWords) return `${nested ? "(" : ""}${sensor(optLabel(d.args.Q, field(b, "Q")))} ${optLabel(d.args.OP, field(b, "OP"))} ${expr(inner(b, "N"), true)}${nested ? ")" : ""}`;
     const s = sentence(b, d);
     return nested && Object.values(d.args).some((a) => ["num", "txt", "any", "bool"].includes(a.k)) ? `(${s})` : s;
   };
   const sentence = (b, d) => {
     const f = Object.fromEntries(Object.keys(d.args).map((k) => [k, field(b, k)]));
+    if (b.type === "sense" && f.SRC === "auto") return sensor(optLabel(d.args.Q, f.Q));
     const t = (d.words && d.words(f)) || d.text;
     return segments(t).filter((s) => !s.arg || d.args[s.arg].k !== "do").map((s) => {
       if (!s.arg) return s;
@@ -270,7 +318,8 @@ function toWords(program) {
       if (a.k === "opt") return optLabel(a, f[s.arg]);
       if (a.k === "smart") return a.src === "pin" ? f[s.arg] : quoteIf(smartLabel(a.src, f[s.arg], b));
       if (a.k === "name") return a.group === "var" ? f[s.arg] : `"${f[s.arg]}"`;
-      return expr(inner(b, s.arg), !(a.k === "bool" && !d.op));
+      const x = inner(b, s.arg), t = expr(x, !(a.k === "bool" && !d.op));
+      return a.k === "any" && !d.out && !d.op && DEF[x?.type]?.cat === "detect" && DEF[x.type].out === "bool" && t[0] !== "(" ? `(${t})` : t;      // "say somebody is here" would be a text
     }).join(" ").replace(/ ,/g, ",");
   };
   const quoteIf = (s) => (/^[\w./-]+$/.test(s) ? s : `"${s}"`);
@@ -289,14 +338,14 @@ function toWords(program) {
 }
 
 /** What a program needs: Set of "wheels", "camera", "lidar", "pins", "pad", "q:distance" ... and which blocks it uses (types) */
-function programNeeds(program) {
+function programNeeds(program, without = null) {
   const needs = new Set(), names = { button: new Set(), slider: new Set(), pin: new Set() }, types = new Set();
   const walk = (b) => {
     for (; b; b = b.next?.block) {
       const d = DEF[b.type]; if (!d || (isOff(b) && !d.out)) continue;
       types.add(b.type);
       const f = Object.fromEntries(Object.keys(d.args).map((k) => [k, field(b, k)]));
-      (typeof d.needs === "function" ? d.needs(f) : d.needs || []).forEach((x) => needs.add(x));
+      if (!without?.(b)) (typeof d.needs === "function" ? d.needs(f) : d.needs || []).forEach((x) => needs.add(x));
       for (const [k, a] of Object.entries(d.args)) if (a.k === "name" && names[a.group]) names[a.group].add(f[k]);
       if (["pin_read", "pin_button", "when_pinbutton"].includes(b.type)) names.pin.add(f.P);
       Object.values(b.inputs || {}).forEach((i) => walk(i.block || i.shadow));
@@ -352,4 +401,4 @@ function splitKnown(program) {
   return { program: { ...given, blocks: { ...given.blocks, blocks: tops } }, unknown: [...unknown], reset };
 }
 
-if (typeof module !== "undefined") module.exports = { DEFS, DEF, CATS, QUANTITIES, BOARD_Q, segments, toPython, toWords, programNeeds, splitKnown, runningStacks, wantsBrake, isOff, inner, field, optLabel };
+if (typeof module !== "undefined") module.exports = { DEFS, DEF, CATS, QUANTITIES, BOARD_Q, AXIS_Q, Q_GROUPS, segments, toPython, toWords, programNeeds, splitKnown, runningStacks, wantsBrake, isOff, inner, field, optLabel, notAhead };

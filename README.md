@@ -4,7 +4,7 @@ Program a robot on an ODROID N2 (or any Linux board) **with building blocks**. N
 snap blocks together, press **Run**, and watch each block light up while the robot does it.
 The app runs on **Linux** and on **Windows** 10 and 11.
 
-* **101 blocks** for driving, sensors, camera, pins, servos, sound, remote control, memory, maths and ROS.
+* **126 blocks** for driving, sensors, detecting, camera, pins, servos, sound, remote control, memory, maths and ROS.
 * **Home** shows your robot and all your programs. One tap runs a program, and the red **Stop** is always in the same place.
 * **It knows your robot.** Tell it once how the robot drives (**Robot**, *Set up*). It finds out which wheel is which,
   measures how fast it is, and every program works without any motor settings.
@@ -14,6 +14,8 @@ The app runs on **Linux** and on **Windows** 10 and 11.
   blocks. When it is not sure what you mean, it asks instead of guessing. The same search finds programs, robots and
   everything the app can do.
 * **It checks your program** and repairs the usual mistakes with one click.
+* **Wheels are not needed.** A board with a laser scanner, a radar, a compass or a motion sensor can watch a room, count who
+  passes, find people, magnets, shaking and falls, or warn about bad air. The examples start with *Only sensors, no wheels needed*.
 * **No robot at hand?** Run the program on the screen: rooms you can change with the mouse, pretend sensors, and eight
   **missions** that check themselves (under **Help**).
 * **Nothing gets lost**: undo, earlier versions, a bin, and programs as files to share.
@@ -53,10 +55,20 @@ While a program runs, the panel beside the blocks shows every value it uses, wit
 (buttons, sliders, joystick) that appear by themselves when blocks need them. The **Robot** page has what is connected and a
 clickable map of the pins. **Try the sensors** there shows what they measure right now.
 
-Recognized by themselves: MPU6050/6500/9250, BNO055, ADXL345, BMP280/BME280, SHT3x, AHT20, LM75, DS18B20, MLX90614, DS3231,
-VL53L0X, BH1750, TCS34725, INA219, ADS1115, HMC5883L/QMC5883L, PCA9685 servo boards, SSD1306 displays, RPLIDAR A1/A2
-class scanners, GPS receivers, USB cameras and game controllers, any Arduino that prints `name:value` lines, and ROS topics
-(also from micro-ROS boards). HC-SR04, buttons, LEDs, buzzers, servos and L298N motor drivers connect to pins you choose.
+Recognized by themselves:
+
+* **Motion and gravity**: MPU6050/6500/9250, ICM20948, BMI160, LSM6DS, BNO055, ADXL345, LIS3DH, MMA8451/8452.
+* **Compass and magnets**: HMC5883L, QMC5883L, QMC5883P, LIS3MDL, MMC5603, BMM150, and the compass in the MPU9250 and ICM20948.
+* **Distance by light**: VL53L0X, VL53L1X, VL6180X, TF-Luna and TFmini (I2C or USB adapter).
+* **Laser scanners** (USB): RPLIDAR A1/A2 class, LDROBOT LD06/LD19/STL-19P, LD08/LD14, YDLIDAR X2/X3/X4/G2/Tmini, LDS-01, COIN-D4.
+* **mmWave radars that find people** (USB adapter): LD2410, LD2412, LD2420, LD2450/RD-03D (with everybody's place), SEN0395, C4001.
+* **Air, weather and heat**: SCD40/41, SGP30, CCS811, ENS160, PMSA003I, BMP280/BME280, SHT3x, AHT20, LM75, DS18B20, MLX90614, AMG8833.
+* **And**: BH1750, TCS34725, INA219, ADS1115, DS3231, PCA9685 servo boards, SSD1306 displays, GPS receivers, USB cameras and game
+  controllers, any Arduino that prints `name:value` lines, and ROS topics (also from micro-ROS boards). HC-SR04, buttons, LEDs,
+  buzzers, servos and L298N motor drivers connect to pins you choose.
+
+The drivers are written from the makers' documents and tested with recorded and calculated data, not with every single device.
+If a compass turns the wrong way or a scanner looks backwards, there are blocks to calibrate or turn it.
 
 Wheels: a motor driver on pins, or a ROS robot (`/cmd_vel` or another topic, chosen in the set-up). At power-on a program
 waits up to three minutes for the driver of a ROS robot. Camera, voice and display blocks need small helper packages; the app offers to install them.

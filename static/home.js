@@ -74,8 +74,8 @@ const html = (cls, h, tag = "div") => { const e = document.createElement(tag); e
 /* ---------- the robot ---------- */
 /** What the robot has, each kind once: [icon, name] */
 function robotParts(inv = BK.inv) {
-  if (!inv) return []; const Q = { distance: "ruler", temperature: "thermo", pressure: "activity", light: "bulb", battery: "power" }, has = Object.keys(inv.sources || {}).filter((q) => !BOARD_Q.includes(q) && QUANTITIES.some((x) => x[1] === q));
-  return [...has.map((q) => [Q[q] || "activity", cap(qInfo(q)[0])]), inv.cameras?.length && ["camera", "Camera"], inv.lidars?.length && ["radar", "Laser scanner"], inv.pads?.length && ["gamepad", "Controller"],
+  if (!inv) return []; const Q = { distance: "ruler", temperature: "thermo", pressure: "activity", light: "bulb", battery: "power" }, has = Object.keys(inv.sources || {}).filter((q) => !BOARD_Q.includes(q) && !AXIS_Q.includes(q) && QUANTITIES.some((x) => x[1] === q));
+  return [...has.map((q) => [Q[q] || qIcon(q), cap(qInfo(q)[0])]), inv.cameras?.length && ["camera", "Camera"], inv.lidars?.length && ["radar", "Laser scanner"], inv.pads?.length && ["gamepad", "Controller"],
     inv.robot && inv.robot.drive?.kind !== "none" && ["wheel", "Wheels"]].filter(Boolean);
 }
 const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);

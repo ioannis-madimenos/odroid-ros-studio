@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import base64
 import collections
+import contextlib
+import copy
 import csv
 import ctypes
 import glob
@@ -388,13 +390,13 @@ def every(seconds):
     return deco
 
 
-def when_true(condition):
-    """Fires each time the condition changes from false to true."""
+def when_true(condition, start=False):
+    """Fires each time the condition changes from false to true. start: what it counts as before the first look ("somebody leaves" is no news when nobody was there)."""
     def deco(fn):
         s = _Stack(fn)
 
         def loop():
-            before = False
+            before = start
             while not stopping.is_set():
                 try:
                     now = bool(condition())
@@ -541,6 +543,7 @@ class SimWorld:
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             note("The practice room could not be read, so this is the living room.")
             self._load(LIVING)
+        self.visits = self.met = None                # somebody who comes by: see visitor()
         self.bumped, self.hits, self.near = False, [], 0.0       # hits: bumps that still have to be reported
 
     def _load(self, d):
@@ -620,6 +623,49 @@ class SimWorld:
         """What a distance sensor sees: the nearest thing in a cone, and never more than the way the robot can really drive."""
         mid = 180 if back else 0
         return min(self._way(mid, self.R), *(self.ray(mid + a) for a in range(-16, 17, 4)))
+
+    # ---- somebody who comes by now and then, for programs that look for people
+    VISIT = 14.0                                     # seconds from one visit to the next: 4 without anybody, 10 to come and go
+
+    def visitor(self):
+        """(x, y) of a person in the room, or None. The first visit begins a few seconds after somebody asked."""
+        if self.visits is None:
+            far = lambda p: math.hypot(p[0] - self.x, p[1] - self.y)  # noqa: E731
+            ahead = lambda p: abs(_side_of(math.degrees(math.atan2(self.y - p[1], p[0] - self.x) - self.th))) < 40  # noqa: E731
+            free = [(i, j) for i in range(20, int(self.W - 19), 10) for j in range(20, int(self.H - 19), 10) if not self._blocked(i, j)]
+            clear = lambda a, b: not any(self._blocked(a[0] + (b[0] - a[0]) * k / 20, a[1] + (b[1] - a[1]) * k / 20) for k in range(21))  # noqa: E731
+            near = min([p for p in free if ahead(p) and far(p) > 60] or free or [(self.W / 2, self.H / 2)], key=lambda p: abs(far(p) - 90))
+            door = max([p for p in free if clear(near, p)] or [near], key=lambda p: math.dist(p, near))
+            self.visits = time.monotonic(), door, near
+        since, door, near = self.visits
+        t = (time.monotonic() - since) % self.VISIT - 4
+        if t < 0:
+            return None
+        k = (1 - math.cos(t / 10 * 2 * math.pi)) / 2             # in, and out again
+        return door[0] + (near[0] - door[0]) * k, door[1] + (near[1] - door[1]) * k
+
+    def people(self):
+        """What a radar in front of the robot reports: it sees 60 degrees to both sides."""
+        p, now = self.visitor(), time.monotonic()
+        _view["who"] = [round(p[0]), round(p[1])] if p else None
+        if not p:
+            self.met = None
+            return []
+        d, a = math.hypot(p[0] - self.x, p[1] - self.y), _side_of(math.degrees(math.atan2(self.y - p[1], p[0] - self.x) - self.th))
+        old = self.met
+        if old is None or now - old[0] > 0.2:
+            self.met = now, d, (old[1] - d) / (now - old[0]) if old and now - old[0] < 1 else 0.0
+        return [(d, a, self.met[2])] if abs(a) <= 60 else []
+
+    def visitor_ray(self, deg):
+        """How far the laser gets until it hits the visitor (as in ray). Only when somebody comes by at all."""
+        p = self.visits and self.visitor()
+        _view["who"] = [round(p[0]), round(p[1])] if p else None
+        if not p:
+            return 1e9
+        d, a = math.hypot(p[0] - self.x, p[1] - self.y), _side_of(math.degrees(math.atan2(self.y - p[1], p[0] - self.x) - self.th) - deg)
+        side = d * math.sin(math.radians(a))
+        return 1e9 if abs(a) > 90 or abs(side) > 14 else max(0.0, d * math.cos(math.radians(a)) - math.sqrt(14 ** 2 - side ** 2) - self.R)
 
     def ball(self, color):
         """(position -100..100, size %) of a coloured ball in the practice camera, or None."""
@@ -1094,19 +1140,31 @@ class Sensor:
     label, quantities = "sensor", ()
 
     def __init__(self, dev):
-        self.d = dev
+        self.d, self.lock = dev, threading.RLock()               # one for each: a slow sensor must not hold up a fast one
+        self.wake()
+
+    def wake(self):
+        self.awake = False                                       # stays so when a loose wire interrupts it: then it is tried again
         self.start()
+        self.awake = True
 
     def start(self):
         pass
 
 
+GRAVITY = ("gforce", "grav_x", "grav_y", "grav_z")
+MAGNETIC = ("heading", "magnet", "mag_x", "mag_y", "mag_z")
+ACC = ("tilt_fb", "tilt_lr", "shake", *GRAVITY)
+IMU = ("tilt_fb", "tilt_lr", "turn_rate", "shake", *GRAVITY)
+
+
 class Mpu(Sensor):
-    label, quantities = "MPU motion sensor", ("tilt_fb", "tilt_lr", "turn_rate", "shake")
+    label, quantities = "MPU motion sensor", IMU
 
     def start(self):
         self.d.put(0x6B, 0)
         time.sleep(0.05)
+        self.d.put(0x1B, 0), self.d.put(0x1C, 0)                 # ±250 °/s, ±2 g: the ROS node this app makes counts on that range
 
     def read(self):
         raw = struct.unpack(">7h", self.d.get(0x3B, 14))
@@ -1117,14 +1175,14 @@ class Mpu(Sensor):
 def _motion(ax, ay, az, gz=0.0):
     g = math.sqrt(ax * ax + ay * ay + az * az)
     return {"tilt_fb": math.degrees(math.atan2(-ax, math.hypot(ay, az))), "tilt_lr": math.degrees(math.atan2(ay, az)),
-            "turn_rate": gz, "shake": abs(g - 1) * 100}
+            "turn_rate": gz, "shake": abs(g - 1) * 100, "gforce": g, "grav_x": ax, "grav_y": ay, "grav_z": az}
 
 
 class Adxl345(Sensor):
-    label, quantities = "ADXL345 tilt sensor", ("tilt_fb", "tilt_lr", "shake")
+    label, quantities = "ADXL345 tilt sensor", ACC
 
     def start(self):
-        self.d.put(0x2D, 8)
+        self.d.put(0x31, 0x0B), self.d.put(0x2C, 0x0C), self.d.put(0x2D, 8)      # ±16 g in full detail, 400 per second, on
         time.sleep(0.03)
 
     def read(self):
@@ -1195,8 +1253,12 @@ class Vl53l0x(Sensor):
             time.sleep(0.005)
             if self.d.u8(0x14) & 1:
                 break
-        mm = self.d.u16(0x14 + 10)
-        return {"distance": mm / 10 if 20 < mm < 2000 else None}
+        else:
+            raise OSError(110, "it does not measure")
+        state, mm = self.d.u8(0x14) >> 3 & 15, self.d.u16(0x14 + 10)
+        if state in (8, 10):                                     # closer than it can measure
+            return {"distance": 0.0}
+        return {"distance": mm / 10 if (0 if state == 11 else 21) <= mm < 2000 else None}        # 11: a good measurement, also when it is very close
 
 
 class Tcs34725(Sensor):
@@ -1292,28 +1354,505 @@ class Aht20(Sensor):
                 "temperature": ((r[3] & 15) << 16 | r[4] << 8 | r[5]) / 1048576 * 200 - 50}
 
 
-class Hmc5883(Sensor):
-    label, quantities = "HMC5883L compass", ("heading",)
-
-    def start(self):
-        self.d.put(0x00, 0x70), self.d.put(0x02, 0x00)
-        time.sleep(0.07)
+class Compass(Sensor):
+    """field(): µT (x, y, z), x to the front, y to the left, z up. None: a magnet too strong to measure."""
+    label, quantities = "compass", MAGNETIC
 
     def read(self):
-        x, _z, y = struct.unpack(">3h", self.d.get(0x03, 6))
-        return {"heading": math.degrees(math.atan2(y, x)) % 360}
+        f = self.field()
+        return dict(zip(("mag_x", "mag_y", "mag_z"), f)) if f else {"too_strong": True}          # _magnetic() adds direction and strength
 
 
-class Qmc5883(Hmc5883):
+class Hmc5883(Compass):
+    label = "HMC5883L compass"
+
+    def start(self):
+        self.d.put(0x00, 0x70), self.d.put(0x01, 0x20), self.d.put(0x02, 0x00)       # 1090 per gauss
+        time.sleep(0.07)
+
+    def field(self):
+        x, z, y = struct.unpack(">3h", self.d.get(0x03, 6))
+        return None if -4096 in (x, y, z) else (x / 10.9, y / 10.9, z / 10.9)
+
+
+class Qmc5883(Compass):
     label = "QMC5883L compass"
 
     def start(self):
-        self.d.put(0x0B, 1), self.d.put(0x09, 0x1D)
+        self.d.put(0x0B, 1), self.d.put(0x09, 0x1D)              # 8 gauss: 3000 per gauss
+        time.sleep(0.05)
+
+    def field(self):
+        *m, status = struct.unpack("<3hB", self.d.get(0x00, 7))  # all six bytes, or the chip stops updating
+        return None if status & 2 else tuple(v / 30 for v in m)
+
+
+class Qmc5883p(Compass):
+    label = "QMC5883P compass"
+
+    def start(self):
+        for reg, v, s in ((0x0B, 0, 0.005), (0x0A, 0, 0), (0x29, 0x06, 0), (0x0B, 0x08, 0), (0x0A, 0xC5, 0.06)):       # 0x0B = 0 first: while a restart is held it ignores the rest
+            self.d.put(reg, v)
+            time.sleep(s)
+        self.k = (10, 25, 37.5, 150)[self.d.u8(0x0B) >> 2 & 3]   # per µT, for the range it really has
+        self.s = 1 if self.d.u8(0x29) & 6 == 6 else -1           # else y and z point the other way
+
+    def field(self):
+        over = self.d.u8(0x09) & 2
+        x, y, z = struct.unpack("<3h", self.d.get(0x01, 6))
+        return None if over else (x / self.k, self.s * y / self.k, self.s * z / self.k)
+
+
+class Lis3mdl(Compass):
+    label = "LIS3MDL compass"
+
+    def start(self):
+        for reg, v in ((0x20, 0xFC), (0x21, 0), (0x23, 0x0C), (0x24, 0x40), (0x22, 0)):     # 4 gauss, 80 per second
+            self.d.put(reg, v)
+        time.sleep(0.04)
+
+    def field(self):
+        m = struct.unpack("<3h", self.d.get(0x80 | 0x28, 6))
+        return None if max(map(abs, m)) > 32700 else tuple(v / 68.42 for v in m)
+
+
+class Mmc5603(Compass):
+    label = "MMC5603 compass"
+
+    def start(self):
+        for reg, v, s in ((0x1C, 0x80, 0.02), (0x1B, 0x08, 0.001), (0x1B, 0x10, 0.001), (0x1D, 0, 0)):
+            self.d.put(reg, v)
+            time.sleep(s)
+
+    def field(self):
+        self.d.put(0x1B, 1)
+        for _ in range(20):
+            time.sleep(0.002)
+            if self.d.u8(0x18) & 0x40:
+                break
+        r = self.d.get(0x00, 9)
+        m = [(r[2 * i] << 12 | r[2 * i + 1] << 4 | r[6 + i] >> 4) - 524288 for i in range(3)]
+        return None if max(map(abs, m)) > 524000 else tuple(v / 163.84 for v in m)
+
+
+class Bmm150(Compass):
+    label = "BMM150 compass"
+
+    def start(self):
+        self.d.put(0x4B, 1)
+        time.sleep(0.005)
+        self.t = struct.unpack("<2b3xh2b2xhHHhbB", self.d.get(0x5D, 21))         # what the factory measured
+        for reg, v in ((0x51, 7), (0x52, 13), (0x4C, 0x38)):     # 30 per second
+            self.d.put(reg, v)
+        time.sleep(0.05)
+
+    def field(self):
+        x1, y1, z4, x2, y2, z2, z1, xyz1, z3, xy2, xy1 = self.t
+        x, y, z, hall = struct.unpack("<3hH", self.d.get(0x42, 8))
+        x, y, z, hall = x >> 3, y >> 3, z >> 1, hall >> 2
+        if -4096 in (x, y) or z == -16384 or not hall or not z2:
+            return None
+        xyz1 &= 0x7FFF
+        k = xyz1 * 16384 / hall - 16384
+        k = xy2 * k * k / 268435456 + k * xy1 / 16384 + 256
+        return ((x * k * (x2 + 160) / 8192 + x1 * 8) / 16, -(y * k * (y2 + 160) / 8192 + y1 * 8) / 16,      # its z points down: y and z turned over
+                -((z - z4) * 131072 - z3 * (hall - xyz1)) / ((z2 + z1 * hall / 32768) * 4) / 16)
+
+
+class Ak8963(Compass):
+    """The compass inside an MPU9250; its axes turned to those of the motion sensor."""
+
+    def start(self):
+        if self.d.u8(0x00) != 0x48:
+            raise OSError(6, "No compass inside")
+        self.d.put(0x0A, 0x00), time.sleep(0.01), self.d.put(0x0A, 0x0F), time.sleep(0.01)
+        self.k = [0.15 * ((a - 128) / 256 + 1) if 0 < a < 255 else 0.15 for a in self.d.get(0x10, 3)]
+        self.d.put(0x0A, 0x00), time.sleep(0.01), self.d.put(0x0A, 0x16), time.sleep(0.02)       # 16 bit, 100 per second
+
+    def field(self):
+        _st1, *m, st2 = struct.unpack("<B3hB", self.d.get(0x02, 8))      # the last byte frees the registers again
+        x, y, z = (v * k for v, k in zip(m, self.k))
+        return None if st2 & 8 else (y, x, -z)
+
+
+class Ak09916(Compass):
+    """The compass inside an ICM20948; its axes turned to those of the motion sensor."""
+
+    def start(self):
+        if self.d.get(0x00, 2) != b"\x48\x09":
+            raise OSError(6, "No compass inside")
+        self.d.put(0x32, 1), time.sleep(0.01), self.d.put(0x31, 0x08), time.sleep(0.02)          # 100 per second
+
+    def field(self):
+        _st1, x, y, z, st2 = struct.unpack("<B3hxB", self.d.get(0x10, 9))
+        return None if st2 & 8 else (x * 0.15, -y * 0.15, -z * 0.15)
+
+
+class Mpu9250(Sensor):
+    label, quantities = "MPU9250 motion sensor with compass", (*IMU, *MAGNETIC)
+    MAG, WAKE = Ak8963, ((0x6B, 0), (0x1B, 0), (0x1C, 0), (0x6A, 0), (0x37, 0x02))       # awake, ±250 °/s, ±2 g, the compass onto our bus
+
+    def start(self):
+        for reg, v in self.WAKE:
+            self.d.put(reg, v)
+            time.sleep(0.03)
+        inside = copy.copy(self.d)
+        inside.addr = 0x0C
+        for _ in range(3):                   # it may need a moment after a restart
+            try:
+                self.mag = self.MAG(inside)
+                return
+            except OSError:
+                time.sleep(0.05)
+        if getattr(self, "mag", None):
+            raise OSError(6, "the compass inside doesn't answer")
+        self.mag, self.quantities = None, IMU        # some boards are sold as MPU9250 and have none
+
+    def motion(self):
+        r = struct.unpack(">7h", self.d.get(0x3B, 14))
+        return [v / 16384 for v in r[:3]], r[6] / 131
+
+    def read(self):
+        a, gz = self.motion()
+        return {**_motion(*a, gz), **(self.mag.read() if self.mag and any(a) else {})}       # all zero: it has restarted, _read_source() wakes it
+
+
+class Icm20948(Mpu9250):
+    label, MAG = "ICM20948 motion sensor with compass", Ak09916
+    WAKE = ((0x7F, 0), (0x06, 0x80), (0x7F, 0), (0x7F, 0), (0x7F, 0), (0x06, 0x01), (0x7F, 0x20), (0x01, 0x01), (0x14, 0x0B), (0x7F, 0), (0x03, 0), (0x0F, 0x02))
+
+    def motion(self):
+        r = struct.unpack(">6h", self.d.get(0x2D, 12))
+        return [v / 8192 for v in r[:3]], r[5] / 131
+
+
+class Lis3dh(Sensor):
+    label, quantities = "LIS3DH gravity sensor", ACC
+
+    def start(self):
+        self.d.put(0x24, 0), self.d.put(0x23, 0x98), self.d.put(0x20, 0x77)      # ±4 g, 12 bits, 400 per second
+        time.sleep(0.02)
+
+    def read(self):
+        return _motion(*(x / 8000 for x in struct.unpack("<3h", self.d.get(0x28 | 0x80, 6))))
+
+
+class Mma845x(Sensor):
+    label, quantities = "MMA8451/8452 gravity sensor", ACC
+
+    def start(self):
+        for reg, v in ((0x2A, 0), (0x0E, 1), (0x2B, 2), (0x2A, 0x09)):           # settings only take while asleep; ±4 g, 400 per second
+            self.d.put(reg, v)
+        time.sleep(0.02)
+
+    def read(self):
+        return _motion(*(x / 8192 for x in struct.unpack(">3h", self.d.get(0x01, 6))))
+
+
+class Lsm6ds(Sensor):
+    label, quantities = "LSM6DS motion sensor", IMU
+
+    def start(self):
+        self.d.put(0x12, 0x01)
+        time.sleep(0.02)
+        self.d.put(0x12, 0x44), self.d.put(0x10, 0x68), self.d.put(0x11, 0x44)   # ±4 g 416 per second, ±500 °/s 104 per second
+        time.sleep(0.15)
+        self.k = 0.000122
+        if self.d.u8(0x0F) == 0x6C and 0.4 < math.hypot(*self.motion()[0]) < 0.6:
+            self.k *= 2                      # LSM6DSO32: the same name, twice the range
+
+    def motion(self):
+        v = struct.unpack("<6h", self.d.get(0x22, 12))
+        return [x * self.k for x in v[3:]], v[2] * 0.0175
+
+    def read(self):
+        a, gz = self.motion()
+        return _motion(*a, gz)
+
+
+class Bmi160(Sensor):
+    label, quantities = "BMI160 motion sensor", IMU
+
+    def start(self):
+        for v, s in ((0xB6, 0.015), (0x11, 0.01), (0x15, 0.09)):                 # restart, wake the gravity part, wake the turning part
+            self.d.put(0x7E, v)
+            time.sleep(s)
+        for reg, v in ((0x40, 0x2A), (0x41, 0x05), (0x42, 0x28), (0x43, 0x02)):  # ±4 g 400 per second, ±500 °/s 100 per second
+            self.d.put(reg, v)
         time.sleep(0.05)
 
     def read(self):
-        x, y = struct.unpack("<2h", self.d.get(0x00, 4))
-        return {"heading": math.degrees(math.atan2(y, x)) % 360}
+        v = struct.unpack("<6h", self.d.get(0x0C, 12))
+        return _motion(*(x / 8192 for x in v[3:]), v[2] * 500 / 32768)
+
+
+class Amg8833(Sensor):
+    label, quantities = "AMG8833 heat camera (8 x 8)", ("hottest", "temperature")
+
+    def start(self):
+        self.d.put(0x00, 0)
+        time.sleep(0.05)
+        self.d.put(0x01, 0x3F)
+        time.sleep(0.003)
+        self.d.put(0x01, 0x30), self.d.put(0x02, 0), self.d.put(0x03, 0)         # 10 pictures per second
+        time.sleep(0.2)
+
+    def read(self):
+        t = int.from_bytes(self.d.get(0x0E, 2), "little")
+        p = [((x & 0xFFF ^ 0x800) - 0x800) / 4 for x in struct.unpack("<64H", self.d.get(0x80, 64) + self.d.get(0xC0, 64))]
+        return {"temperature": (t & 0x7FF) / 16 * (-1 if t & 0x800 else 1), "hottest": max(p)}
+
+
+# ---- distance by light (time of flight)
+class Wide(Sensor):
+    """Chips with 16-bit register numbers."""
+
+    def r(self, reg, n=1):
+        return self.d.xfer(reg.to_bytes(2, "big"), n)
+
+    def w(self, reg, *vals):
+        self.d.xfer(bytes([reg >> 8, reg & 255, *vals]))
+
+    def wait(self, ready, seconds=0.3):
+        until = time.monotonic() + seconds
+        while not ready():
+            if time.monotonic() > until:
+                raise OSError(110, "it does not measure")
+            time.sleep(0.003)
+
+
+class Vl53l1x(Wide):
+    label, quantities = "VL53L1X distance sensor (4 m)", ("distance",)
+    SETUP = bytes.fromhex("0000000102000208000810010100000000ff000f0000000000200b0000020a2100000500000000c8000038ff010008000001cc0f01"
+                          "f10d0168008008b8000000000f8900000000000000010f0d0e0e000002c7ff9b000000010000")          # registers 0x2D to 0x87
+
+    def start(self):
+        self.wait(lambda: self.r(0xE5)[0] & 1, 0.5)
+        self.w(0x87, 0)                                          # stop, if it still runs
+        self.w(0x2D, *self.SETUP)
+        self.w(0x87, 0x40)                                       # one measurement for the temperature
+        self.wait(self.ready, 1)
+        self.w(0x86, 1), self.w(0x87, 0), self.w(0x08, 9), self.w(0x0B, 0)
+        self.w(0x5E, 0x00, 0xAD), self.w(0x61, 0x00, 0xC6)       # 50 ms for each measurement, long range
+        clock = int.from_bytes(self.r(0xDE, 2), "big") & 0x3FF
+        self.w(0x6C, *(clock * 50 * 1075 // 1000).to_bytes(4, "big"))        # and the next one at once
+        self.w(0x87, 0x40)
+        self.last = 0
+
+    def ready(self):
+        return self.r(0x31)[0] & 1
+
+    def read(self):
+        if self.r(0x30)[0] != 1:                                 # it lost its settings (the power dipped), and would say "nothing there" for ever
+            self.start()
+        if time.monotonic() - self.last > 0.15:                  # an old measurement may be waiting
+            self.w(0x86, 1)
+        self.wait(self.ready)
+        b = self.r(0x89, 15)
+        self.w(0x86, 1)
+        self.last = time.monotonic()
+        return {"distance": int.from_bytes(b[13:15], "big") / 10 if b[0] & 0x1F in (8, 9) else None}      # 8: closer than it can measure
+
+
+class Vl6180x(Wide):
+    label, quantities = "VL6180X distance sensor (only up to 10 cm)", ("distance",)
+    SETUP = bytes.fromhex("0207010208010096000097fd00e30000e40400e50200e60100e70300f50200d90500dbce00dc0300ddf8009f0000a33c00b70000bb3c"
+                          "00b20900ca0901980101b01701ad0000ff0501000501990501a61b01ac3e01a71f003000001110010a30003f460031ff00406300"
+                          "2e01001b09003e31001424")
+
+    def start(self):
+        self.w(0x38, 0)
+        for i in range(0, len(self.SETUP), 3):
+            self.w(int.from_bytes(self.SETUP[i:i + 2], "big"), self.SETUP[i + 2])
+        self.w(0x16, 0), self.w(0x15, 7)
+
+    def read(self):
+        if self.r(0x16)[0] & 1:                                  # it has restarted
+            self.start()
+        self.wait(lambda: self.r(0x4D)[0] & 1)
+        self.w(0x18, 1)
+        self.wait(lambda: self.r(0x4F)[0] & 7 == 4)
+        err, mm = self.r(0x4D)[0] >> 4, self.r(0x62)[0]
+        self.w(0x15, 7)
+        return {"distance": mm / 10 if err == 0 else 0.0 if err in (12, 14) else None}           # 12, 14: closer than zero
+
+
+class TfLuna(Sensor):
+    label, quantities = "TF-Luna distance sensor (8 m)", ("distance",)
+
+    def start(self):
+        if self.d.u8(0x23) == 1:                                 # it was left in "measure when asked"
+            self.d.put(0x23, 0)
+
+    def read(self):
+        now = None
+        for _ in range(5):                                       # it may change the numbers while they are read: two equal answers are right
+            now, before = self.d.get(0x00, 4), now
+            if now == before:
+                cm = _tf_cm(*struct.unpack("<HH", now))
+                if cm is False:
+                    raise OSError(5, "dazzled")
+                return {"distance": cm}
+        raise OSError(5, "no steady answer")
+
+
+class TfMini(Sensor):
+    label, quantities = "TFmini distance sensor (12 m)", ("distance",)
+
+    def read(self):
+        self.d.xfer(b"\x5A\x05\x00\x01\x60")
+        time.sleep(0.002)
+        frames, _rest = tf_frames(self.d.xfer(read=9))
+        if not frames or frames[0] is False:
+            raise OSError(5, "bad answer")
+        return {"distance": frames[0]}
+
+
+def _tf_cm(cm, strength):
+    """None: nothing in range. False: it can't measure now, because it is dazzled or something shiny is too close. That must not look like a free way."""
+    return None if strength < 100 else cm if 0 < cm < 65000 and strength < 65535 else False
+
+
+def tf_frames(buf):
+    """TF-Luna and TFmini: 59 59, distance, strength, temperature, sum -> [cm, None or False: see _tf_cm()], rest"""
+    out, i = [], 0
+    while i + 9 <= len(buf):
+        f = buf[i:i + 9]
+        if f[:2] == b"YY" and sum(f[:8]) & 255 == f[8]:
+            out.append(_tf_cm(*struct.unpack("<HH", f[2:6])))
+            i += 9
+        else:
+            i += 1
+    return out, buf[i:]
+
+
+# ---- air
+def _words(d, cmd, n, pause=0.002):
+    """Sensirion chips: send a 16-bit command, wait, read n words that each carry a check byte."""
+    d.xfer(cmd.to_bytes(2, "big"))
+    time.sleep(pause)
+    r = d.xfer(read=3 * n)
+    if any(crc8(r[i:i + 2]) != r[i + 2] for i in range(0, 3 * n, 3)):
+        raise OSError(5, "bad checksum")
+    return [r[i] << 8 | r[i + 1] for i in range(0, 3 * n, 3)]
+
+
+class AirSensor(Sensor):
+    """These chips measure at their own pace: keep the newest reading, forget it after 30 s without another."""
+    seen, vals = -1e9, {}
+
+    def keep(self, **vals):
+        self.seen, self.vals = time.monotonic(), vals
+
+    def read(self):
+        self.poll()
+        return self.vals if time.monotonic() - self.seen < 30 else {}
+
+    def poll(self):
+        pass
+
+
+class Scd4x(AirSensor):
+    label, quantities = "SCD40/SCD41 CO2 sensor", ("co2", "temperature", "humidity")
+
+    def start(self):
+        self.d.xfer(b"\x3F\x86")                                 # stop, in case an earlier program left it measuring
+        time.sleep(0.5)
+        self.d.xfer(b"\x21\xB1")                                 # a new reading every 5 s
+        self.began = time.monotonic()
+
+    def poll(self):
+        if _words(self.d, 0xE4B8, 1)[0] & 0x7FF:
+            c, t, h = _words(self.d, 0xEC05, 3)
+            if c:
+                self.keep(co2=c, temperature=-45 + 175 * t / 65535, humidity=100 * h / 65535)
+        elif time.monotonic() - max(self.began, self.seen) > 30:         # it lost power: begin again
+            self.start()
+
+
+class Sgp30(AirSensor):
+    label, quantities = "SGP30 air sensor (guesses the CO2)", ("co2", "tvoc")
+
+    def start(self):
+        self.begin()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def begin(self):
+        self.d.xfer(b"\x20\x03")
+        self.began = time.monotonic()
+        time.sleep(0.012)
+
+    def loop(self):                                              # it wants to be asked once a second, or it learns wrong values
+        bad = 0
+        while not stopping.wait(1):
+            try:
+                with self.lock:
+                    c, v = _words(self.d, 0x2008, 2, 0.012)
+                bad = 0
+                if time.monotonic() - self.began > 16:           # the first 15 s it always says 400 and 0
+                    self.keep(co2=c, tvoc=v)
+            except OSError:
+                bad += 1
+                if bad % 5 == 0:                                 # it lost power: begin again
+                    try:
+                        self.begin()
+                    except OSError:
+                        pass
+
+
+class Ccs811(AirSensor):
+    label, quantities = "CCS811 air sensor (guesses the CO2)", ("co2", "tvoc")
+
+    def start(self):
+        if not self.d.u8(0x00) & 0x80:                           # still in its boot program
+            self.d.xfer(b"\xF4")
+            time.sleep(0.1)
+        if self.d.u8(0x01) != 0x10:                              # measure every second
+            self.d.put(0x01, 0x10)
+
+    def poll(self):
+        st = self.d.u8(0x00)
+        if not st & 0x80:                                        # it lost power: begin again
+            self.start()
+        elif st & 1:
+            self.d.u8(0xE0)                                      # reading the error clears it
+        elif st & 8:
+            c, v = struct.unpack(">2H", self.d.get(0x02, 4))
+            if 400 <= c <= 64000:
+                self.keep(co2=c, tvoc=v)
+
+
+class Ens160(AirSensor):
+    label, quantities = "ENS160 air sensor (guesses the CO2)", ("co2", "tvoc")
+
+    def start(self):
+        if self.d.u8(0x10) != 2:                                 # already measuring: it stays warm
+            self.d.put(0x10, 1)
+            time.sleep(0.011)
+            self.d.put(0x10, 2)
+            time.sleep(0.011)
+
+    def poll(self):
+        st = self.d.u8(0x20)
+        if not st & 0x80 and self.d.u8(0x10) != 2:               # it lost power: begin again
+            self.start()
+        elif st & 2 and st >> 2 & 3 in (0, 2):                   # 1: warming up (3 minutes), 3: no valid result
+            _quality, v, c = struct.unpack("<B2H", self.d.get(0x21, 5))
+            self.keep(co2=c, tvoc=v)
+
+
+class Pmsa003i(AirSensor):
+    label, quantities = "PMSA003I dust sensor", ("dust",)
+
+    @staticmethod
+    def frame(r):
+        """The 12 numbers in a frame of 32 bytes, or None."""
+        return struct.unpack(">12H", r[4:28]) if len(r) == 32 and r[:4] == b"BM\0\x1c" and sum(r[:30]) == r[30] << 8 | r[31] else None
+
+    def poll(self):
+        f = self.frame(self.d.xfer(read=32))
+        if f:
+            self.keep(dust=f[4])                                 # PM2.5
 
 
 class Mlx90614(Sensor):
@@ -1372,7 +1911,10 @@ class Ssd1306(Sensor):
 
 DRIVERS = {"mpu": Mpu, "adxl345": Adxl345, "bno055": Bno055, "bmx280": Bmx280, "vl53l0x": Vl53l0x, "tcs34725": Tcs34725,
            "ina219": Ina219, "ads1115": Ads1115, "lm75": Lm75, "bh1750": Bh1750, "sht3x": Sht3x, "aht20": Aht20, "hmc5883": Hmc5883,
-           "qmc5883": Qmc5883, "mlx90614": Mlx90614, "ds3231": Ds3231, "pca9685": Pca9685, "ssd1306": Ssd1306}
+           "qmc5883": Qmc5883, "mlx90614": Mlx90614, "ds3231": Ds3231, "pca9685": Pca9685, "ssd1306": Ssd1306,
+           "qmc5883p": Qmc5883p, "lis3mdl": Lis3mdl, "mmc5603": Mmc5603, "bmm150": Bmm150, "mpu9250": Mpu9250, "icm20948": Icm20948, "bmi160": Bmi160,
+           "lsm6ds": Lsm6ds, "lis3dh": Lis3dh, "mma845x": Mma845x, "amg8833": Amg8833, "vl53l1x": Vl53l1x, "vl6180x": Vl6180x, "tfluna": TfLuna,
+           "tfmini": TfMini, "scd4x": Scd4x, "sgp30": Sgp30, "ccs811": Ccs811, "ens160": Ens160, "pmsa003i": Pmsa003i}
 
 
 def crc8(data):
@@ -1392,17 +1934,71 @@ def identify(d, addr):
         except OSError:
             return False
     if addr in (0x68, 0x69):
-        if is_(lambda: d.u8(0x75) in (0x68, 0x70, 0x71, 0x73, 0x98)):
+        who = is_(lambda: d.u8(0x75))
+        if who in (0x71, 0x73):
+            return "mpu9250"
+        if who in (0x68, 0x70, 0x98, 0x19, 0x11, 0x12, 0x74, 0x78, 0xA9, 0xAE, 0xAF) and not (who < 0x20 and is_(lambda: _is_ds3231(d))):       # a clock may answer with a date
             return "mpu"
-        return "ds3231" if addr == 0x68 and is_(lambda: d.u8(0x12) & 0x3F == 0 and d.u8(0x0F) & 0x70 == 0) else None
+        kind = {0xEA: "icm20948", 0xD1: "bmi160"}.get(is_(lambda: d.u8(0x00)))
+        if kind or is_(lambda: _is_amg8833(d)):
+            return kind or "amg8833"
+        if addr == 0x68 and is_(lambda: _is_ds3231(d, 0)):
+            return "ds3231"
+        return "icm20948" if is_(lambda: d.put(0x7F, 0) or d.u8(0x00) == 0xEA) else None      # left on another page by a program that was stopped
     if addr in (0x76, 0x77):
         return "bmx280" if is_(lambda: d.u8(0xD0) in (0x56, 0x57, 0x58, 0x60)) else None
-    if addr in (0x28, 0x29) and is_(lambda: d.u8(0x00) == 0xA0):
-        return "bno055"
-    if addr == 0x29:
-        if is_(lambda: d.u8(0xC0) == 0xEE):
+    if addr == 0x28:
+        return "bno055" if is_(lambda: d.u8(0x00) == 0xA0) else None
+    if addr == 0x29:                         # chips with 8-bit register numbers first: a question with 16 bits would write into them
+        if is_(lambda: d.get(0xC0, 2) == b"\xEE\xAA"):
             return "vl53l0x"
-        return "tcs34725" if is_(lambda: d.u8(0x92) in (0x44, 0x4D, 0x10)) else None
+        if is_(lambda: d.u8(0x00) == 0xA0 and d.u8(0x00) == 0xA0):
+            return "bno055"
+        if is_(lambda: d.u8(0x92) in (0x44, 0x4D, 0x10) and d.u8(0x92) in (0x44, 0x4D, 0x10)):
+            return "tcs34725"
+        if is_(lambda: d.put(0xFF, 0) or d.get(0xC0, 2) == b"\xEE\xAA"):         # a program that was stopped while it measured left it on another page
+            return "vl53l0x"
+        if is_(lambda: d.xfer(b"\x01\x0F", 2) == b"\xEA\xCC"):
+            return "vl53l1x"
+        return "vl6180x" if is_(lambda: d.xfer(b"\x00\x00", 1) == b"\xB4") else None
+    if addr == 0x10:
+        if is_(lambda: d.u8(0x40) == 0x32):  # only when it is awake
+            return "bmm150"
+        if is_(lambda: d.get(0x3C, 4) == b"LUNA" or d.u8(0x22) == 0x10 and all(32 < c < 127 for c in d.get(0x10, 14))):
+            return "tfluna"
+        return "tfmini" if is_(lambda: _is_tfmini(d)) or is_(lambda: _is_tfmini(d)) else None
+    if addr == 0x12 and any(is_(lambda: Pmsa003i.frame(d.xfer(read=32))) for _ in range(3)):
+        return "pmsa003i"
+    if 0x11 <= addr <= 0x13:
+        return "bmm150" if is_(lambda: _is_bmm150(d)) else None
+    if addr in (0x18, 0x19):
+        return "lis3dh" if is_(lambda: d.u8(0x0F) == 0x33) else None
+    if addr in (0x1C, 0x1D, 0x1E, 0x53):
+        if addr == 0x1E and is_(lambda: d.get(0x0A, 3) == b"H43"):
+            return "hmc5883"
+        if addr != 0x1D and addr != 0x53 and is_(lambda: d.u8(0x0F) == 0x3D):
+            return "lis3mdl"
+        if addr in (0x1D, 0x53) and is_(lambda: d.u8(0x00) == 0xE5):
+            return "adxl345"
+        if addr == 0x53:
+            return "ens160" if is_(lambda: d.get(0x00, 2) == b"\x60\x01") else None
+        return "mma845x" if addr != 0x1E and is_(lambda: d.u8(0x0D) in (0x1A, 0x2A, 0x3A, 0x4A, 0x5A, 0x6A)) else None
+    if addr == 0x52:
+        return "ens160" if is_(lambda: d.get(0x00, 2) == b"\x60\x01") else None
+    if addr == 0x2C:
+        return "qmc5883p" if is_(lambda: d.u8(0x00) == 0x80) else None
+    if addr == 0x30:
+        return "mmc5603" if is_(lambda: d.u8(0x39) == 0x10) else None
+    if addr in (0x6A, 0x6B):
+        return "lsm6ds" if is_(lambda: d.u8(0x0F) in (0x69, 0x6A, 0x6B, 0x6C, 0x6D)) else None
+    if addr in (0x5A, 0x5B):
+        if is_(lambda: d.u8(0x20) == 0x81 and d.u8(0x21) >> 4 == 1):
+            return "ccs811"
+        return "mlx90614" if addr == 0x5A else None
+    if addr == 0x58:                         # not an AW9523 (0x23): the question would switch one of its lamps
+        return "sgp30" if not is_(lambda: d.u8(0x10) == 0x23) and is_(lambda: _words(d, 0x202F, 1, 0.012)[0] >> 12 == 0) else None
+    if addr == 0x62:                         # only this question: others would move the output of an MCP4725
+        return "scd4x" if is_(lambda: bool(_words(d, 0xE4B8, 1))) else None
     if 0x48 <= addr <= 0x4B:
         return "ads1115" if is_(lambda: d.u16(2) == 0x8000 and d.u16(3) == 0x7FFF) else "lm75"
     if 0x40 <= addr <= 0x45:
@@ -1415,11 +2011,42 @@ def identify(d, addr):
         if addr >= 0x44 and is_(sht):
             return "sht3x"
         return "pca9685" if is_(lambda: d.u8(0x05) == 0xE0 and 3 <= d.u8(0xFE) <= 0xFE) else None
-    return {0x23: "bh1750", 0x5C: "bh1750", 0x38: "aht20", 0x1E: "hmc5883", 0x0D: "qmc5883", 0x3C: "ssd1306", 0x3D: "ssd1306",
-            0x53: "adxl345", 0x5A: "mlx90614"}.get(addr)
+    return {0x23: "bh1750", 0x5C: "bh1750", 0x38: "aht20", 0x0D: "qmc5883", 0x3C: "ssd1306", 0x3D: "ssd1306"}.get(addr)
 
 
-I2C_ADDRS = [0x0D, 0x1E, 0x23, 0x28, 0x29, 0x38, 0x3C, 0x3D, *range(0x40, 0x4C), 0x53, 0x5A, 0x5C, 0x68, 0x69, 0x76, 0x77]
+def _is_ds3231(d, first=1):
+    """A clock shows a day that exists. Several motion sensors look like a clock at midnight of day 0. first: some programs count the days of the week from 0."""
+    r = d.get(0x00, 7)
+    return first <= r[3] <= 7 and 1 <= r[4] <= 0x31 and 1 <= r[5] & 0x1F <= 0x12 and d.u8(0x12) & 0x3F == 0 and d.u8(0x0F) & 0x70 == 0
+
+
+def _is_amg8833(d):
+    """It has no name inside: 64 believable temperatures, not far from its own."""
+    if d.u8(0x00) not in (0, 0x10, 0x20, 0x21) or d.u8(0x02) > 1:
+        return False
+    t, p = int.from_bytes(d.get(0x0E, 2), "little"), struct.unpack("<64H", d.get(0x80, 64) + d.get(0xC0, 64))
+    v = sorted(((x ^ 0x800) - 0x800) / 4 for x in p)
+    return 0 < t < 0x550 and max(p) < 0x1000 and v[0] != v[-1] and v[0] >= -20 and abs(v[32] - t / 16) < 50
+
+
+def _is_tfmini(d):
+    d.xfer(b"\x5A\x04\x01\x5F")            # "which version are you?"
+    time.sleep(0.1)
+    r = d.xfer(read=7)
+    return r[:3] == b"\x5A\x07\x01" and sum(r[:6]) & 255 == r[6]
+
+
+def _is_bmm150(d):
+    if d.u8(0x40) == 0 and d.u8(0x4B) == 0:  # asleep: it only tells its name when awake
+        d.put(0x4B, 1)
+        time.sleep(0.005)
+        if d.u8(0x40) != 0x32:
+            d.put(0x4B, 0)
+    return d.u8(0x40) == 0x32
+
+
+I2C_ADDRS = [0x0D, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1C, 0x1D, 0x1E, 0x23, 0x28, 0x29, 0x2C, 0x30, 0x38, 0x3C, 0x3D, *range(0x40, 0x4C), 0x52, 0x53,
+             0x58, 0x5A, 0x5B, 0x5C, 0x62, 0x68, 0x69, 0x6A, 0x6B, 0x76, 0x77]
 
 
 def scan_i2c():
@@ -1442,7 +2069,8 @@ def scan_bus(bus):
         except OSError:
             break
         try:
-            d.xfer(read=1)
+            if addr not in (0x58, 0x62):     # these say no to an empty question
+                d.xfer(read=1)
             kind = identify(d, addr)
             if kind:
                 found.append({"bus": bus, "addr": addr, "kind": kind, "label": DRIVERS[kind].label})
@@ -1461,7 +2089,12 @@ def device(kind, bus, addr):
         key = (kind, bus, addr)
         if key not in _devices:
             try:
-                _devices[key] = DRIVERS[kind](I2cOpen(bus, addr))
+                d = I2cOpen(bus, addr)
+                try:
+                    _devices[key] = DRIVERS[kind](d)
+                except BaseException:                            # the brake tries again and again: don't leave the bus open each time
+                    d.close()
+                    raise
             except OSError as e:
                 raise BlockError(f"The {DRIVERS[kind].label} doesn't answer ({e.strerror}). Check its wires.") from None
         return _devices[key]
@@ -1662,20 +2295,56 @@ def topic_fields(typ):
 # --------------------------------------------------------------------------
 # Serial devices: Arduino-style "name:value" lines, GPS, laser scanners
 # --------------------------------------------------------------------------
+@contextlib.contextmanager
+def _tty():
+    """termios has an error of its own when a device is pulled out: make it the usual one."""
+    try:
+        yield
+    except termios.error as e:
+        raise OSError(*e.args) from None
+
+
+@_tty()
+def _flush(fd):
+    termios.tcflush(fd, termios.TCIOFLUSH)
+
+
 def open_serial(path, baud=115200):
     fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_CLOEXEC)
-    speed = getattr(termios, f"B{baud}", None)
-    if speed is None:
+    try:
+        with _tty():
+            a = termios.tcgetattr(fd)
+            a[0] = a[1] = a[3] = 0
+            a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+            a[4] = a[5] = termios.B9600
+            a[6][termios.VMIN], a[6][termios.VTIME] = 0, 0
+            termios.tcsetattr(fd, termios.TCSANOW, a)
+        set_baud(fd, baud)
+        _flush(fd)
+    except BaseException:
         os.close(fd)
-        raise BlockError(f"This port can't run at {baud} baud.")
-    a = termios.tcgetattr(fd)
-    a[0] = a[1] = a[3] = 0
-    a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
-    a[4] = a[5] = speed
-    a[6][termios.VMIN], a[6][termios.VTIME] = 0, 0
-    termios.tcsetattr(fd, termios.TCSANOW, a)
-    termios.tcflush(fd, termios.TCIOFLUSH)
+        raise
     return fd
+
+
+@_tty()
+def set_baud(fd, baud):
+    """Also speeds that termios has no name for, like the 256000 of a radar (Linux: struct termios2, BOTHER)."""
+    speed = getattr(termios, f"B{baud}", None)
+    if speed is not None:
+        a = termios.tcgetattr(fd)
+        a[4] = a[5] = speed
+        return termios.tcsetattr(fd, termios.TCSANOW, a)
+    try:
+        a = bytearray(fcntl.ioctl(fd, 0x802C542A, bytes(44)))
+        struct.pack_into("=I", a, 8, struct.unpack_from("=I", a, 8)[0] & ~0x100F100F | 0x1000)
+        struct.pack_into("=II", a, 36, baud, baud)
+        fcntl.ioctl(fd, 0x402C542B, bytes(a))
+        real = struct.unpack_from("=I", fcntl.ioctl(fd, 0x802C542A, bytes(44)), 40)[0]       # what the adapter really does
+    except OSError:
+        real = 0
+    if abs(real - baud) > baud * 0.03:
+        raise BlockError(f"This port can't run at {baud} baud.")
 
 
 def parse_line(line):
@@ -1728,11 +2397,13 @@ class SerialLines:
 
     def loop(self):
         while not stopping.is_set():
-            if select.select([self.fd], [], [], 0.2)[0]:
-                try:
-                    self.feed(os.read(self.fd, 4096))
-                except OSError:
-                    return
+            try:
+                data = _hear(self.fd)
+            except OSError:
+                return
+            if data is None:
+                return
+            self.feed(data)
 
     def feed(self, data):
         self.buf = (self.buf + data)[-8192:]
@@ -1766,8 +2437,8 @@ def serial_port(path):
             if not path:
                 raise BlockError("No Arduino or other USB device that sends values was found. Plug it into the robot's USB port.")
         if path not in _serial:
-            baud = next((s.get("baud") for s in inventory()["serial"] if s["path"] == path), None)
-            _serial[path] = SerialLines(path, baud or 115200)
+            info = next((s for s in inventory()["serial"] if s["path"] == path), {})
+            _serial[path] = (TfSerial if info.get("kind") == "tof" else SerialLines)(path, info.get("baud") or 115200)
         return _serial[path]
 
 
@@ -1784,32 +2455,450 @@ def serial_send(path, x):
         serial_port(path).send(text(x))
 
 
-class RpLidar:
+class TfSerial(SerialLines):
+    """TF-Luna or TFmini on a USB adapter."""
+
+    def feed(self, data):
+        got, self.buf = tf_frames((self.buf + data)[-512:])
+        got = [x for x in got if x is not False]                 # dazzled: as if it said nothing
+        if got:
+            self.values["distance"] = got[-1], time.monotonic()
+
+    PATIENCE = 0.5
+
+    def get(self, name, wait_s=2.5):
+        x = super().get(name, wait_s)
+        return x if time.monotonic() - self.values.get(name, (None, 0))[1] < self.PATIENCE else None
+
+
+# ---- other laser scanners: they send by themselves, so listening is enough to know them
+def _crc_table():
+    for c in range(256):
+        for _ in range(8):
+            c = (c << 1 ^ (0x4D if c & 0x80 else 0)) & 0xFF
+        yield c
+
+
+_CRC = bytes(_crc_table())
+
+
+def _crc8_4d(data):
+    c = 0
+    for b in data:
+        c = _CRC[c ^ b]
+    return c
+
+
+def _ld_frames(buf):
+    out, i = [], 0
+    while (i := buf.find(b"\x54\x2C", i)) >= 0 and i + 47 <= len(buf):
+        ok = _crc8_4d(buf[i:i + 46]) == buf[i + 46]
+        if ok:
+            out.append(buf[i:i + 47])
+        i += 47 if ok else 1
+    return out, (buf[i:] if i >= 0 else buf[-1:])
+
+
+def ld_rate(frames):
+    """Points per second, which tells the models apart: 4500 LD06/LD19, 5000 STL-19P, 4000 LD14P, 2300 LD08/LD14."""
+    r = sorted(v * 1100 / ((b - a) % 36000 or 1) for v, a, b in (struct.unpack_from("<2H36xH", f, 2) for f in frames))
+    return r[len(r) // 2] if r else 0
+
+
+def parse_ld(buf, tri=False):
+    """LDROBOT -> [(degrees counter-clockwise from the front, cm, 0 = no echo)], rest. tri: LD08, LD14 and LD14P, whose laser sits beside the lens."""
+    frames, rest = _ld_frames(buf)
+    raw, out = [], []
+    for f in frames:
+        a, b = struct.unpack_from("<H", f, 4)[0], struct.unpack_from("<H", f, 42)[0]
+        step = (b - a) % 36000 / 11
+        raw += [(-(a + step * k) / 100, *struct.unpack_from("<HB", f, 6 + 3 * k)) for k in range(12)]
+    for i, (deg, d, q) in enumerate(raw):
+        if not d:
+            pass
+        elif tri:
+            x, y = d + 5.9, d * 0.11923 - 20.14
+            deg, d = deg + math.degrees(math.atan(y / x)), math.hypot(x, y)
+        elif d < 5000 and (q < 15 or q < 220 and 0 < i < len(raw) - 1 and all(abs(raw[j][1] - d) > 0.03 * d for j in (i - 1, i + 1))):
+            d = 0                                                # a weak or lonely echo from near is noise
+        out.append((deg % 360, d / 10))
+    return out, rest
+
+
+def _yd_packets(buf):
+    """YDLIDAR -> [(first angle, step, size of a sample, samples)], rest. The models differ in that size: the checksum tells it."""
+    out, i = [], 0
+    while (i := buf.find(b"\xAA\x55", i)) >= 0 and i + 10 <= len(buf):
+        n, a, b, cs = buf[i + 3], *struct.unpack_from("<3H", buf, i + 4)
+        if not 0 < n <= 80 or not a & 1 or not b & 1:
+            i += 1
+            continue
+        head, size, maybe = 0x55AA ^ (n << 8 | buf[i + 2]) ^ a ^ b, 0, 0
+        for w in (2, 3, 4):
+            end = i + 10 + n * w
+            if end > len(buf):
+                return out, buf[i:]                              # not all here yet
+            c = head
+            for k in range(i + 10, end, w):
+                c ^= buf[k] if w == 3 else buf[k] | buf[k + 1] << 8 if w == 4 else 0
+                c ^= buf[k + w - 2] | buf[k + w - 1] << 8
+            if c == cs:                                          # equal samples can fit a wrong size, too: the next packet must follow
+                maybe = maybe or w
+                if buf[end:end + 1] in (b"", b"\xAA"):
+                    size = w
+                    break
+        size = size or maybe
+        if size and n > 1:                                       # a single sample only marks the zero line
+            a, b = (a >> 1) / 64, (b >> 1) / 64
+            out.append((a, (b - a) % 360 / (n - 1), size, buf[i + 10:i + 10 + n * size]))
+        i += 10 + n * size if size else 1
+    return out, (buf[i:] if i >= 0 else buf[-1:])
+
+
+def parse_ydlidar(buf, tri=True):
+    """tri: X2, X3, X4, G2, whose laser sits beside the lens. Not the Tmini and the COIN-D4."""
+    out = []
+    packets, rest = _yd_packets(buf)
+    for a, step, size, data in packets:
+        for k in range(len(data) // size):
+            p = k * size + size - 2
+            mm = (data[p] | data[p + 1] << 8) >> 2               # the lowest 2 bits are flags
+            out.append((-(a + step * k + (math.degrees(math.atan(21.8 * (155.3 - mm) / (155.3 * mm))) if tri and mm else 0)) % 360, mm / 10))
+    return out, rest
+
+
+def parse_lds01(buf):
+    """HLS-LFCD2, the LDS-01 of a TurtleBot3."""
+    out, i = [], 0
+    while (i := buf.find(b"\xFA", i)) >= 0 and i + 42 <= len(buf):
+        f = buf[i:i + 42]
+        if not 0xA0 <= f[1] <= 0xDB or not f[40] == f[41] == 0xFF - (sum(f[:40]) & 0xFF):
+            i += 1
+            continue
+        for k in range(6):
+            out.append((359 - (f[1] - 0xA0) * 6 - k, (f[6 + 6 * k] | f[7 + 6 * k] << 8) / 10))
+        i += 42
+    return out, (buf[i:] if i >= 0 else b"")
+
+
+# kind -> (name, parser, commands that start it, command that stops it)
+SCANNERS = {"ld": ("LDROBOT laser scanner", parse_ld, (), None), "ld08": ("LD08/LD14 laser scanner", lambda b: parse_ld(b, True), (), None),
+            "lds01": ("LDS-01 laser scanner", parse_lds01, (), None),
+            "ydlidar": ("YDLIDAR laser scanner", parse_ydlidar, (b"\xA5\x00", b"\xA5\x65", b"\xA5\x60"), b"\xA5\x65"),
+            "tmini": ("YDLIDAR Tmini laser scanner", lambda b: parse_ydlidar(b, False), (b"\xA5\x00", b"\xA5\x65", b"\xA5\x60"), b"\xA5\x65"),
+            "coin": ("COIN-D4 laser scanner", lambda b: parse_ydlidar(b, False), (b"\xAA\x55\xF0\x0F",), b"\xAA\x55\xF5\x0A")}
+
+
+class Scanner:
+    """What every laser scanner keeps: points {degrees: (cm, when)}, stamp (when it spoke last), since (when it began to, after a silence)."""
+
+    def __init__(self):
+        self.points, self.buf, self.stamp, self.since = {}, b"", 0, 0
+
+    def spoke(self):
+        now = time.monotonic()
+        if now - self.stamp > 0.8:
+            self.since = now
+        self.stamp = now
+
+    def scan(self):
+        """The last whole turn. It stays until the scanner counts as silent: points that fade away first would look like a free way."""
+        last = self.stamp
+        return {a: d for a, (d, t) in list(self.points.items()) if last - t < 0.8} if time.monotonic() - last < 1 else {}
+
+    def answered(self):
+        """When it last knew what is all around. The first part of a turn after a silence is no answer yet."""
+        return self.stamp if self.stamp - self.since > 0.2 else min(self.stamp, self.since - 2)
+
+
+class UsbLidar(Scanner):
+    """Every scanner but the RPLIDAR. The same from outside: points, stamp, scan()."""
+
+    def __init__(self, path, kind, baud):
+        self.fd = open_serial(path, baud)
+        _name, self.parse, self.go, self.halt = SCANNERS[kind]
+        super().__init__()
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def begin(self, dtr):
+        """Turns the motor on. Those without a command turn by themselves."""
+        if self.go:
+            fcntl.ioctl(self.fd, 0x5416 if dtr else 0x5417, struct.pack("I", 2))
+            for cmd in self.go:
+                os.write(self.fd, cmd)
+                time.sleep(0.03)
+
+    def loop(self):
+        dtr, tried = True, time.monotonic()
+        try:
+            self.begin(dtr)
+            while not stopping.is_set():
+                data = _hear(self.fd)
+                if data is None:
+                    return
+                self.feed(data)
+                if self.go and time.monotonic() - max(self.stamp, tried) > 4:     # X4 Pro, G2 and Tmini want DTR the other way
+                    dtr, tried = not dtr, time.monotonic()
+                    self.begin(dtr)
+            if self.halt:
+                os.write(self.fd, self.halt)
+                fcntl.ioctl(self.fd, 0x5417 if dtr else 0x5416, struct.pack("I", 2))
+        except OSError:                                          # unplugged
+            pass
+
+    def feed(self, data):
+        got, self.buf = self.parse(self.buf + data)
+        now = time.monotonic()
+        for deg, cm in got:
+            if cm:
+                self.points[int(deg) % 360] = (cm, now)
+        if got:                                                  # also when nothing is in reach: it works
+            self.spoke()
+
+# ---- mmWave radars that find people
+def parse_ld24xx(buf):
+    """HLK-LD2410, LD2412 and LD2420: frames F4 F3 F2 F1, length, data, F8 F7 F6 F5 -> (values, rest)"""
+    values = {}
+    while True:
+        i = buf.find(b"\xF4\xF3\xF2\xF1")
+        if i < 0:
+            return values, buf[-3:]
+        buf = buf[i:]
+        if len(buf) < 6:
+            return values, buf
+        size = 6 + int.from_bytes(buf[4:6], "little") + 4
+        if size > 80:                                            # not a real beginning
+            buf = buf[1:]
+        elif len(buf) < size:
+            return values, buf
+        elif buf[size - 4:size] == b"\xF8\xF7\xF6\xF5":
+            values = _ld24xx(buf[6:size - 4]) or values
+            buf = buf[size:]
+        else:
+            buf = buf[1:]
+
+
+def _ld24xx(d):
+    if len(d) >= 11 and d[0] in (1, 2) and d[1] == 0xAA and d[-2] == 0x55:
+        state, moving, _e, still = struct.unpack_from("<BHBH", d, 2)
+        if state > 3:                                            # 4 to 6: busy finding its own settings
+            return {}
+        short = len(d) == 11 or len(d) >= 40                     # LD2412: it does not send the distance on its own
+        far = 0 if short else struct.unpack_from("<H", d, 9)[0]
+        return {"kind": "ld2412" if short else "ld2410", "here": state > 0, "distance": (far or (moving if state & 1 else still) or None) if state else None}
+    if len(d) == 35 and d[0] < 2:
+        cm = struct.unpack_from("<H", d, 1)[0]
+        return {"kind": "ld2420", "here": bool(d[0]), "distance": cm if d[0] and cm else None}
+    return {}
+
+
+def parse_ld2450(buf):
+    """HLK-LD2450 and RD-03D: up to three people with their place"""
+    values = {}
+    while True:
+        i = buf.find(b"\xAA\xFF\x03\x00")
+        if i < 0:
+            return values, buf[-3:]
+        buf = buf[i:]
+        if len(buf) < 30:
+            return values, buf
+        if buf[28:30] != b"\x55\xCC":
+            buf = buf[1:]
+            continue
+        people = []
+        for k in range(4, 28, 8):
+            x, y, speed = (a & 0x7FFF if a & 0x8000 else -a for a in struct.unpack_from("<3H", buf, k))      # the top bit says plus
+            if x or y:                                           # x: right of the sensor, speed: going away
+                people.append((math.hypot(x, y) / 10, math.degrees(math.atan2(-x, y)), float(-speed)))
+        values = {"kind": "ld2450", "here": bool(people), "people": people}
+        buf = buf[30:]
+
+
+def parse_radar_text(buf):
+    """DFRobot SEN0395 and C4001, and the LD2420 in its text mode"""
+    values, lines = {}, buf.split(b"\n")
+    for raw in lines[:-1]:
+        s = raw.decode(errors="replace").strip()
+        s = s[max(0, s.find("$")):]
+        f = [a.strip() for a in s.split("*")[0].split(",")]
+        try:
+            if f[0] in ("$JYBSS", "$DFHPD") and f[1] in ("0", "1"):
+                values.update(kind="sen0395" if f[0] == "$JYBSS" else "c4001", here=f[1] == "1")
+            elif f[0] == "$DFDMD":
+                n = int(f[1])
+                values.update(kind="c4001", here=n > 0, distance=float(f[3]) * 100 if n else None)
+            elif s in ("ON", "OFF"):
+                values.update(kind="ld2420text", here=s == "ON", **({"distance": None} if s == "OFF" else {}))
+            elif re.fullmatch(r"Range \d+", s) and values.get("here", True):
+                values.update(kind="ld2420text", distance=float(s[6:]) or None)
+        except (ValueError, IndexError):
+            pass
+    return values, lines[-1][-200:]
+
+
+# kind -> (name, parser, does it know the place of everybody)
+RADARS = {"ld2410": ("LD2410 radar", parse_ld24xx, False), "ld2412": ("LD2412 radar", parse_ld24xx, False), "ld2420": ("LD2420 radar", parse_ld24xx, False),
+          "ld2450": ("LD2450 radar", parse_ld2450, True), "sen0395": ("SEN0395 radar", parse_radar_text, False),
+          "c4001": ("C4001 radar", parse_radar_text, False), "ld2420text": ("LD2420 radar", parse_radar_text, False)}
+
+
+class Radar:
+    """Keeps what a radar said last."""
+
+    def __init__(self, path, kind, baud):
+        self.parse = RADARS[kind][1]
+        self.values, self.stamp, self.buf, self.began = {}, 0, b"", time.monotonic()
+        try:
+            self.fd = open_serial(path, baud)
+            if kind in ("sen0395", "c4001"):
+                os.write(self.fd, b"sensorStart\r\n")            # harmless when it runs already
+        except OSError as e:
+            raise BlockError(f"Can't open the radar: {e.strerror}. Is it plugged in, or used by another program?") from None
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def loop(self):
+        while not stopping.is_set():
+            try:
+                data = _hear(self.fd)
+            except OSError:
+                return
+            if data is None:
+                return
+            new, self.buf = self.parse(self.buf + data)
+            if new:
+                self.values, self.stamp = {**self.values, **new}, time.monotonic()
+
+    def people(self):
+        """[(cm or None, degrees or None, speed or None)]"""
+        while not self.stamp and time.monotonic() - self.began < 5 and not stopping.wait(0.02):
+            pass                                                 # "nobody" is only an answer once it has said something
+        if stopping.is_set():
+            raise StopProgram
+        if not self.stamp or time.monotonic() - self.stamp > 5:
+            raise BlockError("The radar sends nothing. Check its cable and power.")
+        v = self.values
+        if "people" in v:
+            return [(d, -a if _radar_side[0] else a, s) for d, a, s in v["people"]]
+        return [(v.get("distance"), None, None)] if v.get("here") else []
+
+
+_radars = {}
+_radar_side = [False]                # is it mounted upside down?
+
+
+def _radar_of(source):
+    with _dev_lock:
+        if source not in _radars:
+            _tag, kind, baud, path = source.split(":", 3)
+            _radars[source] = Radar(path, kind, int(baud))
+        return _radars[source]
+
+
+def swap_radar():
+    _radar_side[0] = True
+
+
+def _hear(fd, seconds=0.2):
+    """What comes in: b"" when nothing does. None: unplugged (then a port is "ready" for ever and has nothing to say)."""
+    for _ in range(20):
+        if not select.select([fd], [], [], seconds)[0]:
+            return b""
+        data = os.read(fd, 4096)
+        if data:
+            return data
+        time.sleep(0.005)
+    return None
+
+
+def _listen(fd, baud, seconds):
+    set_baud(fd, baud)
+    _flush(fd)
+    buf, until = b"", time.monotonic() + seconds
+    while (left := until - time.monotonic()) > 0:
+        buf += _hear(fd, left) or b""
+    return buf
+
+
+def _yd_model(fd):
+    """The model number of a YDLIDAR, or None."""
+    os.write(fd, b"\xA5\x90")
+    buf, until = b"", time.monotonic() + 0.25
+    while (left := until - time.monotonic()) > 0:
+        buf += _hear(fd, left) or b""
+        i = buf.find(b"\xA5\x5A\x14\x00\x00\x00\x04")
+        if i >= 0 and len(buf) >= i + 27:
+            return buf[i + 7]
+    return None
+
+
+def _yd_kind(model):
+    return "tmini" if model in (23, 131, 140, 150, 151, 152) else "ydlidar"
+
+
+def _which(fd, known):
+    """Asks a scanner of the YDLIDAR family for its model."""
+    if known.pop("ask", None):
+        os.write(fd, b"\xA5\x65")                               # be quiet for a moment
+        _listen(fd, known["baud"], 0.1)
+        model = _yd_model(fd)
+        known["model"] = "coin" if model is None and known["baud"] != 128000 else _yd_kind(model)
+    return known
+
+
+def _known_by_its_words(buf, baud):
+    """A laser scanner, radar or distance sensor that talks by itself in this buffer, or None. Only with a good checksum or a clear pattern, and several times."""
+    frames = _ld_frames(buf)[0]
+    if len(frames) >= 3:
+        return {"kind": "lidar", "model": "ld" if ld_rate(frames) > 4250 else "ld08", "baud": baud}
+    if len(parse_lds01(buf)[0]) >= 12:
+        return {"kind": "lidar", "model": "lds01", "baud": baud}
+    sizes = sorted(p[2] for p in _yd_packets(buf)[0])
+    if len(sizes) >= 3:                                          # 3 bytes: G2, Tmini or COIN-D4, sniff_serial() asks
+        return {"kind": "lidar", "model": "ydlidar", "baud": baud, **({"ask": True} if sizes[len(sizes) // 2] > 2 else {})}
+    for parse in (parse_ld24xx, parse_ld2450):
+        v = parse(buf)[0]
+        if v:
+            return {"kind": "radar", "model": v["kind"], "baud": baud}
+    if baud == 115200 and len(tf_frames(buf)[0]) >= 5:
+        return {"kind": "tof", "baud": baud}
+    if baud in (115200, 9600):
+        v, lines = parse_radar_text(buf)[0], [x.strip() for x in buf.split(b"\n")[1:-1]]
+        if v and (v["kind"] != "ld2420text" or len(lines) >= 5 and all(re.fullmatch(rb"ON|OFF|Range \d+", x) for x in lines) and any(x[:1] == b"R" for x in lines)):      # an Arduino may say ON, too
+            return {"kind": "radar", "model": v["kind"], "baud": baud}
+    return None
+
+
+class RpLidar(Scanner):
     """Slamtec laser scanner, standard scan mode."""
 
     def __init__(self, path, baud=115200):
         self.fd = open_serial(path, baud)
         fcntl.ioctl(self.fd, 0x5417, struct.pack("I", 2))        # DTR low: motor on (A1)
-        self.points, self.buf, self.stamp = {}, b"", 0
+        super().__init__()
         os.write(self.fd, b"\xA5\x25")
         time.sleep(0.1)
-        termios.tcflush(self.fd, termios.TCIFLUSH)
+        _flush(self.fd)
         os.write(self.fd, b"\xA5\xF0\x02\x94\x02\xC1")           # motor speed (A2/A3)
         os.write(self.fd, b"\xA5\x20")
         threading.Thread(target=self.loop, daemon=True).start()
 
     def loop(self):
         head = True
-        while not stopping.is_set():
-            if select.select([self.fd], [], [], 0.2)[0]:
-                self.buf += os.read(self.fd, 4096)
+        try:
+            while not stopping.is_set():
+                data = _hear(self.fd)
+                if data is None:
+                    return
+                self.buf += data
                 if head:
                     i = self.buf.find(b"\xA5\x5A\x05\x00\x00\x40\x81")
                     if i < 0:
                         continue
                     self.buf, head = self.buf[i + 7:], False
                 self.buf = self.parse(self.buf)
-        os.write(self.fd, b"\xA5\x25")
+            os.write(self.fd, b"\xA5\x25")
+        except OSError:                                          # unplugged
+            pass
 
     def parse(self, buf):
         i = 0
@@ -1821,22 +2910,32 @@ class RpLidar:
             angle, dist = ((b >> 1) | (c << 7)) / 64, (d | e << 8) / 40     # degrees clockwise, cm
             if dist > 0:
                 self.points[int(-angle) % 360] = (dist, time.monotonic())
-            self.stamp = time.monotonic()
+            self.spoke()
             i += 5
         return buf[i:]
 
-    def scan(self):
-        now = time.monotonic()
-        return {a: d for a, (d, t) in list(self.points.items()) if now - t < 0.8}
-
-
-_lidar = {}
+_lidar, _lidar_ready = {}, set()
 
 
 def lidar_scan(source="auto"):
     """{degrees (0 front, 90 left): distance in cm}"""
+    scan = _read_lidar(source)
+    if _lidar_turned[0] and not SIM:                             # in practice it is mounted straight
+        scan = {(a + _lidar_turned[0]) % 360: d for a, d in scan.items()}
+    _view["laser"] = scan                                        # for the picture in the app
+    return scan
+
+
+_lidar_turned = [0]                  # degrees: how far to the left the front of the scanner looks
+
+
+def turn_lidar(degrees):
+    _lidar_turned[0] = int(num(degrees))
+
+
+def _read_lidar(source):
     if SIM:
-        return {a: world.ray(a) for a in range(0, 360, 5)}
+        return {a: min(world.ray(a), world.visitor_ray(a)) for a in range(0, 360, 3)}
     if source == "auto":
         source = next((s["id"] for s in inventory()["lidars"]), None)
         if not source:
@@ -1849,12 +2948,17 @@ def lidar_scan(source="auto"):
                 for i, r in enumerate(m.ranges) if math.isfinite(r) and m.range_min <= r <= m.range_max}
     with _dev_lock:
         if source not in _lidar:
-            _tag, baud, path = source.split(":", 2)
-            _lidar[source] = RpLidar(path, int(baud))
-    end = time.monotonic() + 4
-    while not _lidar[source].points and time.monotonic() < end and not stopping.is_set():
-        time.sleep(0.05)
-    return _lidar[source].scan()
+            tag, baud, path = source.split(":", 2)
+            _lidar[source] = RpLidar(path, int(baud)) if tag == "rplidar" else UsbLidar(path, tag, int(baud))
+    laser = _lidar[source]
+    if source not in _lidar_ready:
+        end = time.monotonic() + 7                               # some only turn after UsbLidar tried the other motor signal, at 4 s
+        while not laser.stamp and time.monotonic() < end and not stopping.wait(0.02):
+            pass
+        if laser.stamp:                                          # the first picture has to be a whole turn
+            stopping.wait(0.25)
+            _lidar_ready.add(source)
+    return laser.scan()
 
 
 LIDAR_DIRS = {"front": (0, 25), "left": (90, 30), "right": (270, 30), "back": (180, 30), "any side": (0, 180)}
@@ -1888,12 +2992,20 @@ QUANTITIES = {
     "distance": ("distance", "cm"), "temperature": ("temperature", "°C"), "humidity": ("humidity", "%"),
     "pressure": ("air pressure", "hPa"), "light": ("light", "lux"), "color": ("colour", ""),
     "tilt_fb": ("tilt forward/back", "°"), "tilt_lr": ("tilt left/right", "°"), "turn_rate": ("turning speed", "°/s"),
-    "shake": ("shaking", "%"), "heading": ("compass direction", "°"), "voltage": ("voltage", "V"), "current": ("current", "mA"),
+    "shake": ("shaking", "%"), "gforce": ("g-force", "g"), "grav_x": ("gravity on X", "g"), "grav_y": ("gravity on Y", "g"), "grav_z": ("gravity on Z", "g"),
+    "magnet": ("magnetic field", "µT"), "mag_x": ("magnetic field on X", "µT"), "mag_y": ("magnetic field on Y", "µT"), "mag_z": ("magnetic field on Z", "µT"),
+    "people": ("number of people", ""), "person_dist": ("distance of a person", "cm"), "person_dir": ("direction of a person", "°"), "person_speed": ("speed of a person", "cm/s"),
+    "co2": ("CO2", "ppm"), "tvoc": ("bad air", "ppb"), "dust": ("dust", "µg/m³"), "hottest": ("hottest spot", "°C"), "heading": ("compass direction", "°"), "voltage": ("voltage", "V"), "current": ("current", "mA"),
     "latitude": ("latitude", ""), "longitude": ("longitude", ""), "gps_speed": ("GPS speed", "km/h"), "satellites": ("satellites", ""),
     "altitude": ("altitude", "m"), "battery": ("battery", "%"),
     "cpu_temp": ("computer temperature", "°C"), "cpu_load": ("computer load", "%"), "memory": ("memory used", "%"), "wifi": ("Wi-Fi signal", "%"),
 }
+PERSON = ("person_dist", "person_dir", "person_speed", "people")     # the first three in the order of _people()
 # ROS message type -> what it measures
+def _field_of(m):
+    return {"mag_" + k: getattr(m.magnetic_field, k) * 1e6 for k in "xyz"}
+
+
 TOPIC_SENSE = {
     "sensor_msgs/msg/Range": {"distance": lambda m: m.range * 100 if math.isfinite(m.range) else None},
     "sensor_msgs/msg/Temperature": {"temperature": lambda m: m.temperature},
@@ -1902,10 +3014,11 @@ TOPIC_SENSE = {
     "sensor_msgs/msg/Illuminance": {"light": lambda m: m.illuminance},
     "sensor_msgs/msg/BatteryState": {"voltage": lambda m: m.voltage, "battery": lambda m: m.percentage * 100},
     "sensor_msgs/msg/NavSatFix": {"latitude": lambda m: m.latitude, "longitude": lambda m: m.longitude, "altitude": lambda m: m.altitude},
-    "sensor_msgs/msg/MagneticField": {"heading": lambda m: math.degrees(math.atan2(m.magnetic_field.y, m.magnetic_field.x)) % 360},
+    "sensor_msgs/msg/MagneticField": {k: (lambda m, k=k: _magnetic(_field_of(m), "")[k])
+                                      for k in MAGNETIC},
     "sensor_msgs/msg/Imu": {k: (lambda m, k=k: _motion(m.linear_acceleration.x / 9.80665, m.linear_acceleration.y / 9.80665,
                                                        m.linear_acceleration.z / 9.80665, math.degrees(m.angular_velocity.z))[k])
-                            for k in ("tilt_fb", "tilt_lr", "turn_rate", "shake")},
+                            for k in ("tilt_fb", "tilt_lr", "turn_rate", "shake", *GRAVITY)},
 }
 # names used by Arduino sketches -> what they measure
 SERIAL_NAMES = {"distance": r"dist|sonar|ultra|range|^cm$", "temperature": r"temp|^t$|celsius", "humidity": r"hum|^h$|^rh$",
@@ -1941,9 +3054,16 @@ def _sim_value(q):
         return round(math.degrees(robot.now[1]), 1)
     if q == "color":
         return "red"
+    if q in GRAVITY:
+        v = _gravity()
+        return round(math.hypot(*v) if q == "gforce" else v[GRAVITY.index(q) - 1], 3)
+    if q in MAGNETIC:                                            # the field of the earth in Greece, and a magnet when one is pretended
+        h = math.radians(_sim_value("heading"))
+        v = 25 * math.cos(h) + (150 if _fake.get("a magnet") else 0), 25 * math.sin(h), -38
+        return round(math.hypot(*v) if q == "magnet" else v[MAGNETIC.index(q) - 2], 1)
     base, swing = {"temperature": (24, 3), "humidity": (45, 5), "pressure": (1013, 2), "light": (300, 150), "voltage": (11.8, 0.3),
                    "current": (450, 80), "latitude": (40.2370, 0), "longitude": (23.2840, 0), "gps_speed": (0, 0), "satellites": (9, 0),
-                   "altitude": (12, 1), "battery": (80, 2), "cpu_temp": (45, 3), "cpu_load": (20, 10), "memory": (40, 2), "wifi": (75, 10)}.get(q, (0, 1))
+                   "altitude": (12, 1), "battery": (80, 2), "co2": (650, 150), "tvoc": (120, 60), "dust": (8, 4), "hottest": (31, 3), "cpu_temp": (45, 3), "cpu_load": (20, 10), "memory": (40, 2), "wifi": (75, 10)}.get(q, (0, 1))
     return round(base + swing * math.sin(t / 4), 2 if q != "latitude" and q != "longitude" else 6)
 
 
@@ -1952,13 +3072,18 @@ def _read_source(q, source):
     if kind == "i2c":
         bus, addr, drv = rest.split(":")[:3]
         d = device(drv, int(bus), int(addr, 16))
-        with _dev_lock:
+        with d.lock:
             t, vals = _cache.get(source, (0, None))
             if time.monotonic() - t > 0.04:
                 try:
-                    vals = d.read()
+                    vals = d.read() if d.awake else {"gforce": 0}
+                    if vals.get("gforce") == 0:                  # its power dipped: it sleeps, and shows zero everywhere
+                        d.wake()
+                        vals = {}
                 except OSError:                                  # a loose wire: no reading this time
                     vals = {}
+                if "mag_x" in vals:
+                    vals = _magnetic(vals, source)
                 _cache[source] = (time.monotonic(), vals)
         return vals.get(q)
     if kind == "topic":
@@ -1966,7 +3091,9 @@ def _read_source(q, source):
         if typ:
             _cache[rest] = typ
         m = ros.message(rest)
-        return TOPIC_SENSE[typ][q](m) if m is not None and typ in TOPIC_SENSE else None
+        if m is None or typ not in TOPIC_SENSE:
+            return None
+        return _magnetic(_field_of(m), source)[q] if typ.endswith("/MagneticField") else TOPIC_SENSE[typ][q](m)       # with what calibrating found
     if kind == "serial":
         path, _, name = rest.rpartition("#")
         return serial_port(path).get(name)
@@ -2005,7 +3132,10 @@ def front_source():
 
 def sense(q, source="auto"):
     label, unit = QUANTITIES[q]
-    if q in ("cpu_temp", "cpu_load", "memory", "wifi"):
+    if q in PERSON:
+        p = _people(source, q)
+        x = len(p) if q == "people" else p[0][PERSON.index(q)] if p else None
+    elif q in ("cpu_temp", "cpu_load", "memory", "wifi"):
         x = _board_value(q)
     elif SIM:
         x = _sim_value(q)
@@ -2018,6 +3148,8 @@ def sense(q, source="auto"):
         x = _read_source(q, source)
     if isinstance(x, float) and not math.isfinite(x):            # ROS says "not measured" with NaN
         x = None
+    if x is not None and q in ("tilt_fb", "tilt_lr"):
+        x = _side_of(x - _level[q == "tilt_lr"])
     if isinstance(x, float):
         x = round(x, 6 if q in ("latitude", "longitude") else 2)
     show_live(label, x, unit)
@@ -2707,14 +3839,17 @@ def _behave(step, pause=0.05, at_end=None, wheels=True):
 
 def _patience(source):
     """After how many seconds without an answer a distance sensor counts as gone."""
-    return {"serial": 1.5, "ultra": 0.5}.get(source.partition(":")[0], 1.0)
+    kind, _, rest = source.partition(":")
+    if kind == "serial" and isinstance(_serial.get(rest.rpartition("#")[0]), TfSerial):
+        return TfSerial.PATIENCE
+    return {"serial": 1.5, "ultra": 0.5}.get(kind, 1.0)
 
 
 def _answered(source):
     """When this distance sensor last answered (it was just asked). "Nothing in range" is an answer too."""
     kind, _, rest = source.partition(":")
     if kind == "lidar":                                          # "no echo anywhere" is open space
-        return ros.latest.get(rest[6:], (-1e9, None))[0] if rest.startswith("topic:") else _lidar[rest].stamp
+        return ros.latest.get(rest[6:], (-1e9, None))[0] if rest.startswith("topic:") else _lidar[rest].answered()
     if kind == "topic":
         return ros.latest.get(rest, (-1e9, None))[0]
     if kind == "serial":
@@ -2896,6 +4031,612 @@ def now_and_then(key, seconds):
     return False
 
 
+# --------------------------------------------------------------------------
+# Detecting: what happens around a sensor. Nothing here drives.
+# --------------------------------------------------------------------------
+_detect_lock = threading.RLock()
+_level = [0.0, 0.0]                  # what counts as level: tilt forward/back, tilt left/right
+
+
+def _gravity():
+    """(x, y, z) in g: +1 on the axis that points up while the sensor stands still. None: no reading."""
+    if SIM:
+        fb, lr = (math.radians(num(_fake.get(q, 0))) for q in ("tilt_fb", "tilt_lr"))
+        x, y, z = -math.sin(fb), math.cos(fb) * math.sin(lr), math.cos(fb) * math.cos(lr)
+        what, t = _fake.get("gesture"), time.monotonic()
+        since = t - _pretend.setdefault(what, t)
+        for k in [k for k in _pretend if k != what]:
+            del _pretend[k]
+        if what == "dropped":
+            return x * 0.03, y * 0.03, z * 0.03
+        if what == "turned over":
+            return x, -y, -z
+        if what == "tapped" and since < 0.02:
+            z += 1.5
+        if what == "shaken":
+            x += 1.6 * math.sin(since * 2 * math.pi * 4)
+        if what == "moved":
+            x += 0.25 * math.sin(since * 2 * math.pi)
+        z += num(_fake.get("shake", 0)) / 100
+        return x, y, z
+    source = _source("gforce")
+    kind, _, rest = source.partition(":")
+    if kind == "i2c":
+        bus, addr, drv = rest.split(":")[:3]
+        d = device(drv, int(bus), int(addr, 16))
+        with d.lock:
+            try:
+                if not d.awake:
+                    v = {}
+                elif hasattr(d, "motion"):                       # without asking its compass, too
+                    v = dict(zip(("grav_x", "grav_y", "grav_z"), d.motion()[0]))
+                else:
+                    v = d.read()
+                if not any(v.get(q) for q in ("grav_x", "grav_y", "grav_z")):       # its power dipped: it sleeps, and that is not falling
+                    d.wake()
+                    return None
+            except OSError:                                      # a loose wire: no reading this time
+                return None
+    elif kind == "topic":
+        m = ros.message(rest)
+        v = {q: fn(m) for q, fn in TOPIC_SENSE["sensor_msgs/msg/Imu"].items()} if m is not None else {}
+    else:
+        v = {q: _read_source(q, source) for q in ("grav_x", "grav_y", "grav_z")}
+    v = [v.get(q) for q in ("grav_x", "grav_y", "grav_z")]
+    return None if None in v else tuple(v)
+
+
+_pretend = {}                        # practice: what the sensor is pretended to go through, and since when
+
+
+def _source(q):
+    options = inventory()["sources"].get(q)
+    if not options:
+        raise BlockError(f"No sensor for {QUANTITIES[q][0]} is connected. Plug one in, or choose Runs on, Practice on the screen to try the program without it.")
+    return options[0]["id"]
+
+
+SIDES_UP = {(2, 1): "top", (2, -1): "bottom", (0, 1): "front", (0, -1): "back", (1, 1): "left", (1, -1): "right"}
+
+
+OTHER_SIDE = {"top": "bottom", "bottom": "top", "front": "back", "back": "front", "left": "right", "right": "left"}
+
+
+def _side(v):
+    axis = max(range(3), key=lambda i: abs(v[i]))
+    return SIDES_UP[axis, 1 if v[axis] > 0 else -1] if abs(v[axis]) > 0.8 else None
+
+
+class Motion:
+    """Finds taps, shaking, drops and turning over in the readings of a motion sensor. feed() wants about 200 a second; 100 is the least."""
+    FALL_G, FALL_S = 0.4, 0.1                    # nothing holds it for 0.1 s: a drop of 5 cm
+    TAP_G, TAP_S = 0.5, 0.04                     # a knock is over within 40 ms
+    SHAKE_G, SHAKE_N, SHAKE_S = 0.5, 4, 0.8      # 4 changes of direction in 0.8 s
+
+    def __init__(self):
+        self.events, self.past = {}, collections.deque(maxlen=400)       # what happened and when; (time, (x, y, z)) of the last second
+        self.t = self.low = self.hit = self.quiet = None
+        self.turns, self.dirs = [], [None] * 3
+        self.loud, self.calm_before = -9, False
+        self.side, self.side_since, self.was_up = None, 0.0, {}          # the side that is up, since when, and when each was up last
+
+    def feed(self, t, a):
+        if self.t is not None and t - self.t > 0.5:              # it was silent for a while: begin afresh
+            self.past.clear()
+            self.turns, self.t = [], None
+            self.low = self.hit = self.quiet = self.side = None
+        self.past.append((t, a))
+        while t - self.past[0][0] > 1.0:
+            self.past.popleft()
+        if self.t is None:
+            self.t, self.slow, self.fast, self.next_tap = t, a, a, t + 0.3
+        dt, self.t = t - self.t, t
+        self.slow, self.fast = ([o + (n - o) * dt / (tau + dt) for o, n in zip(old, a)] for old, tau in ((self.slow, 0.1), (self.fast, 0.015)))
+        # a fall: nothing holds it
+        self.low = (t if self.low is None else self.low) if math.hypot(*a) < self.FALL_G else None
+        if self.low is not None and t - self.low >= self.FALL_S:
+            self.events["dropped"] = t
+        # shaking: strong pushes to and fro along one direction
+        for i, (f, slow) in enumerate(zip(self.fast, self.slow)):
+            if abs(f - slow) > self.SHAKE_G and self.dirs[i] != (f > slow):
+                self.dirs[i] = f > slow
+                self.turns.append((t, i))
+        self.turns = [x for x in self.turns if t - x[0] < self.SHAKE_S]
+        if any(sum(x[1] == i for x in self.turns) >= self.SHAKE_N for i in range(3)):
+            self.events["shaken"] = t
+            self.next_tap, self.hit = t + 0.5, None
+        # a tap: a short knock out of the calm, then quiet. Motors hum all the time
+        push = math.dist(a, self.slow)
+        if push > self.TAP_G:
+            self.quiet = None
+            if self.hit is None:
+                self.hit, self.calm_before = t, t - self.loud > 0.15
+        elif self.hit is not None:
+            self.quiet = self.quiet or t
+            if self.quiet - self.hit > self.TAP_S:
+                self.hit, self.next_tap = None, t + 0.15
+            elif t - self.quiet >= 0.05:
+                if self.calm_before and t >= self.next_tap and self.low is None and t - self.events.get("dropped", -9) > 1:
+                    self.events["tapped"] = t
+                    self.next_tap = t + 0.15
+                self.hit = None
+        if push > self.TAP_G / 2:
+            self.loud = t
+        # which side is up
+        side = _side(self.fast) if math.hypot(*self.fast) < 1.2 else None
+        if side and side != self.side:
+            self.side, self.side_since = side, t
+        elif side and t - self.side_since > 0.2:
+            if t - self.was_up.pop(OTHER_SIDE[side], -9) < 3:    # also when it lay on another side in between
+                self.events["turned over"] = t
+            self.was_up[side] = t
+
+    def lives(self, seconds=0.0):
+        """Are there readings now, and for this long?"""
+        with _detect_lock:
+            return bool(self.past) and time.monotonic() - self.t < 0.5 and self.t - self.past[0][0] >= seconds
+
+    def calm(self, seconds):
+        """How much the readings of this time differ, in g."""
+        p = [a for t, a in self.past if t >= self.t - seconds]
+        return max(max(x) - min(x) for x in zip(*p)) if len(p) > 1 else 0.0
+
+    def loop(self):
+        heard, patience = time.monotonic(), 5 if SIM or not _source("gforce").startswith("topic:") else 20
+        while not stopping.is_set():
+            try:
+                v = _gravity()
+                if not v and time.monotonic() - heard > patience:
+                    raise BlockError("The motion sensor gives no reading. Check its wires.")
+            except BlockError as e:
+                return report_error(e, str(e))
+            if v:
+                heard = time.monotonic()
+                with _detect_lock:
+                    self.feed(heard, v)
+            stopping.wait(0.004)
+
+
+_motion_now = []
+
+
+def _movement():
+    with _detect_lock:
+        if not _motion_now:
+            if not SIM:
+                _source("gforce")                                # says so when there is none
+            _motion_now.append(Motion())
+            threading.Thread(target=_motion_now[0].loop, daemon=True).start()
+        return _motion_now[0]
+
+
+def motion(what):
+    """True for a moment after it was shaken, tapped, dropped or turned over, and while it is moved."""
+    m = _movement()
+    with _detect_lock:
+        if what == "moved":
+            return m.lives() and m.calm(0.4) > 0.12
+        return time.monotonic() - m.events.get(what, -9) < (0.5 if what == "shaken" else 0.2)
+
+
+def motion_state(state):
+    m = _movement()
+    until = time.monotonic() + 1
+    needs = 0.4 if state == "still" else 0.0                     # one reading alone never moves
+    while not m.lives(needs) and time.monotonic() < until and not stopping.wait(0.01):
+        pass
+    with _detect_lock:
+        if not m.lives(needs):
+            return False
+        v = m.past[-1][1]
+        if state == "still":
+            return m.calm(0.5) < 0.08
+        if state == "falling":
+            return math.hypot(*v) < Motion.FALL_G
+        if state == "shaken":
+            return time.monotonic() - m.events.get("shaken", -9) < 0.5
+        if state == "upside down":
+            return v[2] < -0.7
+        return all(abs(_side_of(x - zero)) < 4 for x, zero in zip(_tilts(v), _level))
+
+
+def _tilts(v):
+    m = _motion(*v)
+    return m["tilt_fb"], m["tilt_lr"]
+
+
+def side_up():
+    """The side that is up, or the last one while it stands on an edge."""
+    v = _gravity()
+    side = _side(v) if v else None
+    side = _memory["side up"] = side or _memory.get("side up") or "top"
+    show_live("side that is up", side, "")
+    return side
+
+
+def set_level():
+    old, _level[:] = list(_level), [0.0, 0.0]
+    try:
+        for i, q in enumerate(("tilt_fb", "tilt_lr")):
+            got = [x for x in (sense(q) for _ in range(5) if not stopping.wait(0.03)) if x is not None]
+            if not got:
+                raise BlockError("The motion sensor gives no reading. Check its wires.")
+            old[i] = _side_of(got[0] + sum(_side_of(x - got[0]) for x in got) / len(got))        # 179 and -179 are neighbours
+    finally:
+        _level[:] = old
+
+
+# ---------- people, seen by a mmWave radar ----------
+_people_seen = {}                    # radar -> (when somebody was seen last, all of them then)
+
+
+def _people(source="auto", q="people"):
+    """[(distance in cm, direction in degrees or None, speed in cm/s or None: positive comes closer)], the nearest first."""
+    if SIM:
+        got = world.people()
+        n = _fake.get("people")
+        if n is not None:
+            got = (got + [(150.0 + 60 * i, 25.0 * (-1) ** i * i, 0.0) for i in range(3)])[:int(limit(n, 0, 3))]
+        near = _fake.get("person_dist")
+        if near is not None and got:
+            got[0] = (num(near), *got[0][1:])
+    else:
+        if source == "auto":                                     # not every radar knows everything
+            options = inventory()["sources"].get(q) or inventory()["sources"].get("people")
+            source = options[0]["id"] if options else _source("people")
+        got = _radar_of(source).people()
+    got = sorted(got, key=lambda p: math.inf if p[0] is None else p[0])
+    now = time.monotonic()
+    if got:
+        _people_seen[source] = now, got
+    elif now - _people_seen.get(source, (-9, []))[0] < 1.0:      # radars lose somebody for a moment
+        got = _people_seen[source][1]
+    _view["people"] = [[round(x) if x is not None else None for x in p] for p in got]
+    return got
+
+
+def person_here():
+    here = bool(_people())
+    show_live("somebody is here", "yes" if here else "no", "")
+    return here
+
+
+def person(what, n):
+    n, got = max(1, int(num(n))), _people(q={"distance": "person_dist", "direction": "person_dir", "speed": "person_speed"}[what])
+    x = got[n - 1][("distance", "direction", "speed").index(what)] if len(got) >= n else None
+    x = x if x is None else round(x, 1)
+    show_live(f"{what} of person {n}", x, {"distance": "cm", "direction": "°", "speed": "cm/s"}[what])
+    return x
+
+
+# ---------- compass and magnets ----------
+_iron = {}                           # source -> (x, y, z): what the metal around the sensor adds, found by calibrating
+_magnet = {"calm": None, "near": False, "busy": False}
+POINTS = ("north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest")
+
+
+def _iron_file():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "compass.json")
+
+
+def _iron_of(source):
+    if not _iron:
+        _iron[""] = (0, 0, 0)
+        try:
+            with open(_iron_file(), encoding="utf-8") as f:
+                _iron.update({str(k): tuple(_finite(v, 3)) for k, v in json.load(f).items()})
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    return _iron.get(source, (0, 0, 0))
+
+
+def _magnetic(vals, source):
+    """Adds field strength and compass direction (clockwise from north, also when the sensor is tilted and knows it) to the three axes."""
+    v = [a - b for a, b in zip((vals["mag_x"], vals["mag_y"], vals["mag_z"]), _iron_of(source))]
+    out = {**vals, "mag_x": v[0], "mag_y": v[1], "mag_z": v[2], "magnet": math.sqrt(sum(x * x for x in v))}
+    if "heading" not in vals:
+        up = [vals.get(q, z) for q, z in (("grav_x", 0), ("grav_y", 0), ("grav_z", 1))]
+        g = math.hypot(*up)
+        if not 0.8 < g < 1.2:                                    # it is being moved, or gravity is not known: as if it lay flat
+            up, g = [0, 0, 1], 1
+        east = g * (v[1] * up[2] - v[2] * up[1])
+        north = g * g * v[0] - up[0] * sum(a * b for a, b in zip(v, up))
+        out["heading"] = math.degrees(math.atan2(east, north)) % 360
+    return out
+
+
+def magnet_near():
+    """The field of the earth stays about the same. A magnet changes it a lot."""
+    x = sense("magnet")
+    if _magnet["busy"]:                                          # it is being calibrated: learn nothing from that
+        return _magnet["near"]
+    if x is None:
+        source = "" if SIM else _source("magnet")
+        if source.startswith("i2c:") and _read_source("too_strong", source):
+            _magnet["near"] = True
+        show_live("a magnet is near", "yes" if _magnet["near"] else "no", "")
+        return _magnet["near"]
+    if _magnet["calm"] is None:
+        _magnet["calm"] = math.hypot(25, 38) if SIM else x       # practice may begin with the magnet there
+    far = abs(x - _magnet["calm"])
+    _magnet["near"] = far > (40 if _magnet["near"] else 60)      # µT; two limits, so it does not flutter
+    if far < 25:
+        _magnet["calm"] += (x - _magnet["calm"]) * 0.02
+    show_live("a magnet is near", "yes" if _magnet["near"] else "no", "")
+    return _magnet["near"]
+
+
+def compass_point():
+    h = sense("heading")
+    name = None if h is None else POINTS[int(h / 45 + 0.5) % 8]
+    show_live("compass point", name, "")
+    return name
+
+
+def calibrate_compass(seconds):
+    seconds = limit(seconds, 5, 120)
+    if SIM:
+        note("The compass in practice is always right. On a robot, turn the sensor slowly in every direction now.", "msg")
+        return wait(seconds)
+    source = _source("magnet")
+    note(f"Turn the sensor slowly in every direction for {seconds:.0f} seconds.", "msg")
+    _iron_of(source)
+    before, seen, turned, until = _iron.get(source), [], [], time.monotonic() + seconds
+    _iron[source] = (0, 0, 0)
+    good, _magnet["busy"] = False, True
+    try:
+        while time.monotonic() < until:
+            wait(0.05)
+            v = [_read_source(q, source) for q in ("mag_x", "mag_y", "mag_z")]
+            if None not in v:
+                seen.append(v)
+        axes = [[sorted(v[i - 1:i + 2])[1] for i in range(1, len(v) - 1)] or [0] for v in zip(*seen)]        # the middle of three: one wild reading does no harm
+        turned = [max(v) - min(v) > 30 for v in axes]            # the earth gives 25 to 65 µT: from one side to the other much more
+        good = sum(turned) >= 2
+    finally:
+        if good:
+            _iron[source] = tuple(round((min(v) + max(v)) / 2, 2) if t else 0 for v, t in zip(axes, turned))
+        elif before:
+            _iron[source] = before
+        _cache.pop(source, None)                                 # that reading was made with the old values
+        _magnet.update(busy=False)
+        if good:
+            _magnet.update(calm=None, near=False)
+    if not good:
+        return note("The sensor was not turned enough, so the compass stays as it was. Turn it all the way round, in every direction.")
+    try:
+        with open(_iron_file() + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in _iron.items() if k}, f)
+        os.replace(_iron_file() + ".tmp", _iron_file())
+    except OSError as e:
+        return note(f"The compass is calibrated for this run, but I could not save it: {e.strerror}.")
+    note("The compass is calibrated.", "msg")
+
+
+# ---------- the laser scanner as a sensor of its own ----------
+_view = {}                           # what the app draws: {"laser": [cm or 0 every 3 degrees], "people": [[cm, degrees, cm/s]], "new": [cm, degrees]}
+_room_lock = threading.RLock()
+_room = {"known": None, "last": None, "at": 0.0, "hits": 0}
+STEP = 3                             # degrees: how fine the picture is
+
+
+def _side_of(a):
+    """-180..180, positive is left"""
+    return (a + 180) % 360 - 180
+
+
+def _coarse(scan):
+    """The nearest reading of every STEP degrees; None where there is none."""
+    out = [None] * (360 // STEP)
+    for a, d in scan.items():
+        i = int(a // STEP) % len(out)
+        if out[i] is None or d < out[i]:
+            out[i] = d
+    return out
+
+
+_laser_asked = []                    # when it was asked first
+
+
+def _laser():
+    """lidar_scan() for a sensor that watches: a scanner that stopped must not look like an empty room."""
+    scan = lidar_scan()
+    if not _laser_asked:
+        _laser_asked.append(time.monotonic())
+    source = None if scan or SIM else next((x["id"] for x in inventory()["lidars"]), None)
+    if source and time.monotonic() - max(_answered("lidar:" + source), _laser_asked[0]) > (20 if source.startswith("topic:") else 5):
+        raise BlockError("The laser scanner sends nothing. Check its cable and power.")
+    return scan
+
+
+def lidar_at(angle):
+    a0 = num(angle)
+    x = min((d for a, d in _laser().items() if abs(_side_of(a - a0)) <= 4), default=None)
+    show_live(f"laser at {a0:g}°", x, "cm")
+    return x
+
+
+def lidar_nearest(what):
+    a, d = min(_laser().items(), key=lambda p: p[1], default=(None, None))
+    x = round(d, 1) if d is not None and what == "distance" else None if a is None else round(_side_of(a))
+    show_live(f"{what} of the nearest thing", x, "cm" if what == "distance" else "°")
+    return x
+
+
+def _groups(points):
+    """Neighbouring readings at about the same distance are one thing. points: [(degrees, cm)] -> [[(degrees, cm)]]"""
+    out = []
+    for a, d in sorted(points):
+        if out and a - out[-1][-1][0] <= 2.5 * STEP and abs(d - out[-1][-1][1]) < max(20, 0.15 * d):
+            out[-1].append((a, d))
+        else:
+            out.append([(a, d)])
+    if len(out) > 1 and out[0][0][0] + 360 - out[-1][-1][0] <= 2.5 * STEP and abs(out[0][0][1] - out[-1][-1][1]) < max(20, 0.15 * out[0][0][1]):
+        out[0] = [(a - 360, d) for a, d in out.pop()] + out[0]   # it lies across the zero line
+    return out
+
+
+def lidar_things(cm):
+    cm = num(cm)
+    x = len(_groups([(i * STEP, d) for i, d in enumerate(_coarse(_laser())) if d is not None and d <= cm]))
+    show_live(f"things within {cm:g} cm", x, "")
+    return x
+
+
+def lidar_zone(a, b, cm):
+    lo, hi, cm = *sorted((num(a), num(b))), num(cm)
+    inside = [d for x, d in _laser().items() if d < cm and any(lo <= x + turn <= hi for turn in (-360, 0, 360))]
+    seen = len(inside) >= 2                                      # one reading alone is often dust or noise
+    show_live(f"laser {lo:g}° to {hi:g}°", "something" if seen else "nothing", "")
+    return seen
+
+
+def learn_room():
+    """The nearest thing in every direction, over two seconds."""
+    if SIM:
+        world.visitor()                                          # so that somebody comes by later
+    known, scans, until = [None] * (360 // STEP), 0, time.monotonic() + (0.5 if SIM else 2)
+    while time.monotonic() < until:
+        now = _coarse(_laser())
+        scans += any(d is not None for d in now)
+        known = [min((x for x in p if x is not None), default=None) for p in zip(known, now)]
+        wait(0.1)
+    if not scans:
+        raise BlockError("The laser scanner sees nothing at all. Does it turn?")
+    _room.update(known=known, last=None, at=0.0, hits=0)
+
+
+def _new_in_room():
+    """(cm, degrees) of something that was not there when the room was learned, or None."""
+    with _room_lock:
+        if _room["known"] is None:
+            learn_room()
+        now, t = _coarse(_laser()), time.monotonic()
+        if t - _room["at"] < 0.1:                                # asked by several blocks: one look is enough
+            return _room["last"]
+        known, n = _room["known"], len(now)
+        fresh = []
+        for i, d in enumerate(now):
+            was = [known[(i + k) % n] for k in (-1, 0, 1)]       # edges move by a step from turn to turn
+            if d is not None and d < 800 and all(w is None or d < w - max(12, 0.05 * w) for w in was):
+                fresh.append((i * STEP, d))
+        things = [g for g in _groups(fresh) if len(g) >= 2 or g[0][1] > 250]      # far away even a person is only one step wide
+        best = min(things, key=lambda g: min(d for _a, d in g), default=None)
+        _room["hits"] = _room["hits"] + 1 if best else 0
+        found = (min(d for _a, d in best), _side_of(sum(a for a, _d in best) / len(best))) if best and _room["hits"] >= 2 else None
+        _room.update(last=found, at=t)
+        _view["new"] = [round(x) for x in found] if found else None
+        return found
+
+
+def room_changed():
+    new = _new_in_room() is not None
+    show_live("something new", "yes" if new else "no", "")
+    return new
+
+
+def new_thing(what):
+    found = _new_in_room()
+    x = None if found is None else round(found[0 if what == "distance" else 1], 1)
+    show_live(f"{what} of the new thing", x, "cm" if what == "distance" else "°")
+    return x
+
+
+# ---------- numbers over time ----------
+def passes(key, cm):
+    """How often something came closer than this. Counts by itself from the first call, also while the program does something else."""
+    with _detect_lock:
+        if key not in _memory:
+            _memory[key] = {"n": 0, "cm": num(cm)}
+            threading.Thread(target=_count_passes, args=(_memory[key],), daemon=True).start()
+        c = _memory[key]
+        c["cm"] = num(cm)
+    show_live(f"passed closer than {c['cm']:g} cm", c["n"], "")
+    return c["n"]
+
+
+def _front_silent():
+    """Did the front sensor fail to answer just now? Then its None says nothing about what is there."""
+    if SIM:
+        return False
+    source = front_source() or ""
+    if source.startswith("ultra:"):
+        return _ultra_missed.get(source, 0) > 0
+    return bool(source) and time.monotonic() - _answered(source) > _patience(source)
+
+
+def _count_passes(c):
+    near, gone, seen = None, None, time.monotonic()              # gone: since when there is nothing at all, seen: the look before
+    while not stopping.is_set():
+        try:
+            d = front_distance()
+            if d is None and near is not False and _front_silent():
+                t = time.monotonic()                             # the clock stands still meanwhile
+                gone, seen = gone and gone + t - seen, t
+                stopping.wait(0.02)
+                continue
+        except StopProgram:
+            return
+        except BlockError as e:
+            return report_error(e, str(e))
+        if d is None and near:                                   # one lost echo is nobody leaving
+            gone = gone or time.monotonic()
+            now = time.monotonic() - gone < 0.25
+        else:
+            gone, now = None, d is not None and d < c["cm"] * (1.15 if near else 1)      # a little farther to count as gone
+        if now and near is False:
+            c["n"] += 1
+        near, seen = now, time.monotonic()
+        stopping.wait(0.02)
+
+
+def _slope(key, x, seconds=2.0):
+    """(per second, how sure: many times the jitter, mean, seconds) of the last readings, or None while there are too few."""
+    q, now = _memory.setdefault(key, collections.deque(maxlen=400)), time.monotonic()
+    if x is not None:
+        q.append((now, num(x)))
+    while len(q) > 5 and now - q[0][0] > seconds:                # at least five, also in a slow loop
+        q.popleft()
+    span = q[-1][0] - q[0][0] if q else 0
+    if len(q) < 4 or span < seconds * 0.3 or now - q[-1][0] > max(seconds, 2 * span / (len(q) - 1)):
+        return None
+    n, mt, mx = len(q), sum(t for t, _x in q) / len(q), sum(x for _t, x in q) / len(q)
+    tt = sum((t - mt) ** 2 for t, _x in q)
+    k = sum((t - mt) * (x - mx) for t, x in q) / tt
+    rest = sum((x - mx - k * (t - mt)) ** 2 for t, x in q) / (n - 2)
+    return k, abs(k) / math.sqrt(rest / tt) if rest > 1e-12 else math.inf, mx, span
+
+
+def trend(key, x, what):
+    s = _slope(key, x, 3.0)
+    way = "steady"
+    if s and s[1] > 4 and abs(s[0]) * max(3, s[3]) > 0.005 * abs(s[2]) and abs(s[0]) > 1e-6:
+        way = "rising" if s[0] > 0 else "falling"
+    return bool(s) and way == what
+
+
+def rate(key, x):
+    s = _slope(key, x)
+    return None if s is None else round(s[0], 3)
+
+
+def extreme(key, which, x):
+    old = _memory.get(key)
+    if x is not None:
+        old = _memory[key] = num(x) if old is None else (max if which == "highest" else min)(old, num(x))
+    return old
+
+
+def height_since_start():
+    p = sense("pressure")
+    if p is None or p <= 0:
+        return None
+    p0 = _memory.setdefault("pressure at the start", p)
+    x = round(44330 * (1 - (p / p0) ** 0.190295), 1)
+    show_live("height since the start", x, "m")
+    return x
+
+
 def stop_program():
     end("block")
     raise StopProgram
@@ -3017,25 +4758,33 @@ def sniff_serial(path, seconds=4.5):
     except (OSError, BlockError):
         return {"kind": "busy"}
     try:
-        for baud in (115200, 460800):                            # laser scanners answer to "who are you?"
-            a = termios.tcgetattr(fd)
-            a[4] = a[5] = getattr(termios, f"B{baud}")
-            termios.tcsetattr(fd, termios.TCSANOW, a)
-            termios.tcflush(fd, termios.TCIOFLUSH)
+        for baud in (115200, 460800):                            # an RPLIDAR answers to "who are you?". An Arduino is still starting now and does not notice
+            set_baud(fd, baud)
+            _flush(fd)
             os.write(fd, b"\xA5\x50")
             time.sleep(0.12)
-            if select.select([fd], [], [], 0.1)[0] and b"\xA5\x5A\x14" in os.read(fd, 256):
-                return {"kind": "lidar", "baud": baud}
+            if b"\xA5\x5A\x14" in (_hear(fd, 0.1) or b""):
+                return {"kind": "lidar", "model": "rplidar", "baud": baud}
+        quiet = True
+        for baud, pause in ((230400, 0.5), (256000, 0.5), (128000, 0.4)):        # those that talk by themselves
+            try:
+                buf = _listen(fd, baud, pause)
+            except BlockError:                                   # this adapter is too slow for it
+                continue
+            known, quiet = _known_by_its_words(buf, baud), quiet and not buf
+            if known:
+                return _which(fd, known)
         good = None
         for baud in (115200, 9600):
-            a = termios.tcgetattr(fd)
-            a[4] = a[5] = getattr(termios, f"B{baud}")
-            termios.tcsetattr(fd, termios.TCSANOW, a)
-            termios.tcflush(fd, termios.TCIFLUSH)
+            set_baud(fd, baud)
+            _flush(fd)
             buf, end = b"", time.monotonic() + seconds
             while time.monotonic() < end:
-                if select.select([fd], [], [], 0.1)[0]:
-                    buf += os.read(fd, 4096)
+                buf += _hear(fd, 0.1) or b""
+                known = _known_by_its_words(buf, baud) if len(buf) < 6000 else None
+                if known:
+                    return _which(fd, known)
+            quiet = quiet and not buf
             if buf and sum(32 <= c < 127 or c in (9, 10, 13) for c in buf) / len(buf) >= 0.8:
                 good = good or baud
             names, gps = {}, False
@@ -3048,6 +4797,18 @@ def sniff_serial(path, seconds=4.5):
                 return {"kind": "gps", "baud": baud}
             if names:
                 return {"kind": "values", "baud": baud, "names": sorted(names)[:40]}
+        for baud in (128000, 230400, 115200) if quiet else ():   # a YDLIDAR X4 or G2 waits until it is asked. Never disturb a device that talks
+            try:
+                set_baud(fd, baud)
+            except BlockError:
+                continue
+            model = _yd_model(fd)
+            if model is not None:
+                return {"kind": "lidar", "model": _yd_kind(model), "baud": baud}
+        for baud in (115200, 9600) if quiet else ():             # an Arduino that waits for commands: end the line, so that the question is not stuck to the next one
+            set_baud(fd, baud)
+            os.write(fd, b"\n")
+            time.sleep(0.02)
         return {"kind": "serial", "baud": good or 115200, "names": []}
     except OSError:
         return {"kind": "busy"}
@@ -3080,6 +4841,8 @@ def inventory(hint=None, with_topics=False):
             inv["i2c"].append({**d, "hex": f"0x{d['addr']:02x}"})
             for q in DRIVERS[d["kind"]].quantities:
                 add(q, sid, name)
+            if d["kind"] == "vl6180x":                           # it sees only 10 cm: never the first choice for looking ahead
+                inv["sources"]["distance"].append(inv["sources"]["distance"].pop())
             base = f"i2c:{d['bus']}:0x{d['addr']:02x}"
             if d["kind"] == "pca9685":
                 inv["servos"] += [{"id": f"{base}:{c}", "label": f"servo board channel {c}"} for c in range(16)]
@@ -3109,7 +4872,14 @@ def inventory(hint=None, with_topics=False):
             info.update({"kind": "microros", "names": []} if port.get("skip") else sniff_serial(port["path"]))
             inv["serial"].append(info)
             if info["kind"] == "lidar":
-                inv["lidars"].append({"id": f"rplidar:{info['baud']}:{port['path']}", "label": "laser scanner (USB)"})
+                model = info.get("model", "rplidar")
+                inv["lidars"].append({"id": f"{model}:{info['baud']}:{port['path']}", "label": SCANNERS[model][0] if model in SCANNERS else "laser scanner (USB)"})
+            if info["kind"] == "radar":
+                name, _parse, places = RADARS[info["model"]]
+                for q in ("people", *(() if info["model"] == "sen0395" else ("person_dist",)), *(("person_dir", "person_speed") if places else ())):
+                    add(q, f"radar:{info['model']}:{info['baud']}:{port['path']}", name)
+            if info["kind"] == "tof":
+                add("distance", f"serial:{port['path']}#distance", "TF-Luna/TFmini distance sensor")
             if info["kind"] == "gps":
                 for q in ("latitude", "longitude", "gps_speed", "satellites", "altitude"):
                     add(q, f"serial:{port['path']}#{q}", "GPS receiver")
@@ -3206,10 +4976,23 @@ def _commands():
         end("closed")
 
 
+def _picture():
+    """What the laser scanner and the radar see, for the app."""
+    out = dict(_view)
+    if "laser" in out:
+        out["laser"] = [round(d) if d is not None and d < 5000 else 0 for d in _coarse(out["laser"])]
+    return out
+
+
 def _telemetry():
-    last = None
+    last, drawn, at_ = None, None, 0.0
     while not stopping.is_set():
         stopping.wait(0.12)
+        if _view and time.monotonic() - at_ > 0.22:
+            now = _picture()
+            if now != drawn:
+                drawn, at_ = now, time.monotonic()
+                emit("scan", **now)
         now = sorted(set(_active.values()))
         if now != last:
             last = now

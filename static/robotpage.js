@@ -13,7 +13,7 @@ const lockAttr = (off = robotLocked()) => (off ? 'disabled title="Stop the progr
 /* =====================================================================
    What the robot has
    ===================================================================== */
-const Q_ICONS = { distance: "ruler", temperature: "thermo", light: "bulb", battery: "power", voltage: "power", latitude: "pin", heading: "radar" };
+const Q_ICONS = { distance: "ruler", temperature: "thermo", light: "bulb", battery: "power", voltage: "power", latitude: "pin", heading: "compass", magnet: "magnet", people: "person", person_dist: "person", person_dir: "person", person_speed: "person", hottest: "thermo", co2: "cloud", tvoc: "cloud", dust: "cloud", gforce: "move" };
 const qName = (q) => (q === "color" ? "colour" : qInfo(q)[0]);
 /** One entry per device: {icon, name, small, uses: [[label, block, fields]] (what + offers), reads (see sensorsCode()), wire (it hangs on the I2C pins), part (its place in the named pins), setup (the key of a small board)} */
 function robotThings(inv = BK.inv) {
@@ -26,7 +26,7 @@ function robotThings(inv = BK.inv) {
   for (const q of [...QUANTITIES.map((x) => x[1]).filter((x) => !BOARD_Q.includes(x)), "color"]) for (const s of have[q] || []) {
     if (String(s.id).startsWith("lidar:")) continue; const k = String(s.id).split("#")[0] + "|" + s.label, wire = k.startsWith("i2c:");
     if (!by.has(k)) { by.set(k, { icon: Q_ICONS[q] || "activity", names: [], small: s.label, wire, uses: [], reads: [] }); out.push(by.get(k)); }
-    const t = by.get(k); t.names.push(qName(q)); t.uses.push(use(q, s)); t.reads.push(read(q, s)); if (s.id === ahead) t.small += ", looks ahead";
+    const t = by.get(k); if (!AXIS_Q.includes(q)) t.names.push(qName(q)); t.uses.push(use(q, s)); t.reads.push(read(q, s)); if (s.id === ahead) t.small += ", looks ahead";
   }
   for (const t of out) t.name = cap(t.names.join(", "));
   const more = (list, fn) => (list || []).forEach((x) => out.push({ uses: [], reads: [], ...fn(x) })), many = (list, x, words) => (list.length > 1 ? `${x.label}, ${words}` : words);
@@ -39,7 +39,7 @@ function robotThings(inv = BK.inv) {
   more(inv.displays, (x) => ({ icon: "screen", name: "Display", small: x.label, wire: true, uses: [["write", "display"]] }));
   if (inv.servos?.length) more([inv.servos], (l) => ({ icon: "cpu", name: "Servo board", wire: true, small: `${l.length} servos`, uses: [["move a servo", "servo", { P: l[0].id }]] }));
   const boards = inv.boards || [], pathOf = (b) => S.hw?.devices?.find((d) => d.key === b.key)?.path;
-  for (const s of (inv.serial || []).filter((x) => !["lidar", "gps", "microros"].includes(x.kind))) {
+  for (const s of (inv.serial || []).filter((x) => !["lidar", "gps", "microros", "radar", "tof"].includes(x.kind))) {
     const known = Object.values(have).flat().map((x) => String(x.id)), names = (s.names || []).filter((n) => !known.includes(`serial:${s.path}#${n}`));      // the others are rows of their own
     if (s.kind === "values" ? !names.length : boards.some((b) => pathOf(b) === s.path)) continue;
     more([s], () => ({ icon: "usb", name: s.label, small: s.kind === "values" ? names.join(", ") : s.kind === "busy" ? "Used by another program right now." : "Quiet. Let it print lines like temp:21.5 and they become blocks.",

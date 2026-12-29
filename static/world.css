@@ -24,3 +24,9 @@
 .ms-hint { margin: 0 0 9px; padding: 8px 10px; border-radius: 8px; background: var(--surface2); color: var(--text2); line-height: 1.5; } .ms-hint .chip-b { display: block; margin-top: 7px; text-align: left; color: var(--text); }
 .ms-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; } .ms-acts .btn { padding: 0 9px; } .ms-acts .grow { width: 0; } .ms-acts [data-m="leave"], .ms-acts [data-m="tools"] { color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) { .ms-card.won .ms-stars i.on { animation: ms-pop .5s cubic-bezier(.3, 1.8, .5, 1) backwards; } .ms-card.won .ms-stars i.on + i.on { animation-delay: .18s; } @keyframes ms-pop { from { transform: scale(0) rotate(-60deg); } } }
+/* what the laser scanner or the radar sees */
+.bk-scan { margin: 0 0 14px; } .bk-scan svg { display: block; width: 100%; max-width: 300px; margin: 0 auto; } .bk-scan.old { opacity: .55; } .bk-scan figcaption { text-align: center; font-size: 13px; color: var(--text2); margin-top: 6px; }
+.bk-scan .ring { fill: none; stroke: var(--line2); stroke-width: .6; } .bk-scan .free { fill: var(--accent); opacity: .16; } .bk-scan .dot { fill: var(--accent); } .bk-scan .me { fill: var(--text); }
+.bk-scan .new { fill: none; stroke: var(--warn); stroke-width: 2; } .bk-scan .who { fill: var(--good); } .bk-scan .arc { fill: none; stroke: var(--good); stroke-width: 4; stroke-linecap: round; }
+.bk-scan text { fill: var(--text); font-size: 8.5px; font-weight: 600; text-anchor: middle; } .bk-scan .far { fill: var(--muted); text-anchor: start; font-weight: 500; }
+.bk-btns .btn.held { background: var(--fill); color: #fff; }

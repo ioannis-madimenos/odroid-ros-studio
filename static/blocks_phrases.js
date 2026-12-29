@@ -30,6 +30,11 @@ const PHRASES = (() => {
       [/\bfwd\b/gi, "forward"], [/\b(?:bwd|bkwd)\b/gi, "backward"], [/\bdegs\b/gi, "degrees"], [/\bcolou?red\b/gi, ""],
       [re(`\\b(${COLOR}) one\\b`), "$1 thing"], [/\b(?:a couple of|a pair of)\b/gi, "2"], [/\bevery (?=(?:second|minute|hour|meter|metre)\b)/gi, "every 1 "],
       [/\bhalf an? /gi, "0.5 "], [/\b(?:an?|one) (?=(?:second|sec|minute|min|hour|meter|metre|centimeter|centimetre|degree)s?\b)/gi, "1 "],
+      [/\b(?:when|whenever) (?:somebody|someone|a person|anybody|anyone|people) (?:comes?(?: in| into the room| here)?|enters?(?: the room)?|arrives?|appears?|is (?:here|in the room))\b/gi, "when somebody comes"],
+      [/\b(?:when|whenever) (?:(?:somebody|someone|a person|everybody|everyone|people) (?:leaves?(?: the room)?|goes? (?:away|out)|is gone)|nobody is (?:here|in the room))\b/gi, "when somebody leaves"],
+      [/\bwhen (?:i|you|someone|somebody) (shake|tap|drop|move)s? (?:it|the (?:sensor|robot|box))\b/gi, (m, w) => `when it gets ${{ shake: "shaken", tap: "tapped", drop: "dropped", move: "moved" }[w.toLowerCase()]}`],
+      [/\bwhen (?:it|the (?:sensor|robot|box)) (?:falls(?: down)?|is falling|gets? (?:thrown|dropped)|is (?:thrown|dropped))\b/gi, "when it gets dropped"], [/\bwhen (?:it|the (?:sensor|robot|box)) (?:is|gets) (?:turned|flipped) (?:over|upside down)\b/gi, "when it gets turned over"],
+      [/\bwhen (?:the |a |my )?magnet (?:is (?:near|close)|comes (?:close|here|closer))\b/gi, "when a magnet comes near"], [/\bwhen (?:the |a |my )?magnet (?:is (?:gone|away)|leaves)\b/gi, "when a magnet goes away"],
       [/\ba random number\b/gi, "random number"], [/\b(?:pick |choose )?random number between (\S+) and (\S+)/gi, "random number from $1 to $2"]],
     /* after the number words became numbers */
     units: [
@@ -46,13 +51,16 @@ const PHRASES = (() => {
 
     /* conditions: may stand anywhere between "if" and "then" */
     conditions: [
+      [/\b(?:somebody|someone|anybody|anyone|a person) is (?:here|in the room)\b/gi, "somebody is here"], [/\b(?:nobody|no one) is (?:here|in the room)\b/gi, "not somebody is here"],
+      [/\b(?:the|there is a|my) magnet is (?:near|close)\b/gi, "a magnet is near"],
+      [/\b(?:it|the (?:sensor|box)) is (upside down|level|falling)\b/gi, "the sensor is $1"], [/\bsomething (?:is new|new appears|has changed) in the room\b|\bthe room (?:has )?changed\b/gi, "something new is in the room"],
       [re(`\\b${ME} (?:do|does|can) not (?:see|spot|notice|detect)\\b`), "not i see"], [re(`\\b(?:${ME}|(?:the )?camera) (?:can )?(?:sees?|spots?|notices?|detects?)\\b`), "i see"],
       [/\bi see (?:some |any |a )?(?:movement|motion|something mov(?:e|ing)|someone mov(?:e|ing))\b|\b(?:something|someone|somebody|anything) (?:is moving|moves)\b|\bthere is (?:some |any )?(?:movement|motion)\b/gi, "something moves"],
       [re(`\\bi see (?:something |anything |some |any |an? |the )?(?:big |small |little )?(${COLOR})(?: (?:${BALL}))?\\b`), "i see $1"],
       [/\bnot i see (?:an? |any |the )?(?:face|faces|person|people|human|someone|somebody|anyone|anybody)\b/gi, "number of faces equals 0"], [/\bi see (?:an? |any |the )?(?:face|faces|person|people|human|someone|somebody|anyone|anybody)\b/gi, "number of faces is greater than 0"],
 
       [re(`\\b(?:not i see ${THING}|i see ${NOTHING}|${NOTHING} (?:is|gets|comes) ${TOO}${NEAR}|there is ${NOTHING}(?: ${NEAR})?|there is not ${THING}(?: ${NEAR})?|${THING} is not ${TOO}${NEAR})${SIDE}(?=$|,| and | or )`), (m, s) => `${near(s)} is at least 30`, FREE],
-      [/\b(distance(?: on the (?:left|right|back))?) is (?=\d)/gi, "$1 is at most ", "I used “at most”, because a measured distance is never exactly that number."],
+      [/\b(distance(?: on the (?:left|right|back)| of (?:the (?:nearest|new) thing|a person|person \d+)| at -?\d+(?:\.\d+)? degrees)?) is (?=\d)/gi, "$1 is at most ", "I used “at most”, because a measured distance is never exactly that number."],
       [/\b(?:the |your |my )?(?:way|path|road) is (?:clear|free|open)\b/gi, "distance is at least 30", FREE],
       [re(`\\b(?:${THING}|${ME}) (?:is|are|am|gets?|comes?) (?:closer|nearer|less) than ${N}(?: cm)?(?: away)?(?: (?:to|from) (?:${THING}|${ME}))?${SIDE}(?=$|,| and | or )`), (m, n, s) => `${near(s)} is less than ${n}`],
       [re(`\\b${THING} is (?:within|only|about|at)? ?${N}(?: cm)?(?: away)?(?: from ${ME})?${SIDE}(?=$|,| and | or )`), (m, n, s) => `${near(s)} is at most ${n}`],
@@ -121,7 +129,7 @@ const PHRASES = (() => {
     /* words that say nothing about which block is meant */
     small: "the a an to in is it of and then me my you your for with at on be do not i that this some please robot when if there from by nothing".split(" "),
     /* correct words that are not in any block: never "repaired" into something else */
-    known: ("about after again ahead anything around away because before between block bottle bring bump card careful carefully chair clean clap close closer come couple crash cube dark detect does done down draw each else empty explore face find finish first flash floor friend front further "
+    known: ("zoom about after again ahead anything around away because before between block bottle bring bump card careful carefully chair clean clap close closer come couple crash cube dark detect does done down draw each else empty explore face find finish first flash floor friend front further "
       + "game gently gets give goes good great hand have heat hello here high hold home horn hour hours house into jump keep kick kitchen know last later left lift like line little long look lunch make many more most much near nearby nearer never next nice noise nothing object once only open other otherwise "
       + "over person picture place play player press pull push quick quickly really right ring road room round sandwich search shine sing slow slower slowly smoke some somebody someone something song soon sound start stay step still straight than that them then there these they thing this those throw today together tomorrow "
       + "touch toward towards triangle twice under unless very walk wall walls wander want water welcome well were what where which will with without word work write your dance circle square patrol sees full half little bright cold rain rains kitchen table door please thanks hour minute minutes meter meters metres metre inch inches feet").split(" "),

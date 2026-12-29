@@ -215,6 +215,7 @@ function paintMap() {
     const q = handleOf(p), on = v.drag?.what === "turn" || v.hover?.what === "turn"; g.strokeStyle = "rgba(255,255,255,.4)"; g.lineWidth = 1.3 * px; g.beginPath(); g.moveTo(p.x + Math.cos(p.th) * ROBOT_R, p.y - Math.sin(p.th) * ROBOT_R); g.lineTo(q.x, q.y); g.stroke();
     g.fillStyle = on ? "#22d3ee" : "#f4f7ff"; g.strokeStyle = "rgba(10,14,22,.7)"; g.beginPath(); g.arc(q.x, q.y, Math.max(4, 5.5 * px), 0, 7); g.fill(); g.stroke();
   }
+  if (!idle && BK.scan?.who) { const [x, y] = BK.scan.who; softShadow(g, k); g.fillStyle = "#56cf95"; g.beginPath(); g.ellipse(x, y, 14, 8.5, 0, 0, 7); g.fill(); softShadow(g, k, false); g.fillStyle = "#f3d3b5"; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); }      // the visitor, from above
   paintRobot(g, p, { k, bumped: bump < 1, lamp });
   g.textBaseline = "middle"; roomFont(g, 11, px);
   if (!idle && typeof p.d === "number") { const s = Math.sin(p.th), d = ROBOT_R + 24 * px, x = p.x + Math.cos(p.th) * d + s * 15 * px, y = p.y - s * d + Math.cos(p.th) * 15 * px; g.textAlign = "center"; haloText(g, `${Math.round(p.d)} cm`, Math.max(24 * px, Math.min(W.w - 24 * px, x)), Math.max(10 * px, Math.min(W.h - 10 * px, y)), px, v.brake ? "#ff9b9b" : "#a5eefb"); }

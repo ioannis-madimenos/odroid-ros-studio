@@ -343,16 +343,20 @@ DEVICE_TYPES = {
 
 # I2C address -> likely chips (first one has a node template)
 I2C_KNOWN = {
-    0x68: (["MPU6050 / MPU9250 IMU", "DS3231 clock"], "mpu6050"), 0x69: (["MPU6050 / MPU9250 IMU (AD0 high)"], "mpu6050"),
+    0x68: (["MPU6050 / MPU9250 IMU", "DS3231 clock", "ICM20948 / BMI160 IMU"], "mpu6050"), 0x69: (["MPU6050 / MPU9250 IMU (AD0 high)"], "mpu6050"),
     0x76: (["BMP280 / BME280 pressure & temperature"], "bmx280"), 0x77: (["BMP280 / BME280 (SDO high)", "BMP180"], "bmx280"),
     0x3C: (["SSD1306 OLED display"], None), 0x3D: (["SSD1306 OLED display"], None),
-    0x29: (["VL53L0X / VL53L1X distance", "TCS34725 colour"], None), 0x40: (["PCA9685 servo driver", "INA219 current", "HTU21D / Si7021"], None),
-    0x48: (["ADS1115 ADC", "PCF8591"], None), 0x49: (["ADS1115 ADC"], None), 0x1E: (["HMC5883L compass"], None),
-    0x0D: (["QMC5883L compass"], None), 0x53: (["ADXL345 accelerometer"], None), 0x5A: (["MLX90614 IR thermometer"], None),
+    0x29: (["VL53L0X / VL53L1X / VL6180X distance", "TCS34725 colour"], None), 0x40: (["PCA9685 servo driver", "INA219 current", "HTU21D / Si7021"], None),
+    0x48: (["ADS1115 ADC", "PCF8591"], None), 0x49: (["ADS1115 ADC"], None), 0x1E: (["HMC5883L / LIS3MDL compass"], None),
+    0x0D: (["QMC5883L compass"], None), 0x53: (["ADXL345 accelerometer", "ENS160 air"], None), 0x5A: (["MLX90614 IR thermometer", "CCS811 air"], None),
     0x23: (["BH1750 light"], None), 0x28: (["BNO055 IMU"], None), 0x4A: (["BNO08x IMU", "ADS1115"], None),
     0x44: (["SHT3x temperature & humidity"], None), 0x38: (["AHT10/AHT20 temperature & humidity"], None),
     0x70: (["TCA9548A I2C multiplexer"], None), 0x60: (["MCP4725 DAC", "Si5351 clock"], None),
     0x20: (["PCF8574 / MCP23017 I/O expander"], None), 0x27: (["PCF8574 LCD backpack"], None), 0x57: (["EEPROM (on DS3231 module)"], None),
+    0x10: (["TF-Luna / TFmini distance", "BMM150 compass"], None), 0x12: (["PMSA003I dust"], None), 0x13: (["BMM150 compass"], None),
+    0x18: (["LIS3DH accelerometer"], None), 0x19: (["LIS3DH accelerometer"], None), 0x1C: (["MMA8451 accelerometer", "LIS3MDL compass"], None),
+    0x1D: (["MMA8451 / ADXL345 accelerometer"], None), 0x2C: (["QMC5883P compass"], None), 0x30: (["MMC5603 compass"], None), 0x52: (["ENS160 air"], None),
+    0x58: (["SGP30 air"], None), 0x5B: (["CCS811 air"], None), 0x62: (["SCD40 / SCD41 CO2"], None), 0x6A: (["LSM6DS IMU"], None), 0x6B: (["LSM6DS IMU"], None),
 }
 
 

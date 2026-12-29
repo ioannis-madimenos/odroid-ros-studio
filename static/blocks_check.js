@@ -7,7 +7,7 @@
    pinRolesOf(program)                       -> [{pin, role, block: id, field, what}]
    Texts may contain names typed by the user: escape them before they go into HTML. */
 const { check, applyFix, pinRolesOf } = (() => {
-  const D = typeof module !== "undefined" ? require("./blocks_defs.js") : { DEF, QUANTITIES, segments, programNeeds, runningStacks, wantsBrake, isOff, inner, field, optLabel };
+  const D = typeof module !== "undefined" ? require("./blocks_defs.js") : { DEF, QUANTITIES, segments, programNeeds, runningStacks, wantsBrake, isOff, inner, field, optLabel, notAhead };
   const HEADER_PINS = [7, 11, 12, 13, 15, 16, 18, 19, 21, 22, 23, 24, 26, 29, 31, 32, 33, 35, 36];      // when the board has not told us its pins
   const num = (n) => ({ shadow: { type: "num", fields: { NUM: n } } });
   const kids = (b) => Object.values(b.inputs || {}).flatMap((i) => [i?.block, i?.shadow]).filter(Boolean);
@@ -68,7 +68,8 @@ const { check, applyFix, pinRolesOf } = (() => {
   const limitsOf = (type) => (type === "servo" || type === "servo_slow" ? { args: ["N"], lo: 0, hi: 180 } : PERCENT[type] ? { args: PERCENT[type], lo: type === "steer" ? -100 : 0, hi: 100 } : null);
   const quantity = (q) => (D.QUANTITIES.find((x) => x[1] === q) || [q])[0];
   /** A number that is measured, so it hardly ever hits a value exactly. Things that count or that you set yourself don't belong here. */
-  const measured = (b) => !!b && (["ultra", "lidar", "analog", "cam_light", "freest", "timer"].includes(b.type) || (b.type === "cam_pos" && D.field(b, "W") === "position") || (b.type === "sense" && D.field(b, "Q") !== "satellites") || (b.type === "smooth" && measured(D.inner(b, "X"))));
+  const COUNTS = new Set(["satellites", "people"]);
+  const measured = (b) => !!b && (["ultra", "lidar", "analog", "cam_light", "freest", "timer"].includes(b.type) || (b.type === "cam_pos" && D.field(b, "W") === "position") || (b.type === "sense" && !COUNTS.has(D.field(b, "Q"))) || (b.type === "smooth" && measured(D.inner(b, "X"))));
   const isDistance = (b) => ["ultra", "lidar"].includes(b.type) || (b.type === "sense" && D.field(b, "Q") === "distance") || (b.type === "smooth" && isDistance(D.inner(b, "X")));
 
   function check(program, { inv = null, mode = "practice", world = null, brake = 0 } = {}) {
@@ -99,7 +100,7 @@ const { check, applyFix, pinRolesOf } = (() => {
 
     // 2 neverends: the program ends, the robot drives on
     const sees = mode !== "robot" || !inv || !!(inv.sources?.distance?.length || inv.lidars?.length || inv.robot?.ultra), brakes = Number(brake) > 0 && sees && D.wantsBrake(program);
-    const watched = has("stop", "stop_all", "wait_until", "ultra") || needs.has("q:distance") || needs.has("lidar");
+    const ahead = D.programNeeds({ blocks: { blocks: running } }, D.notAhead).needs, watched = has("stop", "stop_all", "wait_until", "ultra") || ["q:distance", "lidar"].some((x) => ahead.has(x));
     for (const t of starts) {
       const b = steps(body(t)).pop(), d = b && D.DEF[b.type]; if (!d?.keeps || !moves(b) || watched || cut.has(t)) continue;
       const ahead = b.type === "drive" ? D.field(b, "W").startsWith("forward") : lit(b, "F") === null || lit(b, "F") > 0; if (brakes && ahead) continue;      // the brake only helps forward
@@ -118,7 +119,7 @@ const { check, applyFix, pinRolesOf } = (() => {
     for (const { b } of live) {
       if (!["sense_is", "compare"].includes(b.type) || D.field(b, "OP") !== "=") continue;
       let near, flip = false;
-      if (b.type === "sense_is") { if (lit(b, "N") === null || D.field(b, "Q") === "satellites") continue; near = D.field(b, "Q") === "distance"; }
+      if (b.type === "sense_is") { if (lit(b, "N") === null || COUNTS.has(D.field(b, "Q"))) continue; near = D.field(b, "Q") === "distance"; }
       else { const l = D.inner(b, "A"), r = D.inner(b, "B"), m = measured(l) && lit(b, "B") !== null ? l : measured(r) && lit(b, "A") !== null ? r : null; if (!m) continue; near = isDistance(m); flip = m === r; }
       const op = near !== flip ? "<=" : ">=";
       say("exact", "warn", b, "A measurement is almost never exactly this number, so this will hardly ever be true.", `Use “${D.optLabel(D.DEF[b.type].args.OP, op)}”`, [{ op: "set", block: id(b), field: "OP", value: op }]);

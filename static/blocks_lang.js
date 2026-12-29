@@ -13,7 +13,7 @@ const Lang = (() => {
     "<=": ["is at most", "<=", "is less than or equal to"], ">=": ["is at least", ">=", "is greater than or equal to"],
     backward: ["back", "backwards", "reverse"], forward: ["ahead", "forwards", "straight", "straight ahead"],
     "tilt_fb": ["tilt", "pitch"], tilt_lr: ["roll"], heading: ["compass", "heading", "direction"], cpu_temp: ["board temperature", "cpu temperature", "processor temperature"], cpu_load: ["board load", "cpu load", "processor load"], light: ["brightness"],
-    distance: ["the distance", "distance in front", "front distance"], temperature: ["the temperature", "temp"], humidity: ["the humidity"], shake: ["shake"],
+    distance: ["the distance", "distance in front", "front distance"], temperature: ["the temperature", "temp"], humidity: ["the humidity"], shake: ["shake"], gforce: ["g force"], magnet: ["magnetism", "magnetic field strength"], people: ["how many people"], co2: ["carbon dioxide"], tvoc: ["voc"],
     True: ["on", "yes", "true"], False: ["off", "no", "false"] };
   const COMPARE = [["is less than or equal to", "<="], ["is greater than or equal to", ">="], ["is not equal to", "!="], ["is at most", "<="], ["is at least", ">="],
     ...["is less than", "is below", "is under", "is smaller than", "is closer than", "is lower than"].map((w) => [w, "<"]),
@@ -83,6 +83,7 @@ const Lang = (() => {
       if (/^(yes|true)$/i.test(s)) return make("yesno", { V: "True" }, {});
       if (/^(no|false)$/i.test(s)) return make("yesno", { V: "False" }, {});
     }
+    const mine = kind !== "bool" && ctx.given?.size && known(unquote(s), { vars: ctx.given }); if (mine) return make("var_get", { V: mine }, {});      // the program's own names win over the names of sensors
     for (const c of compiled) if (c.d.out) { const r = fits(matchDef(c, s, m, ctx, depth)?.node); if (r) return r; }
     if (kind !== "num") for (const [w, op] of COMPARE) {
       const p = two(w); if (!p) continue;
@@ -103,18 +104,20 @@ const Lang = (() => {
   const tail = (s) => /\sthen\s/i.test(s) || [...s.matchAll(/(?:\sand\s+|[,;]\s*)([a-z]+)/gi)].some((x) => STARTS.has(x[1].toLowerCase()));   // the next step is not part of a name
   const notName = (n) => /^(?:if|when|whenever|while|until|else|otherwise|(?:wait|repeat)\s+(?:until|while))\s/i.test(n) || /^(?:pin|servo)\s+\d+$/i.test(n) || tail(n);
   const greedy = (s, out) => !/^"[^"]*"$/.test(s) && (/"|\s(?:[-+*/×÷<>=]|plus|minus|times|divided by|remainder of)(?:\s|$)/i.test(s) || tail(s) || (out && /\s(?:<=|>=|!=|==|is|equals|but between|changed by)(?:\s|$)/i.test(s)));   // a name must not swallow the sum behind it
+  const SAYS = new Set(["say", "speak", "notify", "display"]);
   function arg(d, name, raw, ctx, depth, got = {}) {
     const a = d.args[name], s = raw.trim(); if (!s) return null;
     if (["num", "any", "txt", "bool"].includes(a.k)) {
-      const n = expr(s, a.k === "num" ? "num" : a.k === "bool" ? "bool" : "any", ctx, depth + 1) || (a.k !== "bool" && a.k !== "num" && depth === 0 && !/["()<>=]/.test(s) && ctx.loose && !(d.id === "var_set" && (/^-\s*\w/.test(s) || s.split(/[*×÷]|\s[-+\/]\s/).some((p, i, l) => l.length > 1 && expr(p, "any", ctx, depth + 1)))) ? looseText(s) : null);
+      const got1 = expr(s, a.k === "num" ? "num" : a.k === "bool" ? "bool" : "any", ctx, depth + 1), said = got1 && depth === 0 && SAYS.has(d.id) && s[0] !== "(" && D.DEF[got1.type].cat === "detect" && D.DEF[got1.type].out === "bool";      // "say somebody is here" says these words, not "yes"
+      const n = said ? (ctx.loose ? looseText(s) : null) : got1 || (a.k !== "bool" && a.k !== "num" && depth === 0 && !/["()<>=]/.test(s) && ctx.loose && !(d.id === "var_set" && (/^-\s*\w/.test(s) || s.split(/[*×÷]|\s[-+\/]\s/).some((p, i, l) => l.length > 1 && expr(p, "any", ctx, depth + 1)))) ? looseText(s) : null);
       return n && { input: put(a, n) };
     }
     if (a.k === "opt") {
-      const l = s.toLowerCase().replace(/^the /, ""), o = a.opts.find((x) => x[0].toLowerCase() === l || String(x[1]).toLowerCase() === l || (SAME[x[1]] || []).includes(l));
+      const l = s.toLowerCase().replace(/^the /, ""), o = a.opts.find((x) => x[0].toLowerCase() === l || (String(x[1]).toLowerCase() === l && l !== "people") || (SAME[x[1]] || []).includes(l));
       return o ? { field: o[1] } : null;
     }
     if ((a.k === "smart" || (a.k === "name" && a.group !== "var")) && greedy(s, d.out)) return null;
-    if (a.k === "name" && a.group === "var" && (notName(s) || (!/^"/.test(s) && expr(s, "any", { ...ctx, vars: new Set() }, depth + 1)))) return null;
+    if (a.k === "name" && a.group === "var" && (notName(s) || (!/^"/.test(s) && !(ctx.given && known(s, { vars: ctx.given })) && expr(s, "any", { ...ctx, vars: new Set() }, depth + 1)))) return null;
     if (a.k === "name") { const n = unquote(s); if (!n || n.length > 40 || (a.group === "var" && !/^"/.test(s) && /["()+*/<>=]|^\d/.test(n))) return null; return { field: (a.group === "var" && known(n, ctx)) || n }; }
     if (a.k === "smart") {
       const n = unquote(s);
@@ -277,17 +280,17 @@ const Lang = (() => {
   /* ---------- would one sentence do something else than it says? ---------- */
   const IFS = new Set(["if", "ifelse"]), LOOPS = new Set(["forever", "while", "until", "for_time", "when_every"]);
   const wheels = (n) => { const l = []; for (; n; n = n.next?.block) if (WHEELS.has(n.type)) l.push(n.fields?.W || ""); return l; };      // where the steps drive to
-  const nearer = (n, ops = ["<", "<=", "="]) => { const c = n.inputs?.C?.block, a = c?.type === "compare" && ops.includes(c.fields.OP) && c.inputs?.A?.block; return !!a && ((a.type === "sense" && a.fields.Q === "distance") || (a.type === "lidar" && a.fields.D === "front")); };
+  const nearer = (n, ops = ["<", "<=", "="], typed = "") => { const c = n.inputs?.C?.block, a = c?.type === "compare" && ops.includes(c.fields.OP) && c.inputs?.A?.block; return !!a && ((a.type === "sense" && a.fields.Q === "distance") || (a.type === "lidar" && a.fields.D === "front") || (ABOUT.test(typed) && (["lidar_at", "lidar_near", "lidar_new_at", "person"].includes(a.type) || (a.type === "sense" && a.fields.Q === "person_dist")))); };
   /** "drive forward and if you see a wall stop" looks only once, a second "if" hides in the first, driving backward never brings the thing in front closer. loop: the steps are repeated. */
   function misread(n, loop, typed = "") {
     let going = null;
     for (let b = n; b; b = b.next?.block) {
       const then = b.type === "wait_until" ? !going && b.next?.block : ["if", "ifelse", "while", "when_true"].includes(b.type) && b.inputs?.DO?.block;
-      if (then && nearer(b) && /^forward/.test(wheels(then)[0]) && /\bdistance is \d/i.test(typed)) return true;      // "wait until the distance is 100 then drive forward" does not mean "at most"
-      if (going && ((IFS.has(b.type) && !loop) || (b.type === "wait_until" && /^backward/.test(going.fields?.W || "") && nearer(b)))) return true;
+      if (then && nearer(b, undefined, typed) && /^forward/.test(wheels(then)[0]) && ABOUT.test(typed)) return true;      // "wait until the distance is 100 then drive forward" does not mean "at most"
+      if (going && ((IFS.has(b.type) && !loop) || (b.type === "wait_until" && /^backward/.test(going.fields?.W || "") && nearer(b, undefined, typed)))) return true;
       for (const k of ["DO", "ELSE"]) {
         const first = b.inputs?.[k]?.block; if (!first) continue;
-        if (((b.type === "until" && nearer(b)) || (b.type === "while" && nearer(b, [">", ">="]))) && rolling(first) && /^backward/.test(wheels(first).pop())) return true;
+        if (((b.type === "until" && nearer(b, undefined, typed)) || (b.type === "while" && nearer(b, [">", ">="]))) && rolling(first) && /^backward/.test(wheels(first).pop())) return true;
         for (let x = first.next?.block; x; x = x.next?.block) if ((IFS.has(b.type) && IFS.has(x.type)) || (b.type === "for_time" && x.type === "for_time")) return true;
         if (misread(first, loop || LOOPS.has(b.type), typed)) return true;
       }
@@ -299,11 +302,12 @@ const Lang = (() => {
   /* ---------- was a sentence swallowed by a text or a name? ---------- */
   const CLUE = /\b(?:every|each|times|twice|until|random|when|whenever|between|if|unless|while|then)\b/i;
   const quoted = (t, typed) => typed.replace(/[“”„]/g, '"').includes(`"${t}"`);
+  const ABOUT = /\bdistance(?: on the \w+| of (?:the (?:nearest|new) thing|a person|person \S+)| at \S+(?: degrees|°)?)? is \d/i;
   function doubtful(n, typed, ctx) {
-    let bad = false; const about = /\bdistance(?: on the \w+)? is \d/i.test(typed);
+    let bad = has(n, new Set(["for_time"])) && /^(?!when the program starts )(?:when|whenever|if|while|repeat while)\s(?:(?!\bthen\b|\bdo\b|[,:]).)+? for \S+ (?:seconds?|minutes?|hours?)[\s,:]+\S/i.test(tidy(typed)); const about = ABOUT.test(typed);
     each(n, (b) => {
       const d = D.DEF[b.type];
-      if (about && b.type === "compare" && b.fields.OP === "=" && ["sense", "lidar"].includes(b.inputs?.A?.block?.type)) bad = true;      // "the distance is 20" is never exactly 20
+      if (about && b.type === "compare" && b.fields.OP === "=" && ["sense", "lidar", "lidar_at", "lidar_near", "lidar_new_at", "person"].includes(b.inputs?.A?.block?.type)) bad = true;      // "the distance is 20" is never exactly 20
       if (LOOSE.has(b)) { const t = b.fields.TEXT, m = t.match(/\b([a-z]{3,7}) \d+(?:\.\d+)? seconds$/i); if (CLUE.test(t) || (m && near(lc(m[1]), "every") === 1)) bad = true; }
       if (b.type === "var_set" && LOOSE.has(b.inputs?.X?.shadow || b)) { const m = b.inputs.X.shadow.fields.TEXT.match(/^(.+?) (?:plus|minus|divided by) /i); if (m && [b.fields.V, ...ctx.vars].some((v) => lc(v) === lc(m[1]))) bad = true; }      // "set score to score plus one"
       if (b.type === "call" && !quoted(b.fields.F, typed) && ![...ctx.funcs].some((f) => lc(f) === lc(b.fields.F)) && (/\s/.test(b.fields.F) || /^(?:nothing|it|that|this|something|so)$/i.test(b.fields.F))) bad = true;
@@ -462,6 +466,7 @@ const Lang = (() => {
     const { m, out } = parts(s), clear = out.filter((i) => /^(?:, | then |: | do )/.test(m.slice(i, i + 6))), at0 = [...clear, ...out.filter((i) => !clear.includes(i)).reverse()];
     for (const i of at0) {
       const b = s.slice(i).replace(/^[\s,:]*(?:(?:then|do)\s+(?!\S+$|nothing))?/i, "").replace(/^(?:then|do)\s+(?=\S)/i, (x) => (/^then/i.test(x) ? "" : x)).trim(), h = b && head(s.slice(0, i).replace(/[\s,:]+$/, ""), ctx); if (!h) continue;
+      if (["when", "if", "while"].includes(h.kind) && h.node?.type !== "when_start" && h.n?.type !== "when_start" && !clear.includes(i) && /^for\s/i.test(b)) return null;      // "when nobody is here for 10 minutes turn off the light": after ten minutes, not for ten minutes
       if (h.kind === "if") {
         const mm = mask(b), j = mm.search(/(?:^|[ ,])(?:else|otherwise|if not)\b/);
         if (j > 0) {
@@ -686,7 +691,8 @@ const Lang = (() => {
   /* ---------- search ---------- */
   const WORDS = { led: "pin_set pin_blink pin_dim", light: "pin_set pin_blink sense", lamp: "pin_set", motor: "drive motor_pins pin_dim", wheel: "drive steer", obstacle: "explore when_sensor sense", avoid: "explore", sonar: "ultra",
     ultrasonic: "ultra", hcsr04: "ultra", imu: "sense", gyro: "sense turn", tilt: "sense", gps: "sense", loop: "forever repeat", thermostat: "regulate", fan: "regulate pin_set", joystick: "pad_drive pad_axis", remote: "pad_drive scr_button",
-    music: "beep buzzer", sound: "beep speak buzzer", arduino: "serial serial_send", esp32: "topic_val serial", pico: "topic_val serial", lidar: "lidar explore follow_wall", graph: "show", chart: "show", excel: "save", log: "save say", ball: "follow_color cam_sees",
+    music: "beep buzzer", sound: "beep speak buzzer", arduino: "serial serial_send", esp32: "topic_val serial", pico: "topic_val serial", lidar: "lidar lidar_near lidar_zone room_learn lidar_new explore follow_wall", laser: "lidar lidar_near lidar_at lidar_zone", radar: "person_here person when_person", mmwave: "person_here person when_person", presence: "person_here when_person", person: "person_here person when_person cam_faces", people: "person_here when_person sense passes", intruder: "lidar_new when_person room_learn", visitor: "passes when_person", count: "passes lidar_things count var_change", counter: "passes var_change",
+    magnet: "when_magnet magnet_near sense", magnetometer: "when_magnet compass_point compass_cal", compass: "compass_point sense compass_cal face", gravity: "side_up sense motion_is", accelerometer: "when_motion motion_is sense", gyroscope: "sense when_motion", imu: "when_motion motion_is sense", shake: "when_motion motion_is", tap: "when_motion", drop: "when_motion", fall: "when_motion motion_is", tilt: "sense motion_is set_level", tof: "sense passes", level: "motion_is set_level side_up", stairs: "climbed", lift: "climbed", elevator: "climbed", air: "sense", graph: "show", chart: "show", excel: "save", log: "save say", ball: "follow_color cam_sees",
     face: "cam_faces", button: "when_pinbutton scr_button pin_button", variable: "var_set var_change", function: "def call", oled: "display", screen: "display scr_button", potentiometer: "analog", voltage: "sense analog" };
   function search(q) {
     const words = tidy(q).toLowerCase().replace(/\bcolor\b/g, "colour").replace(/"[^"]*"/g, " ").split(/[^\p{L}\p{N}/%]+/u).filter((w) => w.length > 1 && !/^\d+$/.test(w)); if (!words.length) return [];

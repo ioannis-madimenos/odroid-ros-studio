@@ -51,7 +51,7 @@ function smartValue(src, label, q) {
 }
 const NEW_WORDS = { var: "New thing to remember", list: "New list", message: "New message", button: "New screen button", slider: "New slider", func: "New block name" };
 
-const okName = (n) => { const a = Lang.sentence(`set ${n} to 1`, { vars: [n] }), b = Lang.sentence(`say ${n}`, { vars: [n] })?.inputs?.X?.block; return a?.type === "var_set" && a.fields.V === n && !a.next && b?.type === "var_get" && b.fields.V === n; };
+const okName = (n) => { const a = Lang.sentence(`set ${n} to 1`, { vars: [n], given: [] }), b = Lang.sentence(`say ${n}`, { vars: [n], given: [] })?.inputs?.X?.block; return a?.type === "var_set" && a.fields.V === n && !a.next && b?.type === "var_get" && b.fields.V === n; };
 
 let SmartField = null;   // created once Blockly is there
 function makeSmartField() {
@@ -126,7 +126,8 @@ function newBlock(id, fields = {}, inputs = {}) {
 }
 /* a sensible first limit for each measurement: [below or above, value] */
 const LIMITS = { distance: ["<", 20], temperature: [">", 30], humidity: [">", 60], light: ["<", 50], tilt_fb: [">", 25], tilt_lr: [">", 25], turn_rate: [">", 90], shake: [">", 40], heading: [">", 180], pressure: ["<", 1000], voltage: ["<", 11], current: [">", 1000],
-  battery: ["<", 20], gps_speed: [">", 5], satellites: [">", 5], altitude: [">", 100], cpu_temp: [">", 75], cpu_load: [">", 90], memory: [">", 90], wifi: ["<", 30] };
+  battery: ["<", 20], gps_speed: [">", 5], satellites: [">", 5], altitude: [">", 100], gforce: [">", 1.5], grav_x: [">", 0.5], grav_y: [">", 0.5], grav_z: ["<", 0], magnet: [">", 150], mag_x: [">", 100], mag_y: [">", 100], mag_z: [">", 100],
+  people: [">", 0], person_dist: ["<", 100], person_dir: [">", 20], person_speed: [">", 30], co2: [">", 1000], tvoc: [">", 500], dust: [">", 35], hottest: [">", 32], cpu_temp: [">", 75], cpu_load: [">", 90], memory: [">", 90], wifi: ["<", 30] };
 function item(id, fields = {}, inputs = {}) {
   const l = (id === "when_sensor" || id === "sense_is") && LIMITS[fields.Q || "distance"];
   if (l) { fields = { OP: l[0], ...fields }; inputs = { N: { shadow: { type: "num", fields: { NUM: l[1] } } }, ...inputs }; }
@@ -169,6 +170,8 @@ let theTheme = null;
 /** The colours are variables, so they follow the look by themselves. */
 const studioTheme = () => theTheme ||= Blockly.Theme.defineTheme("studio", { name: "studio", base: Blockly.Themes.Zelos, startHats: false, fontStyle: { family: 'Inter, "Segoe UI", system-ui, "Noto Sans", sans-serif', size: 11.5, weight: "600" },
   componentStyles: { workspaceBackgroundColour: "var(--bg2)", toolboxBackgroundColour: "var(--bg)", toolboxForegroundColour: "var(--text)", flyoutBackgroundColour: "var(--surface)", flyoutForegroundColour: "var(--text2)", flyoutOpacity: 1, scrollbarColour: "var(--line2)", insertionMarkerColour: "var(--text)", insertionMarkerOpacity: 0.35 } });
+/** The blocks that make something of a measurement. */
+const DETECT = { gforce: ["when_motion", "motion_is", "side_up"], people: ["when_person", "person_here", "person"], magnet: ["when_magnet", "magnet_near", "compass_cal"], heading: ["compass_point"], lidar: ["lidar_near", "lidar_at", "lidar_zone", "lidar_things", "room_learn", "lidar_new", "lidar_new_at"] };
 function connectedQuantities() { return Object.keys(BK.inv?.sources || {}).filter((q) => QUANTITIES.some((x) => x[1] === q)); }
 function flyouts() {
   const reg = (n, fn) => BK.ws.registerToolboxCategoryCallback("BK_" + n, fn);
@@ -176,9 +179,9 @@ function flyouts() {
   reg("robot", () => {
     const inv = BK.inv, out = [];
     if (!inv) return [label(S.connected ? "Looking at what it has." : "Connect a robot and its sensors appear here."), label("Until then, the screen pretends you have everything:"), ...["explore", "drive_for", "turn"].map((x) => item(x)), item("sense"), item("cam_sees")];
-    for (const q of connectedQuantities()) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), ...(q === "color" ? [item("color_is")] : [item("sense", { Q: q }), item("when_sensor", { Q: q })])); }
+    for (const q of connectedQuantities().filter((x) => !AXIS_Q.includes(x))) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), ...(q === "color" ? [item("color_is")] : [item("sense", { Q: q }), item("when_sensor", { Q: q })])); if (DETECT[q]) out.push(...DETECT[q].map((x) => item(x))); }
     if (inv.cameras.length) out.push(label("Camera: " + inv.cameras[0].label), ...["cam_sees", "cam_pos", "cam_move", "cam_faces", "follow_color"].map((x) => item(x)));
-    if (inv.lidars.length) out.push(label("Laser scanner"), ...["lidar", "explore", "follow_wall"].map((x) => item(x)));
+    if (inv.lidars.length) out.push(label("Laser scanner"), ...["lidar", ...DETECT.lidar, "explore", "follow_wall"].map((x) => item(x)));
     if (inv.pads.length) out.push(label("Controller: " + inv.pads[0].label), ...["pad_drive", "pad_axis", "when_pad"].map((x) => item(x)));
     for (const s of inv.serial.filter((x) => x.kind === "values")) out.push(label(`${s.label} sends:`), ...s.names.map((n) => item("serial", { V: n, P: s.path })), item("serial_send", { P: s.path }));
     if (inv.servos.length) out.push(label("Servo board"), item("servo", { P: inv.servos[0].id }));
@@ -189,8 +192,9 @@ function flyouts() {
   reg("sense", () => {
     const have = connectedQuantities(), out = [], one = (q) => [item("sense", { Q: q })];
     const is = item("sense_is", have[0] ? { Q: have.includes("distance") ? "distance" : have[0] } : {});
-    if (have.length) out.push(label(`${robotLabel()} has these`), is, ...have.flatMap(one), label("Other measurements")); else out.push(is);
-    out.push(...QUANTITIES.map((x) => x[1]).filter((q) => !have.includes(q) && !BOARD_Q.includes(q)).flatMap(one), label("About the robot’s computer"), ...BOARD_Q.flatMap(one), label("Special sensors"));
+    if (have.length) out.push(label(`${robotLabel()} has these`), is, ...have.flatMap(one)); else out.push(is);
+    for (const [name, qs] of Q_GROUPS) { const l = qs.filter((q) => !have.includes(q)); if (l.length) out.push(label(name), ...l.flatMap(one)); }
+    out.push(label("About the robot’s computer"), ...BOARD_Q.flatMap(one), label("Special sensors"));
     return out.concat(DEFS.filter((d) => d.cat === "sense" && !["sense", "sense_is"].includes(d.id)).map((d) => item(d.id)));
   });
   reg("vars", () => { const v = usedNames("var"); return [...(v.length ? v.map((n) => item("var_get", { V: n })) : [item("var_get")]), item("var_set", v[0] ? { V: v[0] } : {}), item("var_change", v[0] ? { V: v[0] } : {}), label("Lists"), ...DEFS.filter((d) => d.id.startsWith("list_")).map((d) => item(d.id))]; });
@@ -356,7 +360,7 @@ function loadProgram(name, data, tidyUp = true) {
 }
 function finishLoad(name) {
   setTimeout(() => { BK.loading = false; BK.ws.clearUndo(); undoButtons(); refreshAll(); checkAutostartCopy().catch(() => {}); }, 30);
-  BK.unsaved = false; BK.disk = ""; BK.name = name; showName(); if (!BK.readOnly) store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); BK.ending = BK.hitBlock = null; $("#bkLog").innerHTML = ""; $("#bkCam").hidden = true; showSaved(BK.readOnly ? "" : "saved"); hideError(); hideCheck();
+  BK.unsaved = false; BK.disk = ""; BK.name = name; showName(); if (!BK.readOnly) store.set("bkLast", name); BK.values.clear(); BK.hist.clear(); BK.scan = null; BK.ending = BK.hitBlock = null; $("#bkLog").innerHTML = ""; $("#bkCam").hidden = true; showSaved(BK.readOnly ? "" : "saved"); hideError(); hideCheck();
   resetWorld(); missionLoaded(); syncToolbox(); showEmpty(); controlsKey = ""; renderLive();
 }
 function layout() { let y = 24; for (const b of BK.ws.getTopBlocks(true)) { const p = b.getRelativeToSurfaceXY(); b.moveBy(28 - p.x, y - p.y); y += b.getHeightWidth().height + 34; } viewStart(); }
@@ -493,7 +497,8 @@ async function checkAutostartCopy() {
 }
 async function gallery(first) {
   const body = document.createElement("div"); body.className = "bk-gallery";
-  body.innerHTML = `<button data-ex="">${plainTile("plus")}<b>Empty program</b><span>Start from nothing.</span></button>` + BLOCK_EXAMPLES.map((e) => `<button data-ex="${e.id}">${groupTile(e.cat)}<b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("");
+  const others = ["Robots that drive, and more", BLOCK_EXAMPLES.filter((e) => !e.still)], sensors = ["Only sensors, no wheels needed", BLOCK_EXAMPLES.filter((e) => e.still)], still = BK.inv?.robot?.drive?.kind === "none";      // a robot without wheels sees the sensors first
+  body.innerHTML = `<button data-ex="">${plainTile("plus")}<b>Empty program</b><span>Start from nothing.</span></button>` + (still ? [sensors, others] : [others, sensors]).map(([name, list]) => `<h3>${name}</h3>` + list.map((e) => `<button data-ex="${e.id}">${groupTile(e.cat)}<b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("")).join("");
   const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: "more", body, actions: [{ label: "Learn with missions", value: "__missions", left: true, ghost: true }, { label: "Open a file", value: "__file", ghost: true }, { label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
   const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog(); if (id === "__file") return pickFile();
   await ensureEditor({ open: false });
@@ -630,9 +635,9 @@ onEvent("blk", (m) => {
   if (["world", "robot", "bump", "brake", "log"].includes(m.t)) worldEvent(m);
   missionEvent(m);
   ({
-    run() { $("#bkLog").innerHTML = ""; BK.runMode = m.mode; BK.runName = m.name; BK.failed = false; BK.ending = null; BK.startTh = null; BK.since = Date.now(); setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
+    run() { $("#bkLog").innerHTML = ""; BK.scan = null; BK.scanRange = 0; drawScan(); BK.runMode = m.mode; BK.runName = m.name; BK.failed = false; BK.ending = null; BK.startTh = null; BK.since = Date.now(); setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
     bump() { BK.hitBlock = (m.blocks || [])[m.blocks.length - 1] || null; }, brake() { if (m.text) logLine(m.text, "warn"); }, notify() { toast(m.text, "", { timeout: 8000 }); logLine(m.text, "msg"); },
-    robot() { BK.startTh ??= m.th; },
+    robot() { BK.startTh ??= m.th; }, scan() { BK.scan = m; drawScan(); if (m.who !== undefined) drawMap(); },
     live() { for (const [k, [v, u]] of Object.entries(m.values)) { BK.values.set(k, { v, u }); if (typeof v === "number") { const h = BK.hist.get(k) || []; h.push([Date.now(), v]); if (h.length > 90) h.shift(); BK.hist.set(k, h); } } renderValues(); },
     log() { logLine(m.text, m.level); }, camera() { const c = $("#bkCam"); c.hidden = false; c.src = "data:image/jpeg;base64," + m.jpg; }, speak() { speakers.say(m.text); }, beep() { speakers.beep(m.freq, m.seconds); },
     error() { BK.failed = true; showError(m.message, m.block); }, stopped() { BK.ending = m; const t = endLine(m); if (t && !(missionActive() && (MissionView.state?.won || MissionView.state?.failed))) logLine(t, "end"); },
@@ -652,13 +657,13 @@ function renderLive() {
   $("#bkIdle").hidden = !sim || BK.running || BK.values.size > 0 || !!$("#bkLog").children.length || !!missionActive();
   $("#bkIdle").innerHTML = `You are practicing on the screen. Press Run and watch.<button class="btn line">${ic("robot")}Use my robot instead</button>`; $("#bkIdle button").onclick = () => setMode("robot", true);
   renderNoRobot(); renderParts();
-  renderControls(); renderValues();
+  renderControls(); renderValues(); drawScan();
 }
 const qIcon = (q) => Q_ICONS[q] || (BOARD_Q.includes(q) ? "cpu" : "activity");
 /** What the robot has, for the side panel: [icon, name, small line, block, its fields] */
 function usableParts(inv) {
   const d = inv.robot?.drive, speed = d?.measured ? `${Math.round(d.top_cm_s)} cm per second` : "speed not measured yet", first = (l) => (l || []).slice(0, 1);
-  return [...connectedQuantities().filter((q) => !BOARD_Q.includes(q)).map((q) => [qIcon(q), cap(qInfo(q)[0]), [...new Set(inv.sources[q].map((x) => x.label))].join(", "), q === "color" ? "color_is" : "sense", q === "color" ? {} : { Q: q }]),
+  return [...connectedQuantities().filter((q) => !BOARD_Q.includes(q)).filter((q) => !AXIS_Q.includes(q)).map((q) => [qIcon(q), cap(qInfo(q)[0]), [...new Set(inv.sources[q].map((x) => x.label))].join(", "), q === "color" ? "color_is" : "sense", q === "color" ? {} : { Q: q }]),
     ...first(inv.cameras).map(() => ["camera", "Camera", "colours, faces, movement", "cam_sees", {}]), ...first(inv.lidars).map((x) => ["radar", "Laser scanner", x.label, "lidar", {}]), ...first(inv.pads).map((x) => ["gamepad", "Controller", x.label, "pad_drive", {}]),
     ...first(inv.displays).map((x) => ["screen", "Display", x.label, "display", {}]), ...inv.serial.filter((x) => x.kind === "values").flatMap((x) => x.names.map((n) => ["usb", n, x.label, "serial", { V: n, P: x.path }])), ...first(inv.servos).map((x) => ["cpu", "Servo board", x.label, "servo", { P: x.id }]),
     d && d.kind !== "none" && ["wheel", "Wheels", speed, "drive_cm", {}], ...(inv.robot?.parts || []).filter((x) => +x.pin > 0).map((x) => ["power", cap(x.name), `pin ${x.pin}`, "pin_set", { P: String(x.pin) }])].filter(Boolean);
@@ -703,10 +708,15 @@ function holdButton(b, fn) {
 /** Pretend values: kept with the program, so they are there from the first moment of the next run. */
 function setFake(k, value) { const f = { ...(BK.meta.fakes || {}) }; if (value === null) delete f[k]; else f[k] = value; if (Object.keys(f).length) BK.meta.fakes = f; else delete BK.meta.fakes; bkSend({ fake: k, value }); changed(); }
 let controlsKey = "";
+/* practice: lowest, highest and usual value of a pretended sensor */
+const FAKE_RANGE = { temperature: [-10, 60, 24], humidity: [0, 100, 45], light: [0, 1000, 300], tilt_fb: [-90, 90, 0], tilt_lr: [-90, 90, 0], shake: [0, 200, 0], pressure: [950, 1050, 1013], voltage: [0, 14, 11.8], current: [0, 2000, 450], battery: [0, 100, 80],
+  people: [0, 3, 0], person_dist: [20, 600, 150], co2: [400, 3000, 650], tvoc: [0, 2000, 120], dust: [0, 200, 8], hottest: [0, 80, 31] };
 function renderControls() {
   const sim = BK.mode === "practice", n = programNeeds(bkSave()), fakes = sim ? [...n.needs].filter((x) => x.startsWith("q:") && !["distance", "heading", "turn_rate", "color", ...BOARD_Q].includes(x.slice(2))).map((x) => x.slice(2)) : [];
-  const flags = sim && n.needs.has("camera") ? [["motion", "something moves"], ["faces", "a face is visible"]].filter(([k]) => BK.ws.getAllBlocks(false).some((b) => b.type === (k === "motion" ? "cam_move" : "cam_faces"))) : [];
-  const key = JSON.stringify([BK.name, BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
+  const gestures = sim && ["when_motion", "motion_is", "side_up"].some((x) => n.types.has(x)) ? [["shaken", "Shake it"], ["tapped", "Tap it"], ["dropped", "Drop it"], ["turned over", "Turn it over"], ["moved", "Move it"]] : [];
+  const flags = sim ? [["motion", "something moves", "cam_move"], ["faces", "a face is visible", "cam_faces"]].filter((x) => n.types.has(x[2])) : [];
+  if (sim && ["q:magnet", "q:mag_x", "q:mag_y", "q:mag_z"].some((x) => n.needs.has(x))) flags.push(["a magnet", "a magnet is near"]);
+  const key = JSON.stringify([BK.name, BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, gestures, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
   const box = $("#bkControls"); box.innerHTML = ""; const off = !BK.running;
   const group = (t) => { const d = document.createElement("div"); d.className = "bk-group"; d.innerHTML = `<div class="h-sub">${t}</div>`; box.appendChild(d); return d; };
   const hold = (b, fn) => { holdButton(b, fn); b.addEventListener("pointerup", () => b.blur()); };      // after a click the space bar stops the robot again
@@ -717,9 +727,10 @@ function renderControls() {
     n.sliders.forEach((name) => slider(g, name, 0, 100, 50, "", (value) => bkSend({ slider: name, value })));
     if (n.needs.has("pad")) { g.insertAdjacentHTML("beforeend", `<div class="bk-pad"><div class="bk-stick" tabindex="0" role="application" aria-label="Joystick, also works with the arrow keys"><i></i></div><div class="bk-btns">${["A", "B", "X", "Y"].map((x) => `<button class="btn" data-pad="${x}" ${off ? "disabled" : ""}>${x}</button>`).join("")}</div></div>`); stick($(".bk-stick", g)); $$("[data-pad]", g).forEach((b) => hold(b, (on) => bkSend({ pad: b.dataset.pad, on }))); }
   }
-  if (fakes.length || n.pins.length && sim || flags.length) {
+  if (fakes.some((q) => FAKE_RANGE[q]) || n.pins.length && sim || flags.length || gestures.length) {
     const g = group("Pretend sensors");
-    const R = { temperature: [-10, 60, 24], humidity: [0, 100, 45], light: [0, 1000, 300], tilt_fb: [-90, 90, 0], tilt_lr: [-90, 90, 0], shake: [0, 200, 0], pressure: [950, 1050, 1013], voltage: [0, 14, 11.8], current: [0, 2000, 450], battery: [0, 100, 80] };
+    if (gestures.length) { const row = document.createElement("div"); row.className = "bk-btns"; for (const [value, name] of gestures) { const b = document.createElement("button"); b.className = "btn"; b.textContent = name; b.disabled = off; b.title = "Hold it"; hold(b, (on) => bkSend({ fake: "gesture", value: on ? value : null })); row.appendChild(b); } g.appendChild(row); }
+    const R = FAKE_RANGE;
     for (const q of fakes) if (R[q]) {
       const mine = BK.meta.fakes?.[q], l = slider(g, qInfo(q)[0], R[q][0], R[q][1], mine ?? R[q][2], qInfo(q)[2], (value) => { l.classList.remove("auto"); setFake(q, value); }, true);
       l.dataset.fake = q; l.classList.toggle("auto", mine == null); l.title = "Move it to pretend a value. Double click: it changes by itself again."; l.ondblclick = () => { l.classList.add("auto"); setFake(q, null); };

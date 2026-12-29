@@ -65,8 +65,9 @@ class Sensors(unittest.TestCase):
 
     def test_same_address_different_chip(self):
         self.assertEqual(self.one(0x68, {0x75: b"\x68"}), "mpu")
-        self.assertEqual(self.one(0x68, {0x75: b"\x00"}), "ds3231")
-        self.assertEqual(self.one(0x29, {0xC0: b"\xEE"}), "vl53l0x")
+        self.assertEqual(self.one(0x68, {0x00: bytes.fromhex("45592307311226"), 0x75: b"\x00"}), "ds3231")
+        self.assertIsNone(self.one(0x68, {0x75: b"\x00"}), "no clock shows day 0")
+        self.assertEqual(self.one(0x29, {0xC0: b"\xEE\xAA"}), "vl53l0x")
         self.assertEqual(self.one(0x29, {0x92: b"\x44"}), "tcs34725")
         self.assertEqual(self.one(0x40, {0: b"\x39\x9F"}), "ina219")
         self.assertEqual(self.one(0x40, {0: b"\x11", 5: b"\xE0", 0xFE: b"\x1E"}), "pca9685")
@@ -657,8 +658,8 @@ class Hardware(unittest.TestCase):
 
         def arduino():
             t = time.monotonic()
-            while time.monotonic() - t < 10:
-                os.write(m, noise if time.monotonic() - t < 5.3 else b"temp: 21.5\r\nhum: 40\r\nlight: 300\r\ndist: 25\r\n")
+            while time.monotonic() - t < 13:
+                os.write(m, noise if time.monotonic() - t < 7 else b"temp: 21.5\r\nhum: 40\r\nlight: 300\r\ndist: 25\r\n")
                 time.sleep(1)
         threading.Thread(target=arduino, daemon=True).start()
         r = rt.sniff_serial(os.ttyname(s))

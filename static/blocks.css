@@ -66,7 +66,7 @@
 .chip-b { border: 1px solid var(--line2); background: none; color: var(--text); border-radius: 13px; padding: 3px 11px; font-size: 13px; } .chip-b:hover { border-color: var(--accent); background: var(--accent-soft); }
 .bk-pre { max-height: 55vh; overflow: auto; padding: 14px 16px; margin: 0; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); font: 13px/1.6 var(--mono); }
 .bk-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; } .bk-gallery button { position: relative; display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; text-align: left; padding: 11px 12px 11px 56px; border-radius: 14px; border: 1px solid var(--line2); background: none; color: var(--text); } .bk-gallery button:hover { background: var(--surface2); }
-.bk-gallery .bk-tile { position: absolute; left: 14px; top: 15px; } .bk-gallery b { display: block; font-weight: 600; } .bk-gallery span:not(.bk-tile):not(.ic) { color: var(--muted); font-size: 13px; }
+.bk-gallery h3 { grid-column: 1 / -1; margin: 10px 2px 0; color: var(--text2); } .bk-gallery .bk-tile { position: absolute; left: 14px; top: 15px; } .bk-gallery b { display: block; font-weight: 600; } .bk-gallery span:not(.bk-tile):not(.ic) { color: var(--muted); font-size: 13px; }
 
 /* a row with a button (bin), and the small pin map */
 .bk-dev { display: flex; gap: 13px; align-items: center; min-height: 56px; padding: 8px 2px; border-top: 1px solid var(--line); } .bk-dev:first-child { border-top: 0; } .bk-dev > .ic { color: var(--muted); } .bk-dev > div { flex: 1; min-width: 0; } .bk-dev b { display: block; font-weight: 600; } .bk-dev span { color: var(--muted); font-size: 13px; }

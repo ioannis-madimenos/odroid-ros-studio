@@ -82,11 +82,31 @@ test("a crafted choice never becomes Python", () => {
    The brake line and the default pins
    ===================================================================== */
 const brakes = (p, brake = 15) => /\nbrake_before\(15\)\nrun\(\)\n$/.test(D.toPython(p, { brake }));
+test("laser blocks that don't look ahead leave the brake on", () => {
+  const drive = { type: "drive", inputs: { S: num(50) } }, say = (b) => ({ type: "say", inputs: { X: { block: b } } }), p = (...l) => tops({ type: "when_start", inputs: { DO: { block: chain(...l) } } });
+  for (const b of [{ type: "lidar_turn", inputs: { A: num(180) } }, say({ type: "lidar_at", inputs: { A: num(90) } }), say({ type: "lidar_near", fields: { W: "direction" } }), say({ type: "lidar_zone", inputs: { A: num(150), B: num(210), D: num(50) } })]) assert(brakes(p(b, drive)), JSON.stringify(b));
+  for (const b of [say({ type: "lidar_at", inputs: { A: num(350) } }), say({ type: "lidar_near", fields: { W: "distance" } }), say({ type: "lidar_zone", inputs: { A: num(-30), B: num(30), D: num(50) } })]) assert(!brakes(p(b, drive)), JSON.stringify(b));
+  assert(C.check(p({ type: "lidar_turn", inputs: { A: num(180) } }, { type: "drive", fields: { W: "backward" }, inputs: { S: num(50) } })).some((n) => n.rule === "neverends"));
+});
+test("counting people is exact", () => { assert(!C.check(start("forever\n    if number of people = 0 then\n        beep at 660 Hz for 0.2 seconds")).some((n) => n.rule === "exact"));
+  assert(!C.check(tops({ type: "when_start", inputs: { DO: { block: { type: "forever", inputs: { DO: { block: { type: "if", inputs: { C: { block: { type: "sense_is", fields: { Q: "people", OP: "=" }, inputs: { N: num(0) } } }, DO: { block: stop } } } } } } } } })).some((n) => n.rule === "exact")); });
+test("a program's own names win over the names of sensors", () => {
+  for (const v of ["people", "dust", "CO2", "force", "distance"]) { const p = tops(chain({ type: "var_set", fields: { V: v }, inputs: { X: num(0) } }, { type: "say", inputs: { X: { block: { type: "var_get", fields: { V: v } } } } })), t = words(p), r = L.program(t, { vars: [v] }); assert.deepStrictEqual([r.errors, words(r.program)], [[], t]); }
+});
+test("a sensor and a name that are called the same", () => {
+  const p = tops(chain({ type: "var_set", fields: { V: "temperature" }, inputs: { X: { block: { type: "sense", fields: { Q: "temperature", SRC: "auto" } } } } }, { type: "say", inputs: { X: { block: { type: "var_get", fields: { V: "temperature" } } } } })), t = words(p), r = L.program(t, { vars: ["temperature"] });
+  assert.strictEqual(t, "set temperature to temperature from auto\nsay temperature"); assert.deepStrictEqual(r.errors, []); assert.strictEqual(D.toPython(r.program), D.toPython(p));
+  const ok = (n) => L.sentence(`set ${n} to 1`, { vars: [n], given: [] })?.type === "var_set"; assert.deepStrictEqual(["temperature", "distance", "timer", "people", "score"].map(ok), [false, false, false, true, true]);
+});
+test("the picture of a radar that only knows yes or no", () => { const S = require("../static/scan.js"), m = { people: [[null, null, null]] }; assert.strictEqual(S.scanWords(m), "One person, somewhere near"); assert.strictEqual(S.scanRange(m), 200); assert(!/0 cm/.test(S.scanSvg(m, 200))); });
 test("brake: only for programs that drive without watching the distance", () => {
-  const want = { avoid: false, avoid2: false, follow: true, square: true, blink: false, remote: true, alarm: false, parking: false, logger: false, servo: false };
+  const want = { avoid: false, avoid2: false, follow: true, square: true, blink: false, remote: true, alarm: false, parking: false, logger: false, servo: false,
+    guard: false, presence: false, radar: false, zone: false, counter: false, shake: false, spirit: false, compass: false, door: false, air: false };
   for (const e of BLOCK_EXAMPLES) { const p = prog(e.text); assert.strictEqual(brakes(p), want[e.id], e.id); assert.ok(!/brake_before/.test(D.toPython(p) + D.toPython(p, { brake: 0 }) + D.toPython(p, { brake: -3 }) + D.toPython(p, { brake: NaN })), e.id); }
   for (const t of ["wait until distance is less than 10", "say (laser distance on the front)", "say (ultrasonic distance with trigger pin 13 and echo pin 15)", "follow the wall on the left"]) assert.ok(!brakes(start("drive forward\n" + t)), t);
   assert.ok(brakes(start("drive forward\nwait until temperature is greater than 30")));
+  for (const t of ["remember the room with the laser", "say (number of things closer than 100 cm)", "wait until something new is in the room", "say (how often something passed closer than 60 cm)", "wait until somebody is here"]) assert.ok(brakes(start("drive forward\n" + t)), t);
+  assert.ok(!brakes(start("drive forward\nwait until laser sees something between -30 and 30 degrees closer than 50 cm")));
 });
 test("brake: a loose or switched-off block doesn't switch it off", () => {
   const p = start("drive forward at 50 %\nwait 2 seconds"); p.blocks.blocks.push({ type: "sense", fields: { Q: "distance" } }, { type: "explore" }); assert.ok(brakes(p));

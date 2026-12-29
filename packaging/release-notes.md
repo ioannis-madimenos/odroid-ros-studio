@@ -18,6 +18,17 @@ browser. For the desktop window run once: `odroid-ros-studio --install-window` (
 Download **`odroid-ros-studio_@VERSION@_windows_x64_setup.exe`** below and open it. It brings everything it needs and wants no
 administrator rights. The file is not signed: if Windows says *Windows protected your PC*, choose **More info** → **Run anyway**.
 
+**New in 3.4: much more for sensors, also without wheels.**
+
+* A new group of blocks, **Detect**: somebody is there, how many and where (radar), something new in the room, something in one part of
+  the room (laser scanner), shaken, tapped, dropped or turned over (motion sensor), a magnet is near, points of the compass, rising or
+  falling values, and a counter for everybody who passes.
+* The panel beside the blocks draws what a laser scanner and a radar see. Practice has a visitor who walks through the room.
+* Ten new examples that need no wheels, such as a room guard, a people radar, a spirit level and an air warning.
+* About thirty more sensors are recognized: radars LD2410, LD2412, LD2420, LD2450, SEN0395 and C4001, laser scanners from LDROBOT and
+  YDLIDAR, TF-Luna, TFmini, VL53L1X, VL6180X, new motion sensors and compasses, CO2, dust and air sensors, and a small heat camera.
+* A distance sensor that sees something very close no longer says "nothing there", and a sensor that stops answering is reported.
+
 **New in 3.3: the app runs on Windows.**
 
 * An installer for Windows 10 (version 1809 or newer) and 11 brings everything along. The robot itself still runs Linux.

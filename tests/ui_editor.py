@@ -10,7 +10,7 @@ def case(fn):
 @case
 def block_groups():
     r"""
-    window.groups = () => $$("#bkDiv .blocklyToolboxCategory").filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); window.MAIN = ["Start", "Control", "Move", "Sensors", "Camera", "Show & sound", "Pins", "Smart", "More blocks"]; window.MORE = ["Remote control", "Math & text", "Memory", "My blocks", "ROS topics"];
+    window.groups = () => $$("#bkDiv .blocklyToolboxCategory").filter((x) => x.getClientRects().length).map((x) => x.textContent.trim()); window.MAIN = ["Start", "Control", "Move", "Sensors", "Detect", "Camera", "Show & sound", "Pins", "Smart", "More blocks"]; window.MORE = ["Remote control", "Math & text", "Memory", "My blocks", "ROS topics"];
     await setMode("practice", true); await openText("G1", "when the program starts\n    if distance is less than 20 then\n        stop driving"); same(groups(), ["My robot", ...MAIN], "folded"); must($$("#bkDiv .bk-tile").length > 9 && $$("#bkDiv .bk-tile").every((x) => $("svg", x)), "an icon on every tile");
     await setMode("robot", true); same(groups(), MAIN, "without a robot"); fakeRobot(); await setMode("robot", true); same(groups()[0], "My robot", "with a robot"); S.connected = false; S.board = null; BK.inv = null; await setMode("robot", true);
     const fold = () => BK.ws.getToolbox().getToolboxItems().find((x) => x.getName?.() === "More blocks"); $("#bkDiv .blocklyToolboxCategoryGroup .blocklyToolboxCategory, #bkDiv .blocklyToolboxCategory:last-child"); fold().onClick(new MouseEvent("click")); await sleep(80); same(groups(), [...MAIN, ...MORE], "open"); same((await api("/api/config")).ui.moreBlocks, true, "kept");
