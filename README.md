@@ -202,5 +202,6 @@ editor font size and auto-save before build. Saved robots: `~/.config/odroid-ros
 * `examples.py`: the example projects and node templates (beginner-commented).
 * `packaging/`: .deb build script, the Windows installer (`packaging/windows/build.py`, runs on Linux too) and the end-to-end test.
   Pushing a tag `vX.Y.Z` builds, tests (Ubuntu 22.04 + 24.04, Windows) and publishes a release automatically (`.github/workflows/release.yml`).
+  The same without a tag: **Actions** → *Build, test and release* → **Run workflow** with *Publish* on; it takes the version from `VERSION`.
 * `static/`: user interface. Bundled: Blockly (Apache-2.0), Monaco Editor and xterm.js (MIT).
 * The previous version of the app is the first commit in the git history.

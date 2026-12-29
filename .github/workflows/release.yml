@@ -6,6 +6,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the version in the file VERSION as a release, when all tests pass (only on main)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +20,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: This version can be published
+        if: inputs.publish
+        run: |
+          VERSION="$(cat VERSION)"
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "::error::Releases are made from main"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION is not like 1.2.3"; exit 1; }
+          TAGS="$(git ls-remote --tags origin "refs/tags/v$VERSION")"
+          [[ -z "$TAGS" ]] || { echo "::error::v$VERSION exists already. Change the file VERSION first"; exit 1; }
       - name: Tests (robot runtime, saved programs, blocks in the page)
         run: |
           set -o pipefail
@@ -210,7 +223,7 @@ jobs:
           powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (inputs.publish && github.ref == 'refs/heads/main')
     needs: [test, test-windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -231,5 +244,7 @@ jobs:
         run: |
           cp dist/odroid-ros-studio_*_all.deb dist/odroid-ros-studio_latest_all.deb
           cp dist/odroid-ros-studio_*_windows_x64_setup.exe dist/odroid-ros-studio_latest_windows_x64_setup.exe
-          sed "s/@VERSION@/${GITHUB_REF_NAME#v}/g" packaging/release-notes.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/*.deb dist/*.exe --title "ODROID ROS Studio ${GITHUB_REF_NAME}" --notes-file notes.md
+          TAG="v$(cat VERSION)"                  # started by hand: the release makes this tag
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; fi
+          sed "s/@VERSION@/${TAG#v}/g" packaging/release-notes.md > notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" dist/*.deb dist/*.exe --title "ODROID ROS Studio $TAG" --notes-file notes.md
