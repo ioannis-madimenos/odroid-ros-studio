@@ -814,6 +814,7 @@ function addNode(json) {
       if (c) c.connect(b.previousConnection);
     }
     Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40);
+    changed();      // now: the canvas tells it when the page is drawn, and until then another program may be open
     if (d.out && blocksActive()) toast(INTO_GAP, "", { timeout: 5000 }); return b;
   } catch (e) { toastErr(e, "Could not add that block"); } finally { Blockly.Events.setGroup(false); }
 }

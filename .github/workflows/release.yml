@@ -180,17 +180,11 @@ jobs:
           New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
           ssh-keygen -q -t ed25519 -N '' -f "$env:USERPROFILE\.ssh\id_ed25519"
           Copy-Item "$env:USERPROFILE\.ssh\id_ed25519.pub" key.pub
-          Set-Content -NoNewline board.sh (@'
-          set -e
-          command -v sshd || { apt-get update -qq; apt-get install -y -qq openssh-server cron; }
-          useradd -m -s /bin/bash robot && usermod -p '*' robot
-          install -d -m 700 -o robot ~robot/.ssh
-          tr -d '\r' < key.pub > ~robot/.ssh/authorized_keys && chown robot ~robot/.ssh/authorized_keys && chmod 600 ~robot/.ssh/authorized_keys
-          mkdir -p /run/sshd && ssh-keygen -A
-          /usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -o UsePAM=no
-          '@ -replace "`r", "")
-          wsl -d board -u root bash board.sh
+          wsl -d board -u root bash packaging/windows/test_board.sh key.pub
           if ($LASTEXITCODE) { throw "the board did not start" }
+          Start-Process wsl "-d board -u root /usr/sbin/sshd -D -e -p 2222 -o ListenAddress=127.0.0.1 -o UsePAM=no" -WindowStyle Hidden
+          for ($i = 0; $i -lt 30; $i++) { if (Test-NetConnection 127.0.0.1 -Port 2222 -InformationLevel Quiet -WarningAction SilentlyContinue) { break }; Start-Sleep 1 }
+          if ($i -eq 30) { throw "no SSH server on the board" }
       - name: End-to-end smoke test (connect, files, jobs, examples)
         run: |
           $env:STUDIO_DIR = "$env:APPDIR\app"; $env:SSH_USER = "robot"; $env:SSH_PORT = "2222"

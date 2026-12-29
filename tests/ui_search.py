@@ -35,6 +35,18 @@ def a_sentence_becomes_blocks():
 
 
 @case
+def a_sentence_is_kept_when_the_page_draws_slowly():
+    r"""
+    const draw = window.requestAnimationFrame; window.requestAnimationFrame = (f) => setTimeout(() => draw(f), 600);      // the canvas reports what changed only after that
+    try {
+      await openProgram("Guard dog"); await showScreen("home"); await search("play a tone"); const n = (await server("Guard dog")).length;
+      await search("when the camera sees red beep"); qkey("Enter"); await until(() => screenNow() === "program" && typesNow().includes("when_color"));
+      await openProgram("Alpha"); same(BK.name, "Alpha"); must((await server("Guard dog")).includes("when_color"), "the block is saved, although another program was opened at once");
+    } finally { window.requestAnimationFrame = draw; closeSearch(); }
+    """
+
+
+@case
 def the_same_answers_as_the_field():
     r"""
     await showScreen("program"); const say = $("#bkSay"); let n = 0;
