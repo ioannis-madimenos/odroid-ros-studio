@@ -28,6 +28,8 @@ administrator rights. The file is not signed: if Windows says *Windows protected
 * About thirty more sensors are recognized: radars LD2410, LD2412, LD2420, LD2450, SEN0395 and C4001, laser scanners from LDROBOT and
   YDLIDAR, TF-Luna, TFmini, VL53L1X, VL6180X, new motion sensors and compasses, CO2, dust and air sensors, and a small heat camera.
 * A distance sensor that sees something very close no longer says "nothing there", and a sensor that stops answering is reported.
+* The new drivers follow the makers' documents and are tested with recorded and calculated data, not yet with real sensors. If a
+  compass, scanner or radar shows the wrong direction, blocks under **Detect** correct it.
 
 **New in 3.3: the app runs on Windows.**
 

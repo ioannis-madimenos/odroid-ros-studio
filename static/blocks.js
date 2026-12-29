@@ -6,7 +6,7 @@ const BK = { ws: null, name: "", mode: "robot", running: false, runMode: "", run
   world: null, robot: null, trail: [], active: new Set(), wordsEdited: false, wordsOld: false, pulse: null, seen: new Set(), meta: {}, readOnly: false, notes: [] };
 const blocksActive = () => !$("#blocks").hidden;
 const bkSend = (m) => { if (BK.running) post("/api/blocks/send", m).catch(() => {}); };
-const APP = () => S.cfg?.version || "3.3.0";
+const APP = () => S.cfg?.version || "3.4.0";
 const bkSave = () => ({ ...Blockly.serialization.workspaces.save(BK.ws), studio: { ...BK.meta, format: 1, app: APP() } });
 const robotOf = () => (BK.mode === "robot" || S.connected ? BK.inv?.robot || null : null);
 /** How close "drive forward" may get to an obstacle before the robot brakes by itself (0 = off). */
