@@ -61,3 +61,37 @@ def things_of_a_robot_without_wheels():
       const t = robotThings(), n = t.map((x) => x.name).join(" | "); must(/G-force/.test(n) && !/gravity on X/i.test(n) && /Number of people, distance of a person/.test(n), n); }
     finally { [S.connected, BK.inv] = keep; }
     """
+
+
+@case
+def sensors_that_think():
+    r"""
+    await setMode("practice", true); await openText("Think", `when gesture left is made
+    say "left"
+
+when it hears "turn on the light"
+    say last spoken command
+
+when a card is shown
+    say number of the card
+
+when touch pad 3 is touched
+    say "pad"
+
+when HUSKYLENS sees number 2 becomes true
+    say left/right position of what HUSKYLENS sees
+
+when weight goes above 500
+    say "heavy"`);
+    await until(() => $$("#bkControls .bk-btns button").length === 5); await runProgram(); await until(() => BK.running); const log = (t) => until(() => $("#bkLog").textContent.includes(t), 8000, t), hold = async (t) => { const b = $$("#bkControls .bk-btns button").find((x) => x.textContent === t); must(b && !b.disabled, t); b.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, bubbles: true })); b.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true })); };
+    await until(() => BK.values.size > 2); await hold("Gesture: left"); await log("left"); await hold("Say “turn on the light”"); await log("turn on the light"); await hold("Show a card"); await log("04A1B2C3"); await hold("Touch pad 3"); await log("pad");
+    const x = $("#bkControls [data-fake='husky x'] input"); x.value = -50; x.oninput(); $$("#bkControls .check").find((l) => l.textContent.includes("HUSKYLENS sees number 2")).querySelector("input").click(); await log("-50"); const w = $("#bkControls [data-fake=weight] input"); w.value = 700; w.oninput(); await log("heavy"); await stopProgram(); await until(() => !BK.running);
+    const keep = [S.connected, BK.inv]; S.connected = true; const src = (id, label) => [{ id, label }], apds = src("i2c:1:0x39:apds9960", "APDS9960 colour, near and gesture sensor");
+    BK.inv = { sources: { color: apds, level: apds, weight: src("i2c:1:0x64:weight", "weight sensor (HX711 on I2C)") }, extras: { gesture: apds, husky: src("plug:husky:9600:/dev/ttyUSB0", "HUSKYLENS camera") }, lidars: [], cameras: [], pads: [], serial: [{ kind: "smart", model: "husky", baud: 9600, path: "/dev/ttyUSB0", label: "USB adapter" }], servos: [], displays: [], topics: [], pins: [], analog: [], missing: [], i2c: [{ bus: 1, addr: 57, kind: "apds9960", label: "A" }, { bus: 1401, addr: 84, kind: "rotary", label: "B" }], robot: null };
+    try {
+      const t = robotThings(), husky = t.find((y) => /HUSKYLENS/.test(y.small)); same(t.length, 3, "one entry for each device"); must(husky.uses.some((u) => u[1] === "husky_look") && husky.title && !husky.wire, "what the camera can do"); must(/gestures/.test(t.find((y) => /APDS/.test(y.small)).name), "colours and gestures");
+      const list = BK.ws.getToolboxCategoryCallback("BK_robot")().filter((y) => y.kind === "block").map((y) => y.type); for (const y of ["husky_sees", "when_gesture", "scale_empty"]) must(list.includes(y), y); same(BK.ws.getToolboxCategoryCallback("BK_talk")()[0].text, "Gestures", "what is there comes first");
+      same(sensorOf("plug:husky:9600:/dev/ttyUSB0").no, "SEN0305 SEN0336"); same(sensorOf("plug:nfc:115200:/dev/x").kind, "nfc"); must(pinFacts(BK.inv)[2].text === "A, B" && pinFacts(BK.inv)[26].text !== "B", "behind a multiplexer it is still the first bus");
+      same(lacksFor({ text: "when a card is shown\n    beep" }), "a card reader"); for (const y of SENSORS) must(sensorDoes(y).length > 9 && wiresOf(y).length, y.kind);
+    } finally { [S.connected, BK.inv] = keep; }
+    """

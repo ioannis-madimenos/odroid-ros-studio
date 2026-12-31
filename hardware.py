@@ -343,20 +343,26 @@ DEVICE_TYPES = {
 
 # I2C address -> likely chips (first one has a node template)
 I2C_KNOWN = {
-    0x68: (["MPU6050 / MPU9250 IMU", "DS3231 clock", "ICM20948 / BMI160 IMU"], "mpu6050"), 0x69: (["MPU6050 / MPU9250 IMU (AD0 high)"], "mpu6050"),
+    0x68: (["MPU6050 / MPU9250 IMU", "DS3231 clock", "ICM20948 / BMI160 IMU"], "mpu6050"), 0x69: (["MPU6050 / MPU9250 IMU (AD0 high)", "BMI323 / ICM42688 IMU"], "mpu6050"),
     0x76: (["BMP280 / BME280 pressure & temperature"], "bmx280"), 0x77: (["BMP280 / BME280 (SDO high)", "BMP180"], "bmx280"),
     0x3C: (["SSD1306 OLED display"], None), 0x3D: (["SSD1306 OLED display"], None),
-    0x29: (["VL53L0X / VL53L1X / VL6180X distance", "TCS34725 colour"], None), 0x40: (["PCA9685 servo driver", "INA219 current", "HTU21D / Si7021"], None),
+    0x29: (["VL53L0X / VL53L1X / VL53L4CD / VL6180X distance", "TCS34725 colour", "TSL2591 / LTR329 light"], None), 0x40: (["PCA9685 servo driver", "INA219 / INA226 / INA3221 current", "HTU21D / Si7021"], None),
     0x48: (["ADS1115 ADC", "PCF8591"], None), 0x49: (["ADS1115 ADC"], None), 0x1E: (["HMC5883L / LIS3MDL compass"], None),
-    0x0D: (["QMC5883L compass"], None), 0x53: (["ADXL345 accelerometer", "ENS160 air"], None), 0x5A: (["MLX90614 IR thermometer", "CCS811 air"], None),
+    0x0D: (["QMC5883L compass"], None), 0x53: (["ADXL345 accelerometer", "ENS160 air", "LTR390 light & UV"], None), 0x5A: (["MLX90614 IR thermometer", "CCS811 air"], None),
     0x23: (["BH1750 light"], None), 0x28: (["BNO055 IMU"], None), 0x4A: (["BNO08x IMU", "ADS1115"], None),
     0x44: (["SHT3x temperature & humidity"], None), 0x38: (["AHT10/AHT20 temperature & humidity"], None),
-    0x70: (["TCA9548A I2C multiplexer"], None), 0x60: (["MCP4725 DAC", "Si5351 clock"], None),
-    0x20: (["PCF8574 / MCP23017 I/O expander"], None), 0x27: (["PCF8574 LCD backpack"], None), 0x57: (["EEPROM (on DS3231 module)"], None),
-    0x10: (["TF-Luna / TFmini distance", "BMM150 compass"], None), 0x12: (["PMSA003I dust"], None), 0x13: (["BMM150 compass"], None),
-    0x18: (["LIS3DH accelerometer"], None), 0x19: (["LIS3DH accelerometer"], None), 0x1C: (["MMA8451 accelerometer", "LIS3MDL compass"], None),
+    0x70: (["TCA9548A I2C multiplexer", "SRF02 / MaxBotix ultrasonic distance"], None), 0x74: (["SEN0590 distance"], None), 0x33: (["SEN0628 distance matrix"], None),
+    0x11: (["URM09 ultrasonic distance", "BMM150 compass"], None), 0x2A: (["C4001 people radar"], None), 0x2B: (["C4001 people radar"], None), 0x60: (["MCP4725 DAC", "Si5351 clock"], None),
+    0x20: (["PCF8574 / MCP23017 I/O expander"], None), 0x27: (["PCF8574 LCD backpack"], None), 0x57: (["EEPROM (on DS3231 module)", "heart rate sensor"], None),
+    0x10: (["TF-Luna / TFmini distance", "BMM150 compass", "VEML7700 light", "DFR0566 expansion hat"], None), 0x12: (["PMSA003I dust", "URM13 ultrasonic distance"], None), 0x13: (["BMM150 compass"], None),
+    0x18: (["LIS3DH / LIS2DW12 / LIS331 accelerometer", "BMI088 IMU"], None), 0x19: (["LIS3DH / LIS2DW12 / LIS331 accelerometer", "BMI088 IMU"], None), 0x1C: (["MMA8451 accelerometer", "LIS3MDL compass"], None),
     0x1D: (["MMA8451 / ADXL345 accelerometer"], None), 0x2C: (["QMC5883P compass"], None), 0x30: (["MMC5603 compass"], None), 0x52: (["ENS160 air"], None),
-    0x58: (["SGP30 air"], None), 0x5B: (["CCS811 air"], None), 0x62: (["SCD40 / SCD41 CO2"], None), 0x6A: (["LSM6DS IMU"], None), 0x6B: (["LSM6DS IMU"], None),
+    0x58: (["SGP30 air"], None), 0x5B: (["CCS811 air"], None), 0x62: (["SCD40 / SCD41 CO2"], None), 0x6A: (["LSM6DS / LSM9DS1 / QMI8658 IMU"], None), 0x6B: (["LSM6DS / LSM9DS1 / QMI8658 IMU"], None),
+    0x0A: (["BMA220 accelerometer"], None), 0x0B: (["BMA220 accelerometer"], None), 0x0C: (["MLX90393 magnet sensor"], None), 0x0E: (["IST8310 compass"], None),
+    0x14: (["BMM350 compass", "BMA400 accelerometer"], None), 0x15: (["BMM350 compass", "BMA400 accelerometer"], None), 0x36: (["AS5600 angle", "MAX17043 / MAX17048 battery gauge"], None),
+    0x39: (["AS7341 / BH1745 colour", "TSL2561 light", "APDS9960 colour & gesture"], None), 0x4B: (["BNO08x IMU", "ADS1115"], None),
+    0x03: (["AS3935 lightning"], None), 0x32: (["HUSKYLENS camera"], None), 0x54: (["Rotary knob SEN0502"], None),
+    0x64: (["HX711 scale", "Voice recognition"], None), 0x72: (["Gesture & face sensor SEN0626"], None), 0x73: (["PAJ7620 gesture"], None),
 }
 
 

@@ -18,6 +18,21 @@ browser. For the desktop window run once: `odroid-ros-studio --install-window` (
 Download **`odroid-ros-studio_@VERSION@_windows_x64_setup.exe`** below and open it. It brings everything it needs and wants no
 administrator rights. The file is not signed: if Windows says *Windows protected your PC*, choose **More info** → **Run anyway**.
 
+**New in 3.5: 200 sensors, many from DFRobot, and a program that helps you use them.**
+
+* **Add a sensor**: type its name or number (`SEN0193`, "soil"), see which wire goes where, calibrate it, and get finished blocks for it.
+* Many new sensors: HUSKYLENS cameras, voice commands, gestures, cards, a scale, touch pads, twelve gases, soil and water sensors, sound, wind,
+  rain and lightning, breathing and heart rate by radar, ultrasonic sensors, and many more for climate, light, motion, compass and power.
+* **Show me**: show the robot what it should notice. It finds the right sensor and the right limit by itself.
+* **Learn by showing**, "something is unusual", and conditions that must last for a while.
+* **Make a program for all of them** writes a program for the sensors that are connected.
+* Saved values are one table with a column for each sensor, and the app shows it with graphs. Values say what they mean and can fill the screen.
+* The typed sentences understand more, such as "when the plant is dry warn me" or "save temperature and CO2 to file station".
+* Blocks are sorted by device, the list of examples says what works with your robot, and mistakes are shown in three clear steps.
+* Up to eight equal sensors work at the same time with a TCA9548A multiplexer.
+* The new drivers follow the makers' documents and are tested with recorded and calculated data, not yet with real sensors.
+  Gas, heart rate and lightning sensors are for learning and never to protect people.
+
 **New in 3.4: much more for sensors, also without wheels.**
 
 * A new group of blocks, **Detect**: somebody is there, how many and where (radar), something new in the room, something in one part of

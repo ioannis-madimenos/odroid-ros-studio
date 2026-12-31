@@ -72,6 +72,9 @@ const { check, applyFix, pinRolesOf } = (() => {
   const measured = (b) => !!b && (["ultra", "lidar", "analog", "cam_light", "freest", "timer"].includes(b.type) || (b.type === "cam_pos" && D.field(b, "W") === "position") || (b.type === "sense" && !COUNTS.has(D.field(b, "Q"))) || (b.type === "smooth" && measured(D.inner(b, "X"))));
   const isDistance = (b) => ["ultra", "lidar"].includes(b.type) || (b.type === "sense" && D.field(b, "Q") === "distance") || (b.type === "smooth" && isDistance(D.inner(b, "X")));
 
+  const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  /* lowest and highest value of a measurement, and a limit that makes sense */
+  const REACH = { co2: [400, 40000, 1000, ">"], humidity: [0, 100, 60, ">"], moisture: [0, 100, 30, "<"], distance: [0, 4000, 20, "<"], light: [0, 200000, 50, "<"], dust: [0, 1000, 35, ">"], tvoc: [0, 60000, 500, ">"], sound: [25, 135, 70, ">"], gas: [0, 100, 30, ">"], uv: [0, 20, 5, ">"], wind: [0, 60, 8, ">"], heading: [0, 360, 180, ">"], gforce: [0, 170, 1.5, ">"], pressure: [300, 1100, 1000, "<"], battery: [0, 100, 20, "<"], ph: [0, 14, 6, "<"], people: [0, 10, 0, ">"], temperature: [-60, 400, 30, ">"], hottest: [-40, 400, 32, ">"] };
   function check(program, { inv = null, mode = "practice", world = null, brake = 0 } = {}) {
     const notes = [], ids = idsOf(program), all = listAll(program), live = all.filter((e) => e.runs), id = (b) => ids.get(b);
     const say = (rule, level, b, text, label, ops) => notes.push({ rule, level, block: id(b), text, ...(label ? { fix: { label, ops } } : {}) });
@@ -114,6 +117,11 @@ const { check, applyFix, pinRolesOf } = (() => {
       const l = steps(body(t)), b = l[0]; if (!b || !["if", "ifelse"].includes(b.type) || !within(D.inner(b, "C"), looks) || l.some((x) => D.DEF[x.type].endless)) continue;
       say("once", "warn", b, "This is checked only once, right after the start. Later changes are not noticed.", "Check it again and again", [{ op: "wrap", block: id(b), node: { type: "forever" }, ...(l.length > 1 ? { rest: true } : {}) }]);
     }
+
+    // 4b lasting: "for 3 seconds" is always no at the first look, so somebody has to look again and again
+    const LOOPS = ["forever", "while", "until", "repeat", "for_time"], once = new Set(), dig = (b, loop) => { for (; b; b = b.next?.block) { const d = D.DEF[b.type]; if (!d || D.isOff(b)) continue; if (!loop && ["if", "ifelse", "while"].includes(b.type) && within(D.inner(b, "C"), (x) => x.type === "lasting")) once.add(b); for (const [k, a] of Object.entries(d.args)) if (a.k === "do") dig(D.inner(b, k), loop || LOOPS.includes(b.type)); } };
+    for (const t of running) if (!["when_every", "def"].includes(t.type)) dig(t, false);
+    for (const b of once) if (!notes.some((n) => n.rule === "once" && n.block === id(b))) say("once", "warn", b, "This is looked at only once, so it can't know how long it has been so: these steps are never done.", ...(b.type === "while" ? [] : ["Check it again and again", [{ op: "wrap", block: id(b), node: { type: "forever" } }]]));
 
     // 5 exact: a measurement is hardly ever exactly 20
     for (const { b } of live) {
@@ -172,6 +180,18 @@ const { check, applyFix, pinRolesOf } = (() => {
       say("range", "warn", b, `${bad.map((x) => x[1]).join(" and ")} ${bad.length > 1 ? "are" : "is"} not possible here. Choose ${bad.length > 1 ? "numbers" : "a number"} from ${r.lo} to ${r.hi}${r.hi === 180 ? " degrees" : " %"}.`, `Use ${bad.map((x) => x[2]).join(" and ")}`, bad.map(([k, , v]) => ({ op: "num", block: id(b), input: k, value: v })));
     }
 
+    // 13 reach: a limit that the measurement never gets to
+    for (const { b } of live) {
+      const direct = b.type === "when_sensor" || b.type === "sense_is", a = b.type === "compare" ? D.inner(b, "A") : null; if (!direct && a?.type !== "sense") continue;
+      const q = D.field(direct ? b : a, "Q"), r = REACH[q], k = direct ? "N" : "B", v = lit(b, k), op = D.field(b, "OP"); if (!r || v === null) continue;
+      const low = v <= r[0] && op === "<" || v < r[0] && op === "<=", high = v >= r[1] && op === ">" || v > r[1] && op === ">="; if (!low && !high) continue;
+      say("reach", "warn", b, `${cap1(quantity(q))} is never ${low ? "below" : "above"} ${v}. Usual limits are around ${r[2]}.`, `Use ${r[3] === ">" ? "above" : "below"} ${r[2]}`, [{ op: "set", block: id(b), field: "OP", value: r[3] }, { op: "num", block: id(b), input: k, value: r[2] }]);
+    }
+    // 14 nowheels: the user has said that this robot can't drive
+    if (mode === "robot" && inv?.robot?.drive?.kind === "none" && !live.some((e) => e.b.type === "motor_pins")) { const w = live.filter((e) => e.d.wheels && e.b.type !== "stop"); if (w.length) say("nowheels", "warn", w[0].b, `${inv.robot.name || "This robot"} has no wheels, so it can't drive.`, w.length > 1 ? "Remove these blocks" : "Remove this block", live.filter((e) => e.d.wheels).map((e) => ({ op: "remove", block: id(e.b) }))); }
+    // 15 savedwords: "temperature and CO2" as a text
+    for (const { b } of live) if (b.type === "save") { const x = D.inner(b, "X"), l = x?.type === "txt" ? D.field(x, "TEXT").split(/\s*,\s*|\s+and\s+/i).filter(Boolean).map((t) => D.QUANTITIES.find((y) => y[0].toLowerCase() === t.trim().toLowerCase())?.[1]) : []; if (l.length && l.every(Boolean)) say("savedwords", "warn", b, "This saves the words, not the measured values.", "Save the values", [{ op: "input", block: id(b), input: "X", node: { type: "sense", fields: { Q: l[0], SRC: "auto" } } }, ...l.slice(1).reverse().map((q) => ({ op: "after", block: id(b), node: { type: "save", fields: { ...(b.fields || {}) }, inputs: { X: { block: { type: "sense", fields: { Q: q, SRC: "auto" } } }, F: clone(b.inputs?.F || {}) } } }))]); }
+
     // 12 missing: chosen by hand, but not there
     if (mode === "robot" && inv) for (const { b } of live) {
       const auto = (k) => ["Choose automatically", [{ op: "set", block: id(b), field: k, value: "auto" }]], short = (v) => v.split("/").pop(), gone = (k, list, key) => { const v = D.field(b, k); return v !== "auto" && !(list || []).some((x) => x[key] === v) && v; };
@@ -213,6 +233,8 @@ const { check, applyFix, pinRolesOf } = (() => {
       after({ b }, o) { const n = fresh(o.node), rest = b.next?.block; if (rest) end(n).next = { block: rest }; b.next = { block: n }; },
       /* puts a block, or with rest: true everything from there on, inside another one */
       wrap({ b, at, key }, o) { const w = fresh(o.node); lift(b, w); if (!o.rest && b.next) { w.next = b.next; delete b.next; } w.inputs = { ...w.inputs, DO: { block: b } }; at[key] = w; },
+      input({ b }, o) { b.inputs = { ...b.inputs, [o.input]: { ...(b.inputs?.[o.input]?.shadow ? {} : {}), shadow: num(0).shadow, block: fresh(o.node) } }; },
+      remove({ b, at, key }) { const rest = b.next?.block; if (Array.isArray(at)) { if (rest) { lift(b, rest); at[key] = rest; } else at.splice(key, 1); } else if (rest) at[key] = rest; else delete at[key]; },
       attach({ b, at, key }) {
         const tops = p.blocks.blocks; if (at !== tops) return;
         const host = tops.find((t) => t.type === "when_start" && !D.isOff(t)), first = host && D.inner(host, "DO"), blocked = steps(first).some((x) => D.DEF[x.type].endless) || (first && end(first).type === "stop_all");

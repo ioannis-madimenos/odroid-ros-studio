@@ -2,6 +2,7 @@
    Dark is the base; [data-theme="light"] on <html> only swaps variables. Fixed colours are allowed in these two blocks only,
    and for file types, code and pictures. Chromium 102: no :has, container queries, color-mix, nesting. */
 :root {
+  --wire-red: #d8434b; --wire-black: #7a808c; --wire-green: #2f9b57; --wire-blue: #3d7be0;
   color-scheme: dark;
   --bg: #15171c; --bg2: #111318; --surface: #1d2026; --surface2: #262a32; --surface3: #323742; --menu: #22262d;
   --line: #2a2e36; --line2: #3a3f4a; --field: #757d8c;
@@ -17,6 +18,7 @@
   --mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, "DejaVu Sans Mono", Consolas, monospace; --side-w: 290px; --panel-h: 300px;
 }
 [data-theme="light"] {
+  --wire-red: #cf3a42; --wire-black: #30343c; --wire-green: #23834a; --wire-blue: #2f6bd0;
   color-scheme: light;
   --bg: #f6f6f4; --bg2: #fbfbfa; --surface: #ffffff; --surface2: #f0f0ed; --surface3: #e4e5e1; --menu: #ffffff;
   --line: #e6e6e1; --line2: #d3d4ce; --field: #868b93;

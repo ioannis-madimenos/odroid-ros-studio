@@ -104,6 +104,19 @@ def clean_world(d) -> dict:
     return out
 
 
+# the sensors a user picks from a list: the same names as in blocks_runtime.py (tests/test_api.py compares them)
+PICKED = set((
+    "amps20 amps30 amps5 amps50 bright clamp10 clamp20 clamp5 co2_hot co2_ir ec ec10 flame force gas grey ir_temp knob knob10 lm35 lux ma420 mic orp "
+    "orp_pro other ph ph_5v pt100 rain sharp150 sharp30 sharp80 slider soil soil_long soil_prongs sonar_analog sound stick tds turbidity uv vane volt25 "
+    "water_o2 water_press wind "
+).split())
+SWITCHES = set((
+    "bumper button button_gnd conductor dirty_water edge flame_do gas_alarm hall line liquid microwave obstacle obstacle_pnp other_pin pir radar_out reed "
+    "shake_arrow sound_do sw420 tilt touch vibration "
+).split())
+NAMED = {"matrix", "srf08", "maxsonar", "sen0590"}          # four wires, and they can't say who they are
+
+
 def clean_robot(d, pins=None) -> dict:
     """The profile of the user's robot (robot.json), checked. pins: the numbers this board has (else those of the ODROID-N2)."""
     if not isinstance(d, dict) or not isinstance(d.get("drive"), dict):
@@ -167,11 +180,42 @@ def clean_robot(d, pins=None) -> dict:
             raise Refused(f"Two parts are called {name}. Give each its own name.")
         names.add(name.lower())
         parts.append({"name": name, "pin": pin(p.get("pin"), name)})
+    sensors, ids = [], set()
+    if not isinstance(d.get("sensors") or [], list):
+        raise Refused("The list of sensors is damaged.")
+    for x in d.get("sensors") or []:
+        if not isinstance(x, dict) or not re.fullmatch(r"[a-z]\w{0,7}", str(x.get("id"))) or x["id"] in ids or str(x.get("kind")) not in PICKED | SWITCHES | NAMED:
+            raise Refused("The list of sensors is damaged.")
+        ids.add(x["id"])
+        name = _name(x.get("name"), "Every sensor")
+        if name.lower() in names:
+            raise Refused(f"Two things are called {name}. Give each its own name.")
+        names.add(name.lower())
+        s = {"id": x["id"], "kind": x["kind"], "name": name}
+        if x["kind"] in SWITCHES:
+            s["pin"] = pin(x.get("pin"), name)
+            if x.get("flip"):
+                s["flip"] = True
+        elif x["kind"] in NAMED:                             # the robot finds it on the I2C wires
+            if any(y["kind"] == x["kind"] for y in sensors):
+                raise Refused(f"{name} is in the list twice.")
+        else:
+            if not re.fullmatch(r"i2c:\d+:0x[0-9a-f]{2}:[0-3](?::dfr0566)?|iio:\d+:\d+", str(x.get("at"))):
+                raise Refused(f"Choose the analog input of {name}.")
+            if any(y.get("at") == x["at"] for y in sensors):
+                raise Refused(f"The analog input of {name} is used twice.")
+            s.update(at=x["at"], supply=clamp(x.get("supply", 3.3), "The supply", 1, 24), divide=clamp(x.get("divide", 1), "The divider", 1, 20))
+            cal = x.get("cal") or {}
+            if not isinstance(cal, dict) or len(cal) > 6 or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) <= 30 or not re.fullmatch(r"\w{1,12}", str(k)) for k, v in cal.items()):
+                raise Refused(f"The calibration of {name} is damaged.")
+            if cal:
+                s["cal"] = {k: round(v, 4) for k, v in cal.items()}
+        sensors.append(s)
     brake = d.get("brake_cm", 15)
     if brake != 0 or isinstance(brake, bool):                # 0 switches it off; a strange value must never do that
         brake = clamp(brake, "The distance for braking", 5, 100)
     return {"v": 1, "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "name": _name(d.get("name"), "The robot", "My robot"),
-            "drive": drive, "front": front, "ultra": ultra, "parts": parts, "brake_cm": brake}
+            "drive": drive, "front": front, "ultra": ultra, "parts": parts, "sensors": sensors, "brake_cm": brake}
 
 
 def code_hash(code: str) -> str:
@@ -182,6 +226,7 @@ def code_hash(code: str) -> str:
 # --------------------------------------------------------------------------
 # Saved programs, their earlier versions and the bin
 # --------------------------------------------------------------------------
+TABLE = r"[\w-]{1,80}"
 STAMP = r"\d{8}T\d{12}"                      # YYYYmmddTHHMMSSffffff (UTC)
 REASONS = ("words", "fix", "restore", "mission")
 DAY = 86400
@@ -717,7 +762,11 @@ def setup(app, srv):
             if dev["kind"] == "serial" and dev.get("access"):
                 ports.append({"path": dev["path"], "label": dev["info"]["label"] if not dev["guessed"] else dev["chip"],
                               "skip": bool(dev["remembered"].get("microros") or dev.get("busy") or {dev["path"], dev["dev"]} & in_use
-                                           or (runner.running and runner.mode == "robot"))})
+                                           or (runner.running and runner.mode == "robot")),
+                              # somebody's own program may listen there: a question for a sensor could be an order for it ("r": turn right)
+                              "board": dev["info"]["group"] in ("mcu", "arduino") and (not dev["guessed"] or len(dev.get("maybe") or []) == 1)
+                              or "arduino" in str(dev.get("product") or "").lower(),
+                              "face": request.query.get("ask") == "1"})
         hint = json.dumps({"serial": ports})
         res = await srv.run_remote(srv.wrap_command(
             f"cd ~/.odroid_blocks && python3 blocks_runtime.py --probe {srv.shlex.quote(hint)}"), 90)
@@ -830,6 +879,42 @@ def setup(app, srv):
                 told = None
         return web.json_response({"text": "\n".join(lines[-200:]), "time": int(when) if when.isdigit() else None})
 
+    async def saved_data(request):
+        """The tables that programs have saved in blocks_data: the list, or the newest part of one."""
+        name, robot, most = request.query.get("name") or "", request.query.get("where") == "robot", 3_000_000
+        if name and not re.fullmatch(TABLE, name):
+            raise AppError("There is no table with that name.", 404)
+        if robot:
+            studio.require()
+            if not name:
+                res = await srv.run_remote("cd ~/blocks_data 2>/dev/null && stat -c '%Y %s %n' -- *.csv 2>/dev/null", 15)
+                files = [m.groups() for m in re.finditer(r"^(\d+) (\d+) (.+)\.csv$", res.stdout or "", re.M) if re.fullmatch(TABLE, m[3])]
+            else:
+                res = await srv.run_remote(f"f=~/blocks_data/{name}.csv; stat -c %s \"$f\" && head -n 1 \"$f\" && tail -c {most} \"$f\"", 40)
+                if res.exit_status:
+                    raise AppError("There is no table with that name.", 404)
+                size, _, rest = (res.stdout or "").partition("\n")
+                head, _, text = rest.partition("\n")
+        else:
+            here = Path.home() / "blocks_data"
+            if not name:
+                files = [(p.stat().st_mtime, p.stat().st_size, p.stem) for p in here.glob("*.csv") if re.fullmatch(TABLE, p.stem)]
+            else:
+                try:
+                    with open(here / (name + ".csv"), "rb") as f:
+                        head = f.readline().decode("utf-8-sig", "replace").strip()
+                        size = f.seek(0, 2)
+                        f.seek(max(0, size - most))
+                        text = f.read().decode("utf-8-sig", "replace")
+                except FileNotFoundError:
+                    raise AppError("There is no table with that name.", 404) from None
+        if not name:
+            return web.json_response({"files": sorted(({"name": n, "time": int(float(t)), "size": int(s)} for t, s, n in files), key=lambda x: -x["time"])[:300]})
+        cut = int(size) > most
+        if cut:                                          # the first line may be half a line
+            text = head + "\n" + text.partition("\n")[2]
+        return web.json_response({"text": text, "cut": cut, "path": f"blocks_data/{name}.csv"})
+
     async def on_shutdown(_app):          # before aiohttp waits for open connections
         runner.stops += 1
         await runner.stop()
@@ -843,7 +928,7 @@ def setup(app, srv):
         web.post("/api/blocks/run", run), web.post("/api/blocks/stop", stop), web.post("/api/blocks/send", send),
         web.get("/api/blocks/inventory", inventory), web.post("/api/blocks/autostart", autostart),
         web.get("/api/blocks/history", history), web.get("/api/blocks/version", version), web.get("/api/blocks/bin", bin_),
-        web.post("/api/blocks/robot", robot_save), web.get("/api/blocks/autostart_log", autostart_log),
+        web.post("/api/blocks/robot", robot_save), web.get("/api/blocks/autostart_log", autostart_log), web.get("/api/blocks/data", saved_data),
     ])
 
 

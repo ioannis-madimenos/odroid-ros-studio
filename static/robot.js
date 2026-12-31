@@ -11,7 +11,7 @@ const ROBOT_SPEED = { top_cm_s: 40, top_deg_s: 103 };        // what the runtime
    ===================================================================== */
 /** A profile to start from. Nothing is claimed about the wheels unless ROS is there to drive them. */
 function defaultRobot(name = "My robot", inv = null) {
-  return { v: 1, name: robotName(name), drive: { kind: inv?.ros ? "ros" : "none", topic: "/cmd_vel", ...ROBOT_SPEED, measured: false }, front: "auto", ultra: null, parts: [], brake_cm: 15 };
+  return { v: 1, name: robotName(name), drive: { kind: inv?.ros ? "ros" : "none", topic: "/cmd_vel", ...ROBOT_SPEED, measured: false }, front: "auto", ultra: null, parts: [], sensors: [], brake_cm: 15 };
 }
 /** Names go into sentences and files: no quotes, no control characters, at most 24 letters. */
 const robotName = (n) => [...String(n || "").replace(/["'“”„«»\\{}<>\u0000-\u001f]/g, "").trim()].slice(0, 24).join("").trim() || "My robot";
@@ -31,7 +31,10 @@ function mergeRobot(robot, patch) {
 function withRobot(inv, robot) {
   const sources = Object.fromEntries(Object.entries(inv.sources || {}).map(([q, l]) => [q, l.filter((s) => !String(s.id).startsWith("ultra:"))]).filter(([, l]) => l.length));
   if (robot?.ultra) sources.distance = [{ id: `ultra:${robot.ultra.trig}:${robot.ultra.echo}`, label: "ultrasonic sensor" }, ...(sources.distance || [])];
-  return { ...inv, sources, robot };
+  for (const q of Object.keys(sources)) { sources[q] = sources[q].filter((s) => !String(s.id).startsWith("own:")); if (!sources[q].length) delete sources[q]; }
+  const switches = [], quantity = (kind) => (typeof SENSOR !== "undefined" ? SENSOR : require("./sensors.js").SENSOR)["analog:" + kind]?.q || (typeof SENSOR !== "undefined" ? SENSOR : require("./sensors.js").SENSOR)["i2c:" + kind]?.q;      // the sensors the user picked: first in the list
+  for (const x of robot?.sensors || []) { const e = { id: "own:" + x.id, label: x.name }; if (x.pin) switches.push({ ...e, kind: x.kind, pin: x.pin }); else { const q = quantity(x.kind); if (q) sources[q] = [e, ...(sources[q] || [])]; } }
+  return { ...inv, sources, switches, robot };
 }
 
 /** {11: "lamp", 16: "right motor"} */
@@ -39,7 +42,7 @@ function pinNotes(robot) {
   const out = {}; if (!robot) return out;
   if (robot.drive?.kind === "pins") for (const side of ["left", "right"]) for (const p of robot.drive[side] || []) if (+p > 0) out[+p] = side + " motor";
   if (robot.ultra) { out[+robot.ultra.trig] = "ultrasonic trigger"; out[+robot.ultra.echo] = "ultrasonic echo"; }
-  for (const x of robot.parts || []) if (+x.pin > 0) out[+x.pin] = String(x.name);
+  for (const x of [...(robot.parts || []), ...(robot.sensors || [])]) if (+x.pin > 0) out[+x.pin] = String(x.name);
   return out;
 }
 /** {lamp: 11}, for the sentence box. */
@@ -60,7 +63,7 @@ function frontId(inv) {
 /** The program behind "Try the sensors": it only reads, for a minute. One that doesn't answer shows "no reading", the others go on.
     reads: [{key, q, id, unit}] a measurement, or [{key, port, name}] a value that a USB device sends. */
 function sensorsCode(reads) {
-  const line = (r) => (r.port ? `serial_value(${JSON.stringify(r.port)}, ${JSON.stringify(r.name)})` : `sense(${JSON.stringify(r.q)}, ${JSON.stringify(r.id)})`);
+  const line = (r) => (r.sw ? `noticed(${JSON.stringify(r.sw)})` : r.port ? `serial_value(${JSON.stringify(r.port)}, ${JSON.stringify(r.name)})` : `sense(${JSON.stringify(r.q)}, ${JSON.stringify(r.id)})`);
   return `#!/usr/bin/env python3\n# Made by "Try the sensors" in ODROID Studio.\nfrom blocks_runtime import *  # noqa: F403\n\n\ndef look(key, unit, read):\n    try:\n        x = read()\n    except BlockError:\n        x = None\n    show_live(key, x, unit)\n\n\n@when_started\ndef stack_1():\n    for _t in doing_for(60):\n${reads.map((r) => `        look(${JSON.stringify(r.key)}, ${JSON.stringify(r.unit || "")}, lambda: ${line(r)})`).join("\n")}\n        wait(0.3)\n\nrun()\n`;
 }
 

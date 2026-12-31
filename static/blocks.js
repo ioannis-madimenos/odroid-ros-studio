@@ -12,7 +12,9 @@ const robotOf = () => (BK.mode === "robot" || S.connected ? BK.inv?.robot || nul
 /** How close "drive forward" may get to an obstacle before the robot brakes by itself (0 = off). */
 const brakeFor = (mode = BK.mode) => (mode === "robot" ? BK.inv?.robot?.brake_cm ?? 15 : missionActive() ? 0 : 15);
 const pythonOf = (p, mode = BK.mode) => toPython(p, { brake: brakeFor(mode) });
-const langOpts = () => ({ vars: usedNames("var"), funcs: usedNames("func"), smart: smartValue, parts: { ...Object.fromEntries(Object.entries(pinNotes(robotOf())).map(([n, t]) => [t.toLowerCase(), +n])), ...partNames(robotOf()) } });
+/** What this robot can sense, for sentences like "when somebody is there". Without a robot nothing is known. */
+const sensesOf = () => { const inv = S.connected ? BK.inv : null; return inv ? { q: Object.keys(inv.sources || {}), switches: (inv.switches || []).map((x) => ({ id: x.id, name: x.label, says: SENSOR["pin:" + x.kind]?.says || "" })), camera: !!inv.cameras?.length, wheels: inv.robot ? inv.robot.drive?.kind !== "none" : !!inv.ros } : null; };
+const langOpts = () => ({ senses: sensesOf(), vars: usedNames("var"), funcs: usedNames("func"), smart: smartValue, parts: { ...Object.fromEntries(Object.entries(pinNotes(robotOf())).map(([n, t]) => [t.toLowerCase(), +n])), ...partNames(robotOf()) } });
 const N2_PINS = [7, 11, 12, 13, 15, 16, 18, 19, 21, 22, 23, 24, 26, 29, 31, 32, 33, 35, 36];
 const HEADER = { 1: "3.3V", 2: "5V", 4: "5V", 6: "GND", 9: "GND", 14: "GND", 17: "3.3V", 20: "GND", 25: "GND", 30: "GND", 34: "GND", 37: "AIN", 38: "1.8V", 39: "GND", 40: "AIN" };
 const qInfo = (q) => QUANTITIES.find((x) => x[1] === q) || [q, q, ""];
@@ -31,6 +33,8 @@ function smartOptions(src, block) {
   if (src === "serial") return [["the USB device", "auto"], ...(inv.serial || []).filter((s) => ["values", "serial"].includes(s.kind)).map((s) => [s.label, s.path])];
   if (src === "serialname") { const p = block?.getFieldValue("P"); return [...new Set((inv.serial || []).filter((s) => !p || p === "auto" || s.path === p).flatMap((s) => s.names || []))].map((n) => [n, n]).concat([["another name…", "__new"]]); }
   if (src === "analog") return [["automatic", "auto"], ...list(inv.analog)];
+  if (src === "switch") return [["the on/off sensor", "auto"], ...list(inv.switches), ...(S.connected ? [["add a sensor…", "__add"]] : [])];
+  if (src === "heard") return HEARS.map((w) => [w, w]);
   if (src === "pin") { const pins = (inv.pins || []).filter((p) => !p.used); const parts = pinNotes(robotOf()); return (pins.length ? pins : N2_PINS.map((n) => ({ n, note: "" }))).map((p) => ({ ...p, note: parts[p.n] || p.note })).map((p) => [p.note ? `${p.n} (${p.note})` : String(p.n), String(p.n)]); }
   if (src === "servo") return [...list(inv.servos), ...smartOptions("pin").map(([l, v]) => ["pin " + l, v])];
   if (src === "topic") return [...(inv.topics || []).map((t) => [t.name, t.name]), ["another topic…", "__new"]];
@@ -38,18 +42,20 @@ function smartOptions(src, block) {
   return [];
 }
 function blocksSmartLabel(src, v, b) {
-  if (src === "sense" || src === "serial" || src === "analog" || src === "servo") {
-    const inv = BK.inv || {}, all = src === "sense" ? inv.sources?.[b?.fields?.Q] : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
+  if (src === "switch" && v === "auto") return "the on/off sensor";
+  if (src === "sense" || src === "serial" || src === "analog" || src === "servo" || src === "switch") {
+    const inv = BK.inv || {}, all = src === "switch" ? inv.switches : src === "sense" ? inv.sources?.[b?.fields?.Q] : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
     return ((l) => (l && !l.includes('"') && all.filter((x) => x.label === l).length === 1 ? l : v))((all || []).find((x) => x.id === v)?.label);
   }
   return v;
 }
 function smartValue(src, label, q) {
   if (label === "auto" || label === "automatic") return "auto";
+  if (src === "switch") return /^(?:the |my )?(?:on\/off )?sensor(?: on (?:a|the) pin)?$/i.test(label) ? "auto" : /^own:\w+$/.test(label) ? label : (BK.inv?.switches || []).find((x) => x.label.toLowerCase() === label.toLowerCase().replace(/^(?:the|my) /, ""))?.id ?? null;
   const inv = BK.inv || {}, all = src === "sense" ? (q ? inv.sources?.[q] : Object.values(inv.sources || {}).flat()) : src === "servo" ? inv.servos : src === "analog" ? inv.analog : (inv.serial || []).map((s) => ({ id: s.path, label: s.label }));
   return (["sense", "servo", "analog", "serial"].includes(src) && (all || []).find((x) => x.label.toLowerCase() === label.toLowerCase())?.id) || label;
 }
-const NEW_WORDS = { var: "New thing to remember", list: "New list", message: "New message", button: "New screen button", slider: "New slider", func: "New block name" };
+const NEW_WORDS = { var: "New thing to remember", list: "New list", message: "New message", button: "New screen button", slider: "New slider", func: "New block name", state: "What does it learn?" };
 
 const okName = (n) => { const a = Lang.sentence(`set ${n} to 1`, { vars: [n], given: [] }), b = Lang.sentence(`say ${n}`, { vars: [n], given: [] })?.inputs?.X?.block; return a?.type === "var_set" && a.fields.V === n && !a.next && b?.type === "var_get" && b.fields.V === n; };
 
@@ -62,6 +68,7 @@ function makeSmartField() {
       me.f = this; this.label = label; this.setValue(value);
     }
     doClassValidation_(v) {
+      if (v === "__add") { setTimeout(() => addSensor("motion"), 0); return null; }
       if (v === "__new" || v === "__rename") { setTimeout(() => this.ask(v === "__rename"), 0); return null; }
       return v === undefined ? null : v;
     }
@@ -89,23 +96,29 @@ function defineBlocks() {
   const color = Object.fromEntries(CATS.map((c) => [c[0], c[2]]));
   const field = (a) => a.k === "field" ? (a.text ? new Blockly.FieldTextInput(a.d) : new Blockly.FieldNumber(a.d))
     : a.k === "opt" ? new Blockly.FieldDropdown(a.opts.map((o) => [String(o[0]), String(o[1])]))
-    : a.k === "name" ? new SmartField(nameOptions(a.group), a.d) : new SmartField((b) => smartOptions(a.src, b), a.d, a.src === "sense" || a.src === "serial" || a.src === "analog" ? (v) => `${String(v).split("/").pop().slice(0, 26)} (not connected)` : null);
+    : a.k === "name" ? new SmartField(nameOptions(a.group), a.d) : new SmartField((b) => smartOptions(a.src, b), a.d, ["sense", "serial", "analog", "switch"].includes(a.src) ? (v) => v.startsWith("own:") ? "a removed sensor" : `${String(v).split("/").pop().slice(0, 26)} (not connected)` : null);
   for (const d of DEFS) Blockly.Blocks[d.id] = { init() {
     let wait = [];
     const flush = (inp) => { wait.forEach((f) => inp.appendField(...f)); wait = []; };
     for (const s of segments(d.text)) {
-      if (!s.arg) { wait.push([s]); continue; }
+      if (!s.arg) { wait.push(d.id === "sense" && s === "from" ? [s, "FROM"] : [s]); continue; }
       const a = d.args[s.arg];
       if (a.k === "do") { if (wait.length) flush(this.appendDummyInput()); this.appendStatementInput(s.arg); }
       else if (["num", "any", "txt", "bool"].includes(a.k)) flush(this.appendValueInput(s.arg).setCheck(a.k === "bool" ? "Boolean" : a.k === "any" ? null : ["Number", "String"]));
       else { const f = field(a); if (a.k === "opt") f.setValue(String(a.d)); wait.push([f, s.arg]); }
     }
     if (wait.length) flush(this.appendEndRowInput());
+    if (d.id === "sense") { const q = this.getField("Q"), src = this.getField("SRC"), look = () => { setTimeout(() => showSource(this), 0); }; q.setValidator(() => { look(); return undefined; }); src.setValidator(() => { look(); return undefined; }); showSource(this); }
     this.setInputsInline(true); this.setColour(color[d.cat]);
     if (d.out) this.setOutput(true, d.out === "bool" ? "Boolean" : d.out === "txt" ? "String" : ["Number", "String"]);
     else if (d.hat) this.hat = "cap"; else { this.setPreviousStatement(true); if (d.id !== "stop_all") this.setNextStatement(true); }
     this.setTooltip(d.tip || ""); if (d.cat === "start") this.getSvgRoot?.()?.classList.add("b-start");      // yellow, so its words are dark
   } };
+}
+/** "from automatic" says nothing: the choice is only there when two sensors measure the same, or when one was chosen. */
+function showSource(b) {
+  if (b.isDisposed?.()) return; const src = b.getField("SRC"), from = b.getField("FROM"), on = src.getValue() !== "auto" || (BK.inv?.sources?.[b.getFieldValue("Q")] || []).length > 1; if (src.isVisible() === on) return;
+  src.setVisible(on); from.setVisible(on); if (b.rendered) b.queueRender();
 }
 const shadowOf = (a) => (typeof a.d === "string" ? { type: "txt", fields: { TEXT: a.d } } : { type: "num", fields: { NUM: a.d ?? 0 } });
 const MOTOR_PINS = new Set(["motor_pins"]);
@@ -125,9 +138,9 @@ function newBlock(id, fields = {}, inputs = {}) {
   return b;
 }
 /* a sensible first limit for each measurement: [below or above, value] */
-const LIMITS = { distance: ["<", 20], temperature: [">", 30], humidity: [">", 60], light: ["<", 50], tilt_fb: [">", 25], tilt_lr: [">", 25], turn_rate: [">", 90], shake: [">", 40], heading: [">", 180], pressure: ["<", 1000], voltage: ["<", 11], current: [">", 1000],
+const LIMITS = { distance: ["<", 20], temperature: [">", 30], humidity: [">", 60], light: ["<", 50], tilt_fb: [">", 25], tilt_lr: [">", 25], turn_rate: [">", 90], shake: [">", 40], heading: [">", 180], pressure: ["<", 1000], voltage: ["<", 11], current: [">", 1000], voltage2: ["<", 4.5], current2: [">", 1000], voltage3: ["<", 3], current3: [">", 1000],
   battery: ["<", 20], gps_speed: [">", 5], satellites: [">", 5], altitude: [">", 100], gforce: [">", 1.5], grav_x: [">", 0.5], grav_y: [">", 0.5], grav_z: ["<", 0], magnet: [">", 150], mag_x: [">", 100], mag_y: [">", 100], mag_z: [">", 100],
-  people: [">", 0], person_dist: ["<", 100], person_dir: [">", 20], person_speed: [">", 30], co2: [">", 1000], tvoc: [">", 500], dust: [">", 35], hottest: [">", 32], cpu_temp: [">", 75], cpu_load: [">", 90], memory: [">", 90], wifi: ["<", 30] };
+  people: [">", 0], person_dist: ["<", 100], person_dir: [">", 20], person_speed: [">", 30], breath: [">", 20], heart: [">", 100], co2: [">", 1000], tvoc: [">", 500], dust: [">", 35], hottest: [">", 32], moisture: ["<", 30], sound: [">", 70], gas: [">", 30], uv: [">", 5], wind: [">", 8], level: [">", 50], angle: [">", 90], ph: ["<", 6], tds: [">", 500], turbidity: [">", 1000], ec: [">", 2], water_o2: ["<", 5], orp: ["<", 200], water_press: [">", 400], voc_index: [">", 200], o2: ["<", 19.5], co: [">", 30], o3: [">", 100], no2: [">", 1], nh3: [">", 25], h2s: [">", 5], h2: [">", 100], so2: [">", 1], cl2: [">", 0.5], hcl: [">", 2], hf: [">", 1], ph3: [">", 0.3], spo2: ["<", 92], weight: [">", 50], rain: [">", 5], rain_hour: [">", 2], cpu_temp: [">", 75], cpu_load: [">", 90], memory: [">", 90], wifi: ["<", 30] };
 function item(id, fields = {}, inputs = {}) {
   const l = (id === "when_sensor" || id === "sense_is") && LIMITS[fields.Q || "distance"];
   if (l) { fields = { OP: l[0], ...fields }; inputs = { N: { shadow: { type: "num", fields: { NUM: l[1] } } }, ...inputs }; }
@@ -135,6 +148,11 @@ function item(id, fields = {}, inputs = {}) {
 }
 const label = (text) => ({ kind: "label", text });
 
+/** Another measurement was chosen: a limit that nobody has changed yet becomes the usual one of the new measurement. */
+function limitFor(b) {
+  const now = LIMITS[b.getFieldValue("Q")], t = b.getInputTargetBlock("N"); if (!now || !t?.isShadow()) return; const v = +t.getFieldValue("NUM"), op = b.getFieldValue("OP");
+  if (Object.values(LIMITS).some((l) => l[1] === v && l[0] === op) || v === 20) { b.setFieldValue(now[0], "OP"); t.setFieldValue(String(now[1]), "NUM"); }
+}
 /* ---------- toolbox ---------- */
 let toolCats = null;
 /** Show only some block groups (missions); null shows all. */
@@ -171,7 +189,11 @@ let theTheme = null;
 const studioTheme = () => theTheme ||= Blockly.Theme.defineTheme("studio", { name: "studio", base: Blockly.Themes.Zelos, startHats: false, fontStyle: { family: 'Inter, "Segoe UI", system-ui, "Noto Sans", sans-serif', size: 11.5, weight: "600" },
   componentStyles: { workspaceBackgroundColour: "var(--bg2)", toolboxBackgroundColour: "var(--bg)", toolboxForegroundColour: "var(--text)", flyoutBackgroundColour: "var(--surface)", flyoutForegroundColour: "var(--text2)", flyoutOpacity: 1, scrollbarColour: "var(--line2)", insertionMarkerColour: "var(--text)", insertionMarkerOpacity: 0.35 } });
 /** The blocks that make something of a measurement. */
-const DETECT = { gforce: ["when_motion", "motion_is", "side_up"], people: ["when_person", "person_here", "person"], magnet: ["when_magnet", "magnet_near", "compass_cal"], heading: ["compass_point"], lidar: ["lidar_near", "lidar_at", "lidar_zone", "lidar_things", "room_learn", "lidar_new", "lidar_new_at"] };
+const DETECT = { gforce: ["when_motion", "motion_is", "side_up"], people: ["when_person", "person_here", "person"], magnet: ["when_magnet", "magnet_near", "compass_cal"], heading: ["compass_point"], weight: ["scale_empty"], lidar: ["lidar_near", "lidar_at", "lidar_zone", "lidar_things", "room_learn", "lidar_new", "lidar_new_at"] };
+const DETECT_GROUPS = [["Movement and position", ["when_motion", "motion_is", "side_up", "set_level"]], ["Sensors that say yes or no", ["when_notice", "notice"]], ["People (radar)", ["when_person", "person_here", "person", "radar_swap"]], ["Magnets and compass", ["when_magnet", "magnet_near", "compass_point", "compass_cal"]],
+  ["Laser scanner", ["lidar_near", "lidar_at", "lidar_things", "lidar_zone", "room_learn", "lidar_new", "lidar_new_at", "lidar_turn"]], ["Any measurement", ["passes", "trend", "rate", "extreme", "climbed"]]];
+const TALK_GROUPS = [["Gestures", ["when_gesture", "last_gesture"], "gesture"], ["Voice", ["when_heard", "last_heard"], "voice"], ["HUSKYLENS camera", ["husky_look", "husky_sees", "husky_where", "husky_count", "husky_learn"], "husky"], ["Cards", ["when_card", "card_no"], "card"],
+  ["Touch pads and knob", ["when_touch", "pad_touched"], "touchpad"], ["", ["when_knob"], "knob"], ["Scale", ["scale_empty", "scale_cal"]], ["Lightning", ["when_lightning", "storm_km"], "lightning"]];
 function connectedQuantities() { return Object.keys(BK.inv?.sources || {}).filter((q) => QUANTITIES.some((x) => x[1] === q)); }
 function flyouts() {
   const reg = (n, fn) => BK.ws.registerToolboxCategoryCallback("BK_" + n, fn);
@@ -179,7 +201,13 @@ function flyouts() {
   reg("robot", () => {
     const inv = BK.inv, out = [];
     if (!inv) return [label(S.connected ? "Looking at what it has." : "Connect a robot and its sensors appear here."), label("Until then, the screen pretends you have everything:"), ...["explore", "drive_for", "turn"].map((x) => item(x)), item("sense"), item("cam_sees")];
-    for (const q of connectedQuantities().filter((x) => !AXIS_Q.includes(x))) { out.push(label(`${qInfo(q)[0]}: ${inv.sources[q][0].label}`), ...(q === "color" ? [item("color_is")] : [item("sense", { Q: q }), item("when_sensor", { Q: q })])); if (DETECT[q]) out.push(...DETECT[q].map((x) => item(x))); }
+    for (const t of robotThings(inv).filter((x) => x.qs?.length)) {      // one heading for each device
+      const qs = t.qs.filter((q) => !AXIS_Q.includes(q)); if (!qs.length) continue; out.push(label(t.label));
+      for (const q of qs) { const more = inv.sources[q].length > 1 && t.src ? { SRC: t.src } : {}; out.push(...(q === "color" ? [item("color_is")] : [item("sense", { Q: q, ...more }), ...(qs.length < 5 || q === "gforce" ? [item("when_sensor", { Q: q })] : [])])); }
+      out.push(...[...new Set(qs.flatMap((q) => DETECT[q] || []))].map((x) => item(x)));
+    }
+    for (const [, ids, need] of TALK_GROUPS) if (inv.extras?.[need]?.length) out.push(label(inv.extras[need][0].label), ...ids.map((x) => item(x)));
+    for (const x of inv.switches || []) out.push(label(x.label), item("when_notice", { S: x.id }), item("notice", { S: x.id }));
     if (inv.cameras.length) out.push(label("Camera: " + inv.cameras[0].label), ...["cam_sees", "cam_pos", "cam_move", "cam_faces", "follow_color"].map((x) => item(x)));
     if (inv.lidars.length) out.push(label("Laser scanner"), ...["lidar", ...DETECT.lidar, "explore", "follow_wall"].map((x) => item(x)));
     if (inv.pads.length) out.push(label("Controller: " + inv.pads[0].label), ...["pad_drive", "pad_axis", "when_pad"].map((x) => item(x)));
@@ -187,16 +215,21 @@ function flyouts() {
     if (inv.servos.length) out.push(label("Servo board"), item("servo", { P: inv.servos[0].id }));
     if (inv.displays.length) out.push(label("Display"), item("display"));
     for (const t of inv.topics.filter((x) => x.fields.length && !TOPIC_HIDE.test(x.name)).slice(0, 14)) out.push(label(t.name), item("topic_val", { T: t.name, F: t.fields[0][0] }));
-    return out.length ? out : [label("No sensors found yet. Plug one in, then press “Look again” on the Robot page.")];
+    return [...(out.length ? out : [label("No sensors found yet.")]), { kind: "button", text: "Add a sensor", callbackkey: "ADD_SENSOR" }];
   });
   reg("sense", () => {
     const have = connectedQuantities(), out = [], one = (q) => [item("sense", { Q: q })];
     const is = item("sense_is", have[0] ? { Q: have.includes("distance") ? "distance" : have[0] } : {});
-    if (have.length) out.push(label(`${robotLabel()} has these`), is, ...have.flatMap(one)); else out.push(is);
+    out.push(is); const mine = have.length ? robotThings(BK.inv).filter((t) => t.qs?.length) : [], told = new Set();
+    for (const t of mine) { const qs = t.qs.filter((q) => !AXIS_Q.includes(q) && q !== "color" && !told.has(q)); if (qs.length) out.push(label(t.label), ...qs.flatMap(one)); qs.forEach((q) => told.add(q)); }
+    const exact = have.filter((q) => AXIS_Q.includes(q)); if (exact.length) out.push(label("For exact work"), ...exact.flatMap(one));
     for (const [name, qs] of Q_GROUPS) { const l = qs.filter((q) => !have.includes(q)); if (l.length) out.push(label(name), ...l.flatMap(one)); }
     out.push(label("About the robot’s computer"), ...BOARD_Q.flatMap(one), label("Special sensors"));
     return out.concat(DEFS.filter((d) => d.cat === "sense" && !["sense", "sense_is"].includes(d.id)).map((d) => item(d.id)));
   });
+  reg("talk", () => { const have = (g) => !!BK.inv?.extras?.[g[2]]?.length; return [...TALK_GROUPS].sort((a, b) => have(b) - have(a)).flatMap(([name, ids]) => [...(name ? [label(name)] : []), ...ids.map((id) => item(id))]); });      // what is connected comes first
+  reg("detect", () => DETECT_GROUPS.flatMap(([name, ids]) => [label(name), ...ids.map((id) => item(id))]));
+  BK.ws.registerButtonCallback("ADD_SENSOR", () => addSensor());
   reg("vars", () => { const v = usedNames("var"); return [...(v.length ? v.map((n) => item("var_get", { V: n })) : [item("var_get")]), item("var_set", v[0] ? { V: v[0] } : {}), item("var_change", v[0] ? { V: v[0] } : {}), label("Lists"), ...DEFS.filter((d) => d.id.startsWith("list_")).map((d) => item(d.id))]; });
   reg("mine", () => [item("def"), ...(usedNames("func").length ? usedNames("func") : ["dance"]).map((n) => item("call", { F: n }))]);
   reg("ros", () => [...(BK.inv?.topics?.length ? BK.inv.topics.filter((t) => !TOPIC_HIDE.test(t.name)).slice(0, 25).map((t) => item("topic_val", { T: t.name, F: t.fields[0]?.[0] || "data" })) : [item("topic_val")]), item("topic_send")]);
@@ -280,7 +313,7 @@ async function ensureEditor({ open = true } = {}) {
   while (BK.loading) await new Promise((r) => setTimeout(r, 20));      // until then a new block counts as part of the opening: not saved, no undo
 }
 /** The same, and the open program is as another window has saved it. */
-async function freshEditor() { await ensureEditor(); if (await changedElsewhere()) { await openProgram(BK.name, { keepWords: true }); await ensureEditor(); } }
+async function freshEditor({ quiet = false } = {}) { const was = BK.noGallery; if (quiet) BK.noGallery = true; try { await ensureEditor(); } finally { BK.noGallery = was; } if (await changedElsewhere()) { await openProgram(BK.name, { keepWords: true }); await ensureEditor(); } }
 window.addEventListener("focus", () => { if (screenNow() === "program" && BK.name && !$("#modalRoot").firstChild) freshEditor(); });
 const enterBlocks = () => showScreen("program");
 /** Called by showScreen(). */
@@ -343,8 +376,10 @@ async function openLast() {
     await openProgram(list.some((p) => p.name === last) ? last : list[0].name, { stop: false }); if (BK.name) return;      // nothing was open, so nothing of it can run
     loadProgram(await freeName("My program"), LangProgram("when the program starts")); return changed();      // damaged: never leave the user without a program that can be saved
   }
-  loadProgram("My program", LangProgram(`when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); if (!BK.noGallery) gallery(true);
+  loadProgram("My program", LangProgram(noWheels() ? `when the program starts\n    say "Hello!"` : `when the program starts\n    drive forward 40 cm at 60 %\n    turn left 90 degrees\n    say "Hello!"`)); changed(); if (!BK.noGallery && !$("#modalRoot").firstChild) gallery(true);
 }
+/** The user has said that this robot has no wheels. */
+const noWheels = (inv = BK.inv) => S.connected && inv?.robot?.drive?.kind === "none";
 const LangProgram = (text) => Lang.program(text, { smart: smartValue }).program;
 /** The mark on what the canvas reports because a program was opened, and not changed by the user. */
 const OPENING = "opening";
@@ -402,16 +437,31 @@ async function mayLeave() {
 }
 let refreshT = 0;
 function refreshAll() { clearTimeout(refreshT); refreshT = setTimeout(() => { if (!BK.ws) return; markLoose(); refreshCheck(); if (BK.tab === "words" && !BK.wordsEdited) refreshWords(); if (BK.tab === "live") renderControls(); }, 120); }
-function refreshDependent(id, name) { const b = BK.ws.getBlockById(id); if (b?.type === "topic_val" && name === "T") { const o = smartOptions("field", b); if (!o.some((x) => x[1] === b.getFieldValue("F"))) b.setFieldValue(o[0][1], "F"); } if (b?.type === "sense" && name === "Q") b.setFieldValue("auto", "SRC"); }
+function refreshDependent(id, name) { const b = BK.ws.getBlockById(id); if (b?.type === "topic_val" && name === "T") { const o = smartOptions("field", b); if (!o.some((x) => x[1] === b.getFieldValue("F"))) b.setFieldValue(o[0][1], "F"); } if (b && (b.type === "when_sensor" || b.type === "sense_is") && name === "Q") limitFor(b); if (b?.type === "sense" && name === "Q") b.setFieldValue("auto", "SRC"); }
 function markLoose() {   // stacks that are not under a "when" block don't run: show that
   const tops = BK.ws.getTopBlocks(false), hats = tops.some((b) => DEF[b.type]?.hat);
   for (const b of tops) b.getSvgRoot().classList.toggle("bk-loose", !!DEF[b.type] && !DEF[b.type].hat && (hats || !!DEF[b.type].out));
 }
 async function freeName(base) { const r = await api("/api/blocks/programs"), key = (n) => r.caseless ? n.toUpperCase() : n, have = new Set(r.programs.map((p) => key(p.name))); let n = base, i = 2; while (have.has(key(n))) n = `${base} ${i++}`; return n; }
 function programMenu(btn) {
-  menuFor(btn, [{ label: "New program", icon: "plus", kbd: inWindow ? "Ctrl N" : "", action: () => gallery(false) }, { label: "Open another", icon: "folderOpen", kbd: inWindow ? "Ctrl O" : "", action: () => openFinder({ only: "programs" }) }, "-",
-    { label: "Rename", icon: "edit", kbd: "F2", action: editName }, { label: "Make a copy", icon: "copy", action: () => copyProgram() }, { label: "Tidy up the blocks", icon: "broom", action: layout }, { label: "Earlier versions", icon: "clock", action: showHistory }, { label: "Save as a file", icon: "download", action: () => exportProgram() }, "-",
+  menuFor(btn, [{ label: "New program", icon: "plus", kbd: inWindow ? "Ctrl N" : "", action: () => gallery(false) }, { label: "Open another", icon: "folderOpen", kbd: inWindow ? "Ctrl O" : "", action: () => openFinder({ only: "programs" }) }, { label: "Add another program to this one", icon: "plus", action: joinProgram }, "-",
+    { label: "Rename", icon: "edit", kbd: "F2", action: editName }, { label: "Make a copy", icon: "copy", action: () => copyProgram() }, { label: "Tidy up the blocks", icon: "broom", action: layout }, { label: "Earlier versions", icon: "clock", action: showHistory }, { label: "Save as a file", icon: "download", action: () => exportProgram() }, { label: "Saved measurements", icon: "list", action: () => showTable() }, "-",
     autostartItem(BK.name), "-", { label: "Move to the bin", icon: "trash", danger: true, action: () => deleteProgram() }], { label: "Program menu" });
+}
+/** Puts all stacks of another program, or of an example, below the open one, as one step. */
+async function joinProgram() {
+  let list = []; try { list = (await api("/api/blocks/programs")).programs.filter((p) => p.name !== BK.name).sort((a, b) => b.changed - a.changed); } catch (e) { return toastErr(e); }
+  const add = async (name, get) => { try { const p = await get(); addStacks(p.blocks?.blocks || []); toast(`${name} is now part of ${BK.name}`, "", { type: "success", timeout: 6000, actions: [{ label: "Undo", run: () => BK.ws.undo(false) }] }); } catch (e) { toastErr(e, "Could not add it"); } };
+  quickPick({ placeholder: "Which program should be added?", label: "Add another program", getItems: (q) => { const all = [...list.map((p) => ({ label: p.name, tile: plainTile("blocks"), group: "Programs", act: "Add", run: () => add(p.name, () => programData(p.name)) })), ...BLOCK_EXAMPLES.map((e) => ({ label: e.title, words: e.about, tile: groupTile(e.cat), group: "Examples", act: "Add", run: () => add(e.title, async () => LangProgram(e.text)) }))]; return q.trim() ? fitting(all, q) : all; } });
+}
+function addStacks(blocks) {
+  const ws = BK.ws, bare = (b) => JSON.parse(JSON.stringify(b, (k, v) => (k === "id" ? undefined : v))); Blockly.Events.setGroup(true);
+  try { let y = ws.getTopBlocks(false).length ? ws.getBlocksBoundingBox().bottom + 48 : 24; for (const b of blocks) { const n = Blockly.serialization.blocks.append({ ...bare(b), x: 28, y }, ws, { recordUndo: true }); y = n.getRelativeToSurfaceXY().y + n.getHeightWidth().height + 48; } changed(); setTimeout(showAll, 60); } finally { Blockly.Events.setGroup(false); }
+}
+/** Two stacks that touch look like one: the lower one moves down a little. */
+function keepApart() {
+  const l = BK.ws.getTopBlocks(false).map((b) => ({ b, r: b.getBoundingRectangle() })).sort((a, b) => a.r.top - b.r.top);
+  for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) { const a = l[i].r, c = l[j]; if (c.r.left < a.right && c.r.right > a.left && c.r.top < a.bottom + 20 && c.r.top >= a.top) { const d = a.bottom + 36 - c.r.top; c.b.moveBy(0, d); c.r = c.b.getBoundingRectangle(); } }
 }
 /** The switch "Start with Robbie" of both program menus; false without a robot. */
 function autostartItem(name) {
@@ -495,12 +545,22 @@ async function checkAutostartCopy() {
   if ((await codeHash(code)) === inv.autostart_hash || BK.toldOld === inv.autostart_hash) return; BK.toldOld = inv.autostart_hash;      // once for every copy on the robot
   toast("The robot still has the older version", `“${name}” starts by itself as it was before your changes.`, { timeout: 15000, actions: [{ label: "Send the new one", run: async () => { if (BK.inv?.autostart !== name) return; try { const r = await post("/api/blocks/autostart", { name, code: BK.name === name ? pythonOf(bkSave(), "robot") : code, on: true }); if (BK.inv) BK.inv.autostart_hash = r.hash || ""; toast("The robot has the new version now", "", { type: "success" }); } catch (e) { toastErr(e); } } }] });
 }
+/** What an example needs that this robot does not have: words, or "". */
+function lacksFor(e, inv = BK.inv) {
+  if (!S.connected || !inv) return ""; let p; try { p = LangProgram(e.text); } catch (x) { return ""; }
+  const l = [...programNeeds(p).needs].filter((n) => (n === "wheels" ? !hasWheels(p, inv) : NEED_WORDS[n] ? !NEED_WORDS[n][1](inv) : n.startsWith("q:") && !BOARD_Q.includes(n.slice(2)) && !inv.sources[n.slice(2)]?.length)); return l.length ? (l[0] === "wheels" ? "wheels" : NEED_WORDS[l[0]] ? NEED_WORDS[l[0]][0].replace(/\..*/, "") : `a sensor for ${qInfo(l[0].slice(2))[0]}`) : "";
+}
+async function makeStation() {
+  const text = stationText(); if (!text) return; await ensureEditor({ open: false }); if (!(await mayLeave())) return; await stopForAnother();
+  loadProgram(await freeName("My sensors"), LangProgram(text)); setTimeout(saveProgram, 80); if (!blocksActive()) await showScreen("program");
+}
 async function gallery(first) {
-  const body = document.createElement("div"); body.className = "bk-gallery";
-  const others = ["Robots that drive, and more", BLOCK_EXAMPLES.filter((e) => !e.still)], sensors = ["Only sensors, no wheels needed", BLOCK_EXAMPLES.filter((e) => e.still)], still = BK.inv?.robot?.drive?.kind === "none";      // a robot without wheels sees the sensors first
-  body.innerHTML = `<button data-ex="">${plainTile("plus")}<b>Empty program</b><span>Start from nothing.</span></button>` + (still ? [sensors, others] : [others, sensors]).map(([name, list]) => `<h3>${name}</h3>` + list.map((e) => `<button data-ex="${e.id}">${groupTile(e.cat)}<b>${esc(e.title)}</b><span>${esc(e.about)}</span></button>`).join("")).join("");
+  const body = document.createElement("div"); body.className = "bk-gallery"; const known = S.connected && !!BK.inv, lack = new Map(BLOCK_EXAMPLES.map((e) => [e.id, lacksFor(e)])), special = (e) => [...programNeeds(LangProgram(e.text)).needs].some((n) => n !== "pins" && n !== "wheels" && !BOARD_Q.includes(n.slice(2))), ready = known ? BLOCK_EXAMPLES.filter((e) => !lack.get(e.id)).map((e) => [e, special(e)]).sort((a, b) => b[1] - a[1]).map((x) => x[0]) : [], rest = BLOCK_EXAMPLES.filter((e) => !ready.includes(e));
+  const others = [known ? "Robots that drive, and more" : "Robots that drive, and more", rest.filter((e) => !e.still)], sensors = ["Only sensors, no wheels needed", rest.filter((e) => e.still)], still = noWheels();      // a robot without wheels sees the sensors first
+  const card = (e) => `<button data-ex="${e.id}">${groupTile(e.cat).replace(/<svg.*<\/svg>/s, ic(e.icon || CATS.find((c) => c[0] === e.cat)?.[3] || "blocks"))}<b>${esc(e.title)}</b><span>${esc(e.about)}${lack.get(e.id) ? `<em>Needs ${esc(lack.get(e.id))}. You can practice it on the screen.</em>` : ""}</span></button>`;
+  body.innerHTML = `<button data-ex="">${plainTile("plus")}<b>Empty program</b><span>Start from nothing.</span></button>${known ? `<button data-ex="__show">${plainTile("sparkle")}<b>Show me</b><span>Show ${esc(robotLabel())} what to notice. It finds the sensor and the limit by itself.</span></button>${stationText() ? `<button data-ex="__station">${plainTile("list")}<b>All my sensors</b><span>Shows what they measure, saves it in a table and warns you. Made for what ${esc(robotLabel())} has.</span></button>` : ""}` : ""}` + [...(ready.length ? [[`Works with ${esc(robotLabel())}`, ready]] : []), ...(still ? [sensors, others] : [others, sensors])].filter(([, l]) => l.length).map(([name, list]) => `<h3>${name}</h3>` + list.map(card).join("")).join("");
   const done = modal({ icon: "puzzle", title: first ? "What should your robot do?" : "New program", subtitle: "Pick one and press Run. You can change everything.", wide: "more", body, actions: [{ label: "Learn with missions", value: "__missions", left: true, ghost: true }, { label: "Open a file", value: "__file", ghost: true }, { label: first ? "Skip" : "Cancel", value: null }], onOpen: (ctl) => $$("button", body).forEach((b) => b.onclick = () => ctl.close(b.dataset.ex)) });
-  const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog(); if (id === "__file") return pickFile();
+  const id = await done; if (id === null) return; if (id === "__missions") return missionsDialog(); if (id === "__file") return pickFile(); if (id === "__show") return showMe(); if (id === "__station") return makeStation();
   await ensureEditor({ open: false });
   if (!(await mayLeave())) return; await stopForAnother();
   const e = BLOCK_EXAMPLES.find((x) => x.id === id);
@@ -510,8 +570,9 @@ async function gallery(first) {
 /* =====================================================================
    Running
    ===================================================================== */
-const NEED_WORDS = { camera: ["a camera", (i) => i.cameras.length], lidar: ["a laser scanner (LiDAR)", (i) => i.lidars.length], analog: ["an analog input", (i) => i.analog.length], display: ["a small display", (i) => i.displays.length],
-  serial: ["an Arduino or other USB device that sends values", (i) => i.serial.some((s) => ["values", "serial"].includes(s.kind))], ros: ["ROS 2", (i) => i.ros], pins: ["the pin header", (i) => i.pins.length] };
+const NEED_WORDS = { switch: ["an on/off sensor. Add it on the Robot page", (i) => i.switches?.length], camera: ["a camera", (i) => i.cameras.length], lidar: ["a laser scanner (LiDAR)", (i) => i.lidars.length], analog: ["an analog input", (i) => i.analog.length], display: ["a small display", (i) => i.displays.length],
+  serial: ["an Arduino or other USB device that sends values", (i) => i.serial.some((s) => ["values", "serial"].includes(s.kind))], ...Object.fromEntries([["gesture", "a gesture sensor"], ["voice", "a voice recognition sensor"], ["husky", "a HUSKYLENS camera"], ["card", "a card reader"], ["touchpad", "a touch sensor with pads"], ["knob", "a turning knob with lamps"], ["lightning", "a lightning sensor"]].map(([k, words]) => [k, [words, (i) => i.extras?.[k]?.length]])),
+  ros: ["ROS 2", (i) => i.ros], pins: ["the pin header", (i) => i.pins.length] };
 const NEED_PKG = { camera: "python3-opencv", display: "python3-pil", speech: "espeak-ng" };
 /** Reads what the robot has before a run; Stop works meanwhile. false: Stop was pressed, or another mode, program or robot came. */
 async function lookToRun(announce) {
@@ -523,6 +584,7 @@ async function lookToRun(announce) {
 /** program: other blocks than the open ones ("Try only this"). btn: the pressed button, where it asks for the robot. */
 async function runProgram(program = null, btn = $("#bkRun")) {
   const stops = BK.stops; await ensureEditor(); if (BK.stops !== stops) return; hideError(); hideMenu();
+  if (!program && BK.tab === "words" && BK.wordsEdited && !(await wordsToBlocks(true))) return;      // the typed words are the program
   if (BK.mode === "robot" && !S.connected) return whereToRun(btn, () => runProgram(program, btn));
   let p = program || bkSave();
   if (!(p.blocks?.blocks || []).length) return toast("Nothing to run yet", "Drag a block in from the left, or type what the robot should do.", { type: "warn" });
@@ -536,11 +598,11 @@ async function runProgram(program = null, btn = $("#bkRun")) {
       const pkgs = [...needs].map((n) => NEED_PKG[n]).filter((x) => x && inv.missing.includes(x));
       if (pkgs.length) { const v = await modal({ icon: "download", title: "Two minutes of setup first", body: `<p>These blocks need a free helper on the robot: <b>${esc(pkgs.join(", "))}</b>. Install it now?</p>`, actions: [{ label: "Cancel", value: null }, { label: "Install", primary: true, icon: "download", value: 1 }] }); if (v) installHelpers(pkgs, true); return; }
       const lack = [...needs].filter((n) => (NEED_WORDS[n] ? !NEED_WORDS[n][1](inv) : n.startsWith("q:") && !BOARD_Q.includes(n.slice(2)) && !inv.sources[n.slice(2)]?.length)).map((n) => (NEED_WORDS[n] ? NEED_WORDS[n][0] : `a sensor for ${qInfo(n.slice(2))[0]}`));
-      const noWheels = needs.has("wheels") && !hasWheels(p, inv); if (noWheels) lack.push("wheels: I don't know yet how your robot drives");
+      const lost = needs.has("wheels") && !hasWheels(p, inv), never = lost && noWheels(inv); if (lost) lack.push(never ? "wheels" : "wheels: I don't know yet how your robot drives");
       if (lack.length) {
-        const v = await modal({ icon: "warn", ...(noWheels && lack.length === 1 ? { title: "How does your robot drive?", body: "<p>Tell me once how it drives, or try the program on the screen.</p>" }
-          : { title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">${noWheels ? "Set up your robot" : "Plug it in and press “Look again”"}, or try the program on the screen, where it is pretended.</p>` }),
-          actions: [{ label: "Run anyway", value: "go", left: true }, { label: "Practice on the screen", value: "practice" }, noWheels ? { label: "Set up my robot", primary: true, value: "setup" } : { label: "Look again", primary: true, value: "scan" }] });
+        const v = await modal({ icon: "warn", ...(never && lack.length === 1 ? { title: `${robotLabel()} has no wheels`, body: "<p>This program drives. Try it on the screen, or take the blue blocks out.</p>" } : lost && lack.length === 1 ? { title: "How does your robot drive?", body: "<p>Tell me once how it drives, or try the program on the screen.</p>" }
+          : { title: "Something isn't connected", body: `<p>Your program uses:</p><ul>${lack.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><p class="muted">${lost ? "Set up your robot" : "Plug it in and press “Look again”"}, or try the program on the screen, where it is pretended.</p>` }),
+          actions: [{ label: "Run anyway", value: "go", left: true }, { label: "Practice on the screen", value: "practice" }, lost ? { label: "Set up my robot", primary: true, value: "setup" } : { label: "Look again", primary: true, value: "scan" }] });
         if (v === "setup") return robotWizard();
         if (v === "scan") return (await lookToRun(true)) ? runProgram(program, btn) : undefined;
         if (v === "practice") await setMode("practice", true); else if (v !== "go") return;
@@ -618,6 +680,7 @@ function logHint(text, buttons = []) {
 function showBlock(id) { const b = BK.ws.getBlockById(id); if (b) { BK.ws.centerOnBlock(id); Blockly.common?.setSelected?.(b); } }
 function afterRun() {
   const e = BK.ending, hit = BK.hitBlock; BK.ending = BK.hitBlock = null; if (missionActive() || !e) return;      // told once
+  const loose = checkNow().find((x) => x.rule === "loose"); if (e.reason === "done" && !hit && loose && !(e.seconds >= 2) && !(e.cm >= 1)) { $("#bkLog .l-end")?.remove(); return logHint("Nothing happened: these blocks are not under a start block.", [["Show the block", () => showBlock(loose.block)], ...(loose.fix ? [[loose.fix.label, () => fixNote(loose)]] : [])]); }
   if (hit) logHint("The robot hit something while doing this block.", [["Show the block", () => showBlock(hit)]]);
   else if (e.reason === "done" && BK.runMode === "practice" && programNeeds(bkSave()).needs.has("wheels") && !(e.cm >= 2) && Math.abs((BK.robot?.th || 0) - (BK.startTh || 0)) < 0.09) {
     const n = checkNow().find((x) => x.rule === "brief"); if (n) logHint(n.text, [["Show the block", () => showBlock(n.block)], ...(n.fix ? [[n.fix.label, () => fixNote(n)]] : [])]);
@@ -635,11 +698,12 @@ onEvent("blk", (m) => {
   if (["world", "robot", "bump", "brake", "log"].includes(m.t)) worldEvent(m);
   missionEvent(m);
   ({
-    run() { $("#bkLog").innerHTML = ""; BK.scan = null; BK.scanRange = 0; drawScan(); BK.runMode = m.mode; BK.runName = m.name; BK.failed = false; BK.ending = null; BK.startTh = null; BK.since = Date.now(); setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); }, 
+    run() { $("#bkLog").innerHTML = ""; BK.scan = null; BK.scanRange = 0; drawScan(); BK.file = null; fileRow(); BK.runMode = m.mode; BK.runName = m.name; BK.failed = false; BK.ending = null; BK.startTh = null; BK.since = Date.now(); setRunning(true); }, active() { glow(m.blocks); watchWaiting(m.blocks); },
     bump() { BK.hitBlock = (m.blocks || [])[m.blocks.length - 1] || null; }, brake() { if (m.text) logLine(m.text, "warn"); }, notify() { toast(m.text, "", { timeout: 8000 }); logLine(m.text, "msg"); },
     robot() { BK.startTh ??= m.th; }, scan() { BK.scan = m; drawScan(); if (m.who !== undefined) drawMap(); },
-    live() { for (const [k, [v, u]] of Object.entries(m.values)) { BK.values.set(k, { v, u }); if (typeof v === "number") { const h = BK.hist.get(k) || []; h.push([Date.now(), v]); if (h.length > 90) h.shift(); BK.hist.set(k, h); } } renderValues(); },
+    live() { for (const [k, [v, u]] of Object.entries(m.values)) { BK.values.set(k, { v, u }); if (typeof v === "number") { const h = BK.hist.get(k) || [], t = Date.now(), p = h[h.length - 2]; if (p && t - p[0] < (h.length < 90 ? 150 : 900)) h[h.length - 1] = [t, v]; else h.push([t, v]); if (h.length > 700) h.shift(); BK.hist.set(k, h); } } renderValues(); },
     log() { logLine(m.text, m.level); }, camera() { const c = $("#bkCam"); c.hidden = false; c.src = "data:image/jpeg;base64," + m.jpg; }, speak() { speakers.say(m.text); }, beep() { speakers.beep(m.freq, m.seconds); },
+    file() { BK.file = { name: m.name, lines: m.lines, mode: BK.runMode }; fileRow(); },
     error() { BK.failed = true; showError(m.message, m.block); }, stopped() { BK.ending = m; const t = endLine(m); if (t && !(missionActive() && (MissionView.state?.won || MissionView.state?.failed))) logLine(t, "end"); },
     ended() { const ran = BK.ran; BK.ran = null; if (BK.runMode === "robot" && ran) setTimeout(() => rememberMotors(ran), 300); const lost = BK.running && !BK.ending && !BK.failed && BK.runMode === "robot" && !m.stderr; setRunning(false); if (lost) logLine(ENDINGS.link.replace("stopped", "stops"), "warn"); afterRun(); if (typeof WZ === "undefined" || !WZ) checkAutostartCopy().catch(() => {}); if (m.stderr && !BK.failed && m.code) showError("Something unexpected happened. The details may help to find out why.", null, m.stderr); },
   })[m.t]?.();
@@ -650,7 +714,8 @@ onEvent("blk", (m) => {
    ===================================================================== */
 function renderLive() {
   if (!BK.ws) return;
-  const sim = BK.mode === "practice", m = $(".bk-main"), big = sim && store.get("bigMap", false); $("#bkMap").hidden = $("#bkRooms").hidden = !sim;
+  const sim = BK.mode === "practice", m = $(".bk-main"), still = sim && !missionActive() && isStill(), room = !still || BK.showRoom, big = sim && room && store.get("bigMap", false); $("#bkMap").hidden = $("#bkRooms").hidden = !sim || !room; $(".bk-tab[data-tab=live]").classList.toggle("still", still);
+  const f = $("#bkRoomFold"); f.hidden = !still; f.innerHTML = `${ic("screen")}<span class="grow">${esc(currentWorld().name || "The room")}</span>${ic("chevdown")}`; f.setAttribute("aria-expanded", String(!!BK.showRoom)); f.onclick = () => { BK.showRoom = !BK.showRoom; renderLive(); };
   if (m.classList.contains("big") !== big) { m.classList.toggle("big", big); Blockly.svgResize(BK.ws); roomBar(); }      // the bigger map belongs to Practice
   if (sim) drawMap();
   $("#bkValues").classList.toggle("old", !sim && !S.connected);      // the connection is gone: the last values, in grey
@@ -659,11 +724,13 @@ function renderLive() {
   renderNoRobot(); renderParts();
   renderControls(); renderValues(); drawScan();
 }
+/** The program only measures and never drives: its values matter, not the room. */
+const isStill = () => { const n = programNeeds(bkSave()); return !n.needs.has("wheels") && !n.types.has("cam_sees") && n.needs.size > 0; };
 const qIcon = (q) => Q_ICONS[q] || (BOARD_Q.includes(q) ? "cpu" : "activity");
 /** What the robot has, for the side panel: [icon, name, small line, block, its fields] */
 function usableParts(inv) {
   const d = inv.robot?.drive, speed = d?.measured ? `${Math.round(d.top_cm_s)} cm per second` : "speed not measured yet", first = (l) => (l || []).slice(0, 1);
-  return [...connectedQuantities().filter((q) => !BOARD_Q.includes(q)).filter((q) => !AXIS_Q.includes(q)).map((q) => [qIcon(q), cap(qInfo(q)[0]), [...new Set(inv.sources[q].map((x) => x.label))].join(", "), q === "color" ? "color_is" : "sense", q === "color" ? {} : { Q: q }]),
+  return [...robotThings(inv).filter((t) => t.qs?.length || t.says || t.more).map((t) => [t.icon, t.title, t.label, "", {}, t.uses]),
     ...first(inv.cameras).map(() => ["camera", "Camera", "colours, faces, movement", "cam_sees", {}]), ...first(inv.lidars).map((x) => ["radar", "Laser scanner", x.label, "lidar", {}]), ...first(inv.pads).map((x) => ["gamepad", "Controller", x.label, "pad_drive", {}]),
     ...first(inv.displays).map((x) => ["screen", "Display", x.label, "display", {}]), ...inv.serial.filter((x) => x.kind === "values").flatMap((x) => x.names.map((n) => ["usb", n, x.label, "serial", { V: n, P: x.path }])), ...first(inv.servos).map((x) => ["cpu", "Servo board", x.label, "servo", { P: x.id }]),
     d && d.kind !== "none" && ["wheel", "Wheels", speed, "drive_cm", {}], ...(inv.robot?.parts || []).filter((x) => +x.pin > 0).map((x) => ["power", cap(x.name), `pin ${x.pin}`, "pin_set", { P: String(x.pin) }])].filter(Boolean);
@@ -675,11 +742,12 @@ function renderParts() {
   redraw(box, () => {
     box.innerHTML = `<div class="cap"><h3>What ${esc(robotLabel())} has</h3></div>`; if (!inv) return box.append(html("hint", invBusy ? spin("Looking at what it has") : "I could not see what it has."), ...(invBusy ? [] : [again()]));
     const parts = usableParts(inv), short = parts.length > 9 && !Parts.all, free = freePins(inv).length;
-    for (const [i, name, sub, id, fields] of short ? parts.slice(0, 8) : parts) {
-      const row = html("bk-val", `${ic(i)}<span class="grow">${esc(name)}<small>${esc(sub)}</small></span><button class="icon-btn" data-keep="use-${esc(name)}" aria-label="Use ${esc(name)} in the program" title="Use it in the program">${ic("plus")}</button>`); $("button", row).onclick = () => useBlock(id, fields); box.append(row);
+    for (const [i, name, sub, id, fields, uses] of short ? parts.slice(0, 8) : parts) {
+      const row = html("bk-val", `${ic(i)}<span class="grow">${esc(name)}<small>${esc(sub)}</small></span><button class="icon-btn" data-keep="use-${esc(name)}" aria-label="Use ${esc(name)} in the program" title="Use it in the program">${ic("plus")}</button>`); $("button", row).onclick = (e) => (uses ? menuFor(e.currentTarget, useMenu(uses), { title: name }) : useBlock(id, fields)); box.append(row);
     }
     if (!parts.some((p) => p[3] !== "drive_cm" && p[3] !== "pin_set")) box.append(html("hint", "No sensors found. Plug one in, then look again."), again());
-    if (short) { const b = html("link", `Show all ${parts.length}`, "button"); b.dataset.keep = "all"; b.onclick = () => { Parts.all = true; renderParts(); }; box.append(b); }
+    { const l = html("bk-links", ""), b = html("link", `${ic("plus")}Add a sensor`, "button"); b.dataset.keep = "addsensor"; b.onclick = () => addSensor(); l.append(b);
+      if (short) { const all = html("link", `Show all ${parts.length}`, "button"); all.dataset.keep = "all"; all.onclick = () => { Parts.all = true; renderParts(); }; l.append(all); } box.append(l); }
     if (!inv.robot) { const row = html("bk-val", `${ic("wheel")}<span class="grow">Wheels<small>not set up yet</small></span><button class="btn sm" data-keep="setup">Set up</button>`); $("button", row).onclick = () => robotWizard(); box.append(row); }
     if (inv.pins.length) {
       const f = html("bk-val fold", `${ic("cpu")}<span class="grow">Pins</span><small>${free} free</small>${ic("chevdown")}`, "button"); f.dataset.keep = "pins"; f.setAttribute("aria-expanded", String(Parts.pins)); f.onclick = () => { Parts.pins = !Parts.pins; renderParts(); }; box.append(f);
@@ -701,22 +769,42 @@ function renderNoRobot() {
 }
 /** A button that does something for as long as it is held. */
 function holdButton(b, fn) {
-  let on = false; const set = (x) => { if (on === x) return; on = x; b.classList.toggle("held", x); fn(x); };
+  let on = false, since = 0, late = 0; const least = +b.dataset.least || 0, set = (x) => {
+    clearTimeout(late); late = 0; if (!x && on && Date.now() - since < least) { late = setTimeout(() => set(false), least - (Date.now() - since)); return; }      // a short click counts for as long as it takes to notice it
+    if (on === x) { if (x) since = Date.now(); return; } on = x; since = Date.now(); b.classList.toggle("held", x); fn(x); };
   b.onpointerdown = (e) => { if (b.disabled) return; b.setPointerCapture(e.pointerId); set(true); }; b.onpointerup = b.onpointercancel = b.onlostpointercapture = b.onblur = () => set(false);
   b.onkeydown = (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) set(true); } }; b.onkeyup = (e) => { if (e.key === " " || e.key === "Enter") set(false); };
 }
+/** The values of a field of all blocks of some kinds. */
+const blockFields = (types, k) => BK.ws.getAllBlocks(false).filter((b) => types.includes(b.type) && b.isEnabled()).map((b) => b.getFieldValue(k));
+/** The plain numbers in an input of all blocks of some kinds. */
+const blockNumbers = (types, k) => [...new Set(BK.ws.getAllBlocks(false).filter((b) => types.includes(b.type) && b.isEnabled()).map((b) => b.getInputTargetBlock(k)).filter((n) => n?.type === "num").map((n) => Math.round(+n.getFieldValue("NUM"))))].sort((a, b) => a - b);
 /** Pretend values: kept with the program, so they are there from the first moment of the next run. */
 function setFake(k, value) { const f = { ...(BK.meta.fakes || {}) }; if (value === null) delete f[k]; else f[k] = value; if (Object.keys(f).length) BK.meta.fakes = f; else delete BK.meta.fakes; bkSend({ fake: k, value }); changed(); }
 let controlsKey = "";
 /* practice: lowest, highest and usual value of a pretended sensor */
-const FAKE_RANGE = { temperature: [-10, 60, 24], humidity: [0, 100, 45], light: [0, 1000, 300], tilt_fb: [-90, 90, 0], tilt_lr: [-90, 90, 0], shake: [0, 200, 0], pressure: [950, 1050, 1013], voltage: [0, 14, 11.8], current: [0, 2000, 450], battery: [0, 100, 80],
-  people: [0, 3, 0], person_dist: [20, 600, 150], co2: [400, 3000, 650], tvoc: [0, 2000, 120], dust: [0, 200, 8], hottest: [0, 80, 31] };
+const FAKE_RANGE = { temperature: [-10, 60, 24], humidity: [0, 100, 45], light: [0, 1000, 300], tilt_fb: [-90, 90, 0], tilt_lr: [-90, 90, 0], shake: [0, 200, 0], pressure: [950, 1050, 1013], voltage: [0, 14, 11.8], current: [0, 2000, 450], battery: [0, 100, 80], voltage2: [0, 14, 5], current2: [0, 2000, 200], voltage3: [0, 14, 3.3], current3: [0, 2000, 100],
+  people: [0, 3, 0], person_dist: [20, 600, 150], breath: [0, 40, 15], heart: [0, 200, 70], co2: [400, 3000, 650], tvoc: [0, 2000, 120], dust: [0, 200, 8], hottest: [0, 80, 31], moisture: [0, 100, 60], level: [0, 100, 50], sound: [30, 120, 45], gas: [0, 100, 5], uv: [0, 12, 3], wind: [0, 30, 2], angle: [0, 360, 90], ph: [0, 14, 7], tds: [0, 1500, 250], turbidity: [0, 3000, 100], ec: [0, 20, 1.4], water_o2: [0, 15, 8], orp: [-500, 800, 250], water_press: [0, 1000, 200],
+  voc_index: [1, 500, 100], o2: [0, 25, 20.9], co: [0, 1000, 0], o3: [0, 1000, 20], no2: [0, 20, 0], nh3: [0, 100, 0], h2s: [0, 100, 0], h2: [0, 1000, 0], so2: [0, 20, 0], cl2: [0, 20, 0], hcl: [0, 10, 0], hf: [0, 10, 0], ph3: [0, 10, 0],
+  person_dir: [-90, 90, 0], person_speed: [-150, 150, 0], analog: [0, 100, 60], spo2: [70, 100, 98], weight: [0, 1000, 100], rain: [0, 50, 2.5], rain_hour: [0, 50, 0.5],
+  "husky x": [-100, 100, 30], "husky y": [-100, 100, 0], "husky size": [0, 100, 10], "husky turn": [-90, 90, 0], "husky count": [0, 5, 1], storm: [1, 40, 12] };
+/* pretended things that are no measurement of a block: name, unit */
+const FAKE_NAME = { analog: ["analog input", "%"], "husky x": ["HUSKYLENS: left/right", ""], "husky y": ["HUSKYLENS: height", ""], "husky size": ["HUSKYLENS: size", "%"], "husky turn": ["HUSKYLENS: direction", "°"], "husky count": ["HUSKYLENS: things", ""], storm: ["distance of the storm", "km"] };
+
 function renderControls() {
   const sim = BK.mode === "practice", n = programNeeds(bkSave()), fakes = sim ? [...n.needs].filter((x) => x.startsWith("q:") && !["distance", "heading", "turn_rate", "color", ...BOARD_Q].includes(x.slice(2))).map((x) => x.slice(2)) : [];
   const gestures = sim && ["when_motion", "motion_is", "side_up"].some((x) => n.types.has(x)) ? [["shaken", "Shake it"], ["tapped", "Tap it"], ["dropped", "Drop it"], ["turned over", "Turn it over"], ["moved", "Move it"]] : [];
   const flags = sim ? [["motion", "something moves", "cam_move"], ["faces", "a face is visible", "cam_faces"]].filter((x) => n.types.has(x[2])) : [];
+  if (sim && n.needs.has("analog")) fakes.push("analog");
+  if (sim && n.types.has("husky_where")) fakes.push(...new Set(blockFields(["husky_where"], "W").filter((w) => w !== "id").map((w) => "husky " + w)));
+  if (sim && n.types.has("husky_count")) fakes.push("husky count"); if (sim && n.types.has("storm_km")) fakes.push("storm");
+  if (sim) flags.push(...blockNumbers(["husky_sees"], "N").map((x) => ["husky " + x, `HUSKYLENS sees number ${x}`]));
+  const some = (types, k, usual) => { const l = [...new Set(blockFields(types, k))]; return l.length ? l : usual; };
+  const holds = !sim ? [] : [...(n.needs.has("gesture") ? some(["when_gesture"], "G", ["left", "right"]).map((x) => ["hand", x, `Gesture: ${x}`]) : []), ...(n.needs.has("voice") ? some(["when_heard"], "C", ["turn on the light"]).map((x) => ["heard", x, `Say “${x}”`]) : []),
+    ...(n.needs.has("card") ? [["card", "04A1B2C3", "Show a card"], ["card", "7F3D5E21", "Show another card"]] : []), ...blockNumbers(["when_touch", "pad_touched"], "N").map((x) => ["pad " + x, 1, `Touch pad ${x}`]), ...(n.types.has("when_knob") ? [["pressed", 1, "Press the knob"]] : []), ...(n.types.has("when_lightning") ? [["lightning", 1, "Lightning"]] : [])];
+  const noticed = sim && ["when_notice", "notice"].some((x) => n.types.has(x)) ? [...new Set(blockFields(["when_notice", "notice"], "S"))].map((id) => [id === "auto" ? "notice" : "notice " + id, cap(ownOf(id) ? `${ownOf(id).name}: ${entryOf(ownOf(id))?.says || "notices something"}` : "the on/off sensor notices something")]) : [];
   if (sim && ["q:magnet", "q:mag_x", "q:mag_y", "q:mag_z"].some((x) => n.needs.has(x))) flags.push(["a magnet", "a magnet is near"]);
-  const key = JSON.stringify([BK.name, BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, gestures, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
+  const key = JSON.stringify([BK.name, BK.running, sim, n.buttons, n.sliders, n.pins, fakes, flags, gestures, holds, noticed, n.needs.has("pad")]); if (key === controlsKey) return; controlsKey = key;
   const box = $("#bkControls"); box.innerHTML = ""; const off = !BK.running;
   const group = (t) => { const d = document.createElement("div"); d.className = "bk-group"; d.innerHTML = `<div class="h-sub">${t}</div>`; box.appendChild(d); return d; };
   const hold = (b, fn) => { holdButton(b, fn); b.addEventListener("pointerup", () => b.blur()); };      // after a click the space bar stops the robot again
@@ -727,15 +815,16 @@ function renderControls() {
     n.sliders.forEach((name) => slider(g, name, 0, 100, 50, "", (value) => bkSend({ slider: name, value })));
     if (n.needs.has("pad")) { g.insertAdjacentHTML("beforeend", `<div class="bk-pad"><div class="bk-stick" tabindex="0" role="application" aria-label="Joystick, also works with the arrow keys"><i></i></div><div class="bk-btns">${["A", "B", "X", "Y"].map((x) => `<button class="btn" data-pad="${x}" ${off ? "disabled" : ""}>${x}</button>`).join("")}</div></div>`); stick($(".bk-stick", g)); $$("[data-pad]", g).forEach((b) => hold(b, (on) => bkSend({ pad: b.dataset.pad, on }))); }
   }
-  if (fakes.some((q) => FAKE_RANGE[q]) || n.pins.length && sim || flags.length || gestures.length) {
-    const g = group("Pretend sensors");
-    if (gestures.length) { const row = document.createElement("div"); row.className = "bk-btns"; for (const [value, name] of gestures) { const b = document.createElement("button"); b.className = "btn"; b.textContent = name; b.disabled = off; b.title = "Hold it"; hold(b, (on) => bkSend({ fake: "gesture", value: on ? value : null })); row.appendChild(b); } g.appendChild(row); }
+  if (fakes.some((q) => FAKE_RANGE[q]) || n.pins.length && sim || flags.length || gestures.length || holds.length || noticed.length) {
+    const g = group("Pretend sensors"); if (BK.running && !programNeeds(bkSave()).needs.has("wheels")) g.append(html("hint", "Move something here, and see what the program does.", "p"));
+    if (gestures.length) { const row = document.createElement("div"); row.className = "bk-btns"; for (const [value, name] of gestures) { const b = document.createElement("button"); b.className = "btn"; b.textContent = name; b.disabled = off; b.dataset.least = { shaken: 1200, dropped: 500, tapped: 200 }[value] || 900; hold(b, (on) => bkSend({ fake: "gesture", value: on ? value : null })); row.appendChild(b); } g.appendChild(row); }
+    if (holds.length) { const row = document.createElement("div"); row.className = "bk-btns"; for (const [fake, value, name] of holds) { const b = document.createElement("button"); b.className = "btn"; b.textContent = name; b.disabled = off; b.dataset.least = 300; hold(b, (on) => bkSend({ fake, value: on ? value : null })); row.appendChild(b); } g.appendChild(row); }
     const R = FAKE_RANGE;
     for (const q of fakes) if (R[q]) {
-      const mine = BK.meta.fakes?.[q], l = slider(g, qInfo(q)[0], R[q][0], R[q][1], mine ?? R[q][2], qInfo(q)[2], (value) => { l.classList.remove("auto"); setFake(q, value); }, true);
+      const mine = BK.meta.fakes?.[q], l = slider(g, FAKE_NAME[q]?.[0] || qInfo(q)[0], R[q][0], R[q][1], mine ?? R[q][2], FAKE_NAME[q] ? FAKE_NAME[q][1] : qInfo(q)[2], (value) => { l.classList.remove("auto"); setFake(q, value); }, true);
       l.dataset.fake = q; l.classList.toggle("auto", mine == null); l.title = "Move it to pretend a value. Double click: it changes by itself again."; l.ondblclick = () => { l.classList.add("auto"); setFake(q, null); };
     }
-    for (const [k, name] of [...n.pins.map((p) => ["pin " + p, "pin " + p]), ...flags]) { const l = document.createElement("label"); l.className = "check"; l.innerHTML = `<input type="checkbox" ${BK.meta.fakes?.[k] ? "checked" : ""}><span></span>`; $("span", l).textContent = name; $("input", l).onchange = (e) => setFake(k, e.target.checked ? 1 : 0); g.appendChild(l); }
+    for (const [k, name] of [...n.pins.map((p) => ["pin " + p, "pin " + p]), ...flags, ...noticed]) { const l = document.createElement("label"); l.className = "check"; l.innerHTML = `<input type="checkbox" ${BK.meta.fakes?.[k] ? "checked" : ""}><span></span>`; $("span", l).textContent = name; $("input", l).onchange = (e) => setFake(k, e.target.checked ? 1 : 0); g.appendChild(l); }
   }
 }
 function stick(el) {
@@ -752,22 +841,57 @@ function spark(h) {
   return `<svg class="spark" viewBox="0 0 ${w} ${H}" preserveAspectRatio="none" role="img" aria-label="from ${text2(lo)} to ${text2(hi)}"><title>lowest ${text2(lo)}, highest ${text2(hi)}</title><polyline points="${h.map((p) => `${(((p[0] - t0) / dt) * w).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ")}"/></svg>`;
 }
 const text2 = (x) => (typeof x === "number" ? String(Math.round(x * 100) / 100) : x === true ? "yes" : x === false ? "no" : x == null ? "no reading" : String(x));
+/** The limits a program compares a measurement with: {"temperature": [[">", 30]]} */
+function limitsUsed() {
+  const out = {}, add = (q, op, n) => { const v = n?.type === "num" ? +n.getFieldValue("NUM") : NaN; if (Number.isFinite(v)) (out[qInfo(q)[0]] ||= []).push([op, v]); };
+  for (const b of BK.ws?.getAllBlocks(false) || []) { if (b.type === "when_sensor" || b.type === "sense_is") add(b.getFieldValue("Q"), b.getFieldValue("OP"), b.getInputTargetBlock("N")); if (b.type === "compare") { const a = b.getInputTargetBlock("A"); if (a?.type === "sense") add(a.getFieldValue("Q"), b.getFieldValue("OP"), b.getInputTargetBlock("B")); } } return out;
+}
+/** The big graph under a value: highest, lowest, the time, and the limit of the program. */
+function bigGraph(k, h, unit) {
+  const W = 300, H = 110, lim = (limitsUsed()[k] || []).map((x) => x[1]), v = h.map((x) => x[1]), lo0 = Math.min(...v), hi0 = Math.max(...v), near = lim.filter((x) => x >= lo0 - (hi0 - lo0 || 1) * 3 && x <= hi0 + (hi0 - lo0 || 1) * 3), lo = Math.min(lo0, ...near), hi = Math.max(hi0, ...near), t0 = h[0][0], dt = h[h.length - 1][0] - t0 || 1, y = (x) => (hi === lo ? H / 2 : H - 6 - ((x - lo) / (hi - lo)) * (H - 12)), ago = Math.round(dt / 1000), u = unit ? " " + unit : "";
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${near.map((x) => `<line class="lim" x1="0" x2="${W}" y1="${y(x).toFixed(1)}" y2="${y(x).toFixed(1)}"/>`).join("")}<polyline points="${h.map((p) => `${(((p[0] - t0) / dt) * W).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ")}"/></svg><div class="ax"><span>${ago >= 120 ? Math.round(ago / 60) + " minutes ago" : ago + " seconds ago"}</span><span>now</span></div><div class="ax b"><span>lowest ${text2(lo0)}${esc(u)}</span><span>highest ${text2(hi0)}${esc(u)}</span>${lim.length ? `<span class="lim">limit ${lim.map(text2).join(", ")}</span>` : ""}</div>`;
+}
+/** The unit of a value. One that the program shows under a name of its own keeps the unit of its sensor. null: it is no measurement */
+const unitOf = (k, v, u) => { if (typeof v !== "number") return null; if (u === "show") { const q = quantityOf(k); return q ? qInfo(q)[2] : null; } return ["var", "list", "pin", "sent"].includes(u) ? null : u || ""; };
+const valueNumber = (v, u) => (u === null ? text2(v) : text2(u === "cm" || Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10));
+const valueText = (k, v, u0) => { const u = unitOf(k, v, u0); return `${valueNumber(v, u)} ${u || ""}`.trim(); };
+/** The names in the order of the program, all others after them */
+function valueOrder() { const l = (BK.ws?.getBlocksByType("show", true) || []).map((b) => b.getInputTargetBlock("L")).filter((l) => l?.type === "txt").map((l) => l.getFieldValue("TEXT")); return (k) => { const i = l.indexOf(k); return i < 0 ? l.length : i; }; }
+/** What is behind a value: its name is a measurement, or the program shows one under this name. "" for all others. */
+function quantityOf(k) {
+  const q = QUANTITIES.find((x) => x[0].toLowerCase() === k.toLowerCase()); if (q) return q[1];
+  for (const b of BK.ws?.getBlocksByType("show", false) || []) { const x = b.getInputTargetBlock("X"), l = b.getInputTargetBlock("L"); if (x?.type === "sense" && l?.type === "txt" && l.getFieldValue("TEXT") === k) return x.getFieldValue("Q"); } return "";
+}
 let valuesT = 0;
 function renderValues() {
   if (valuesT) return;
   valuesT = setTimeout(() => { valuesT = 0;
-    const box = $("#bkValues"); if (!BK.values.size) { box.innerHTML = ""; return; }
-    for (const el of [...box.children]) if (!BK.values.has(el.dataset.k)) el.remove();
+    const box = $("#bkValues"), wall = $("#bkWall"); wall.hidden = !BK.values.size || !isStill(); if (!wall.hidden && !wall.firstChild) { wall.innerHTML = `${ic("maximize")}<span class="grow">Show them in large</span>`; wall.onclick = valueWall; } drawWall();
+    if (!BK.values.size) { box.innerHTML = ""; return; }
+    const order = valueOrder(); for (const el of [...box.children]) if (!BK.values.has(el.dataset.k) || (el.className === "bk-graph" && BK.graph !== el.dataset.k)) el.remove();
     for (const l of $$("#bkControls .auto[data-fake]")) { const x = BK.values.get(qInfo(l.dataset.fake)[0])?.v; if (typeof x === "number") l.follow(x); }
     for (const [k, { v, u }] of BK.values) {
-      let el = [...box.children].find((x) => x.dataset.k === k);
-      if (!el) { el = document.createElement("div"); el.className = "bk-val"; el.dataset.k = k; const q = QUANTITIES.find((x) => x[0] === k), known = q ? qIcon(q[1]) : /^(pin|servo) /.test(k) ? "power" : u === "var" || u === "list" ? "box" : k === "driving" ? "move" : new RegExp(`\\b(${COLORS.map((c) => c[0]).join("|")}|faces?)\\b`).test(k) ? "camera" : ""; el.innerHTML = `${ic(known || "activity")}<span class="grow"></span><em></em><b></b>`; $(".grow", el).textContent = known && known !== "box" ? cap(k) : k; $(".grow", el).title = k; box.appendChild(el); }
-      const unit = typeof v === "number" && !["var", "list", "show", "pin", "sent"].includes(u); $("b", el).textContent = unit ? `${text2(u === "cm" || Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10)} ${u || ""}`.trim() : text2(v);
+      let el = [...box.children].find((x) => x.dataset.k === k && x.className !== "bk-graph");
+      if (!el) { el = document.createElement("div"); el.className = "bk-val"; el.dataset.k = k; const q = QUANTITIES.find((x) => x[0] === k), known = q ? qIcon(q[1]) : /^(pin|servo) /.test(k) ? "power" : u === "var" || u === "list" ? "box" : k === "driving" ? "move" : new RegExp(`\\b(${COLORS.map((c) => c[0]).join("|")}|faces?)\\b`).test(k) ? "camera" : ""; el.innerHTML = `${ic(known || "activity")}<span class="grow"></span><em></em><b></b>`; el.onclick = () => { if ((BK.hist.get(k)?.length || 0) < 3) return; BK.graph = BK.graph === k ? "" : k; $$(".bk-graph", box).forEach((x) => x.remove()); renderValues(); }; $(".grow", el).textContent = known && known !== "box" ? cap(k) : k; $(".grow", el).title = k; const at = order(k); box.insertBefore(el, [...box.children].find((x) => x.className !== "bk-graph" && order(x.dataset.k) > at) || null); }
+      const mean = meanHtml(quantityOf(k), v); $("b", el).textContent = valueText(k, v, u); if ((el.mean || "") !== mean) { el.mean = mean; $(".mean", el)?.remove(); $(".grow", el).insertAdjacentHTML("beforeend", mean); }
       const h = BK.hist.get(k), pin = /^pin \d+$/.test(k), servo = /^servo /.test(k) && typeof v === "number"; el.classList.toggle("lit", pin && (v === "on" || v === true || v > 0));
-      $("em", el).innerHTML = pin ? '<i class="led"></i>' : servo ? `<svg class="servo" viewBox="0 0 60 34" aria-hidden="true"><path d="M6 30a24 24 0 0 1 48 0"/><line x1="30" y1="30" x2="${(30 - 22 * Math.cos((v * Math.PI) / 180)).toFixed(1)}" y2="${(30 - 22 * Math.sin((v * Math.PI) / 180)).toFixed(1)}"/></svg>` : h && h.length > 2 ? spark(h) : "";
+      $("em", el).innerHTML = pin ? '<i class="led"></i>' : servo ? `<svg class="servo" viewBox="0 0 60 34" aria-hidden="true"><path d="M6 30a24 24 0 0 1 48 0"/><line x1="30" y1="30" x2="${(30 - 22 * Math.cos((v * Math.PI) / 180)).toFixed(1)}" y2="${(30 - 22 * Math.sin((v * Math.PI) / 180)).toFixed(1)}"/></svg>` : h && h.length > 2 ? spark(h) : ""; el.classList.toggle("can", !!h && h.length > 2 && !servo);
+      if (BK.graph === k && h?.length > 2) { const g = $(".bk-graph", el.parentNode) || html("bk-graph", ""); if (el.nextSibling !== g) el.after(g); g.dataset.k = k; g.innerHTML = bigGraph(k, h, unitOf(k, v, u) || ""); }
     }
     $("#bkIdle").hidden = true;
   }, 120);
+}
+/** A program for the sensors that are there: shows them, saves them, and warns where a limit is known. "": there are none. */
+function stationText(inv = BK.inv) {
+  const have = QUANTITIES.map((x) => x[1]).filter((q) => inv?.sources?.[q]?.some((s) => !String(s.id).startsWith("topic:")) && !BOARD_Q.includes(q) && !AXIS_Q.includes(q)), quick = ["turn_rate", "shake", "gforce", "tilt_fb", "tilt_lr", "person_dir", "person_speed"], calm = have.filter((q) => !quick.includes(q)), n = (q) => qInfo(q)[0];
+  const warn = { co2: ["above 1200", "Open a window"], tvoc: ["above 750", "Open a window"], voc_index: ["above 250", "Open a window"], dust: ["above 35", "The air is dusty"], moisture: ["below 30", "The plant is thirsty"], humidity: ["above 70", "It is too damp"], uv: ["above 6", "Stay in the shade"] };
+  const l = (calm.length ? calm : have).flatMap((q) => { const s = inv.sources[q].filter((x) => !String(x.id).startsWith("topic:")); return s.length < 2 ? [{ q, x: n(q), name: n(q) }] : s.map((x, i) => ({ q, x: `${n(q)} from "${x.id}"`, many: 1, name: `${n(q)}, ${s.some((y) => y !== x && y.label === x.label) ? `${i + 1}: ` : ""}${x.label.replace(/"/g, "")}` })); });
+  return l.length ? [`every 2 seconds\n${l.map((r) => `    show ${r.x} as "${r.name}"`).join("\n")}`, `every 60 seconds\n${l.map((r) => `    save ${r.x} to file "my sensors"`).join("\n")}`, ...l.filter((r) => warn[r.q]).map(({ q, x, many, name }) => (many ? `when ${x} is ${warn[q][0].replace("above", "greater than").replace("below", "less than")}\n    pop up "${name}: ${warn[q][1]}"` : `when ${x} goes ${warn[q][0]}\n    pop up "${warn[q][1]}"`))].join("\n\n") : "";
+}
+/** What the program has saved: how much, and a button that shows it. */
+function fileRow() {
+  const box = $("#bkFile"), f = BK.file; box.hidden = !f; if (!f) return;
+  box.innerHTML = `${ic("list")}<span class="grow">${esc(f.name)}<small>${f.lines ? `${f.lines} ${f.lines === 1 ? "line" : "lines"} saved` : "Saving"}</small></span><button class="btn sm">Show</button>`; $("button", box).onclick = () => showTable(f.name, f.mode);
 }
 function logLine(t, level = "say") {
   const box = $("#bkLog"), d = document.createElement("div"); d.className = "l-" + level; d.textContent = t; box.appendChild(d); while (box.children.length > 200) box.firstChild.remove(); box.scrollTop = box.scrollHeight; $("#bkIdle").hidden = true;
@@ -776,16 +900,17 @@ function logLine(t, level = "say") {
    What is connected (shown on the Robot page)
    ===================================================================== */
 let invBusy = null;
-async function loadInventory(announce = false) {
+/** ask: somebody is adding a sensor, so questions are allowed that an Arduino could take for an order. */
+async function loadInventory(announce = false, ask = false) {
   if (!S.connected) return null; if (invBusy) return invBusy;
   invBusy = (async () => {
     const before = BK.inv ? new Set(connectedQuantities()) : null; refreshPage();
     try {
-      const no = autoNo; BK.inv = BK.lastInv = await api("/api/blocks/inventory"); setAuto(BK.inv.autostart_running, no); rememberFace(BK.inv); refreshAll(); checkAutostartCopy().catch(() => {}); offerSetup();
+      const no = autoNo; BK.inv = BK.lastInv = await api("/api/blocks/inventory" + (ask ? "?ask=1" : "")); setAuto(BK.inv.autostart_running, no); rememberFace(BK.inv); refreshAll(); checkAutostartCopy().catch(() => {}); offerSetup();
       const fresh = before ? connectedQuantities().filter((q) => !before.has(q) && !BOARD_Q.includes(q)) : [];
       if (fresh.length) toast(`New: ${fresh.map((q) => qInfo(q)[0]).join(", ")}`, `Found ${BK.inv.sources[fresh[0]][0].label}. Its blocks are under “My robot”.`, { type: "success", actions: [{ label: "Show the blocks", run: showMyRobot }] });
       else if (announce) toast("Looked again", connectedQuantities().length ? `Connected: ${connectedQuantities().map((q) => qInfo(q)[0]).join(", ")}.` : "No new sensors. Check the wires and that the sensor has power.", { type: "success" });
-      if (BK.ws) { BK.ws.refreshToolboxSelection(); BK.ws.getAllBlocks(false).forEach((b) => { for (const f of b.getFields()) if (SmartField && f instanceof SmartField) f.forceRerender(); }); }
+      if (BK.ws) { BK.ws.refreshToolboxSelection(); BK.ws.getAllBlocks(false).forEach((b) => { for (const f of b.getFields()) if (SmartField && f instanceof SmartField) f.forceRerender(); if (b.type === "sense") showSource(b); }); }
     } catch (e) { if (S.connected) toastErr(e, "Could not look at the robot's devices"); }
     finally { invBusy = null; linkChanged(); }
     return BK.inv;
@@ -810,6 +935,8 @@ async function installHelpers(packages, thenRun) {
 /* =====================================================================
    Type what the robot should do
    ===================================================================== */
+/** A row for a sensor of the catalogue. */
+const sensorRow = (s) => ({ do: () => addSensor("", { sensor: s }), t: s.name, hint: numbersOf(s)[0] || "sensor", icon: sensorIcon(s) });
 const INTO_GAP = "Drop it into a gap of another block";
 /** Put a block where it makes sense: under the selected block, else at the end of the start stack. A value waits below everything. */
 function addNode(json) {
@@ -824,7 +951,7 @@ function addNode(json) {
       if (!c) { let hat = ws.getTopBlocks(true).find((x) => x.type === "when_start"); if (!hat) hat = Blockly.serialization.blocks.append({ type: "when_start", x: 28, y: 24 + (ws.getTopBlocks(false).length > 1 ? ws.getBlocksBoundingBox().bottom : 0) }, ws, { recordUndo: true }); c = deepest(hat.getInput("DO").connection); }
       if (c) c.connect(b.previousConnection);
     }
-    Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40);
+    keepApart(); Blockly.common?.setSelected ? Blockly.common.setSelected(b) : b.select?.(); setTimeout(() => ws.centerOnBlock(b.id, true), 40);
     changed();      // now: the canvas tells it when the page is drawn, and until then another program may be open
     if (d.out && blocksActive()) toast(INTO_GAP, "", { timeout: 5000 }); return b;
   } catch (e) { toastErr(e, "Could not add that block"); } finally { Blockly.Events.setGroup(false); }
@@ -836,11 +963,21 @@ const oneLine = (w) => w.trim().replace(/\b(then|else)\n\s*/g, "$1 ").replace(/\
 function ideasFor(q) {
   q = q.trim(); if (!q) return { sure: false, head: "", node: null, list: [] };
   const u = Lang.understand(q, langOpts()), list = [], add = (n, t) => { if (!list.some((x) => x.t === t)) list.push({ n, t, cat: DEF[n.type]?.cat }); };
+  const quick = speedIdea(q); if (quick) return { sure: false, head: "", node: null, list: [quick] };
+  const m = Lang.quantity(q, true); if (m && !(u.sure && /\s/.test(q) && DEF[u.node.type].out !== "num")) { for (const [t, n] of usesFor(m)) list.push({ n, t: cap(t), cat: DEF[n.type]?.cat }); return { sure: false, head: "", node: null, list }; }      // one measurement: what people do with it
   if (u.node) add(u.node, chainWords(u.node)); for (const x of (u.ideas || []).slice(0, 6)) add(x.node, oneLine(x.words));
   if (u.sure && !/\s/.test(q)) for (const d of Lang.search(q)) if (list.length < 5 && !d.op && !d.hideWords && !["def", "call", "motor_pins"].includes(d.id)) { const n = newBlock(d.id); add(n, chainWords(n)); }      // one word: show what else there is
   const head = u.node ? [u.sure ? "" : u.readAs ? "I read this as" : "I'm not sure. Did you mean", u.note].filter(Boolean).join(". ") : "I'm not sure. Did you mean";
   return { sure: !!(u.node && u.sure), head: list.length && head ? head + (/[.?!]$/.test(head) ? "" : ":") : "", node: u.node || null, list };
 }
+/** "go faster", "speed 80": changes the speed in the program that is open. A row with do() instead of a block, or null. */
+function speedIdea(q) {
+  const t = q.toLowerCase().trim(), m = t.match(/^(?:please )?(?:make it |go |drive |be |a bit |much |robot )*(faster|slower|fast|slow)(?: please)?$|^(speed up|slow down)$|^(?:set |change )?(?:the )?speed(?: to)? (\d{1,3})(?: ?%)?$/); if (!m || !BK.ws) return null;
+  const of = (b) => { const x = b.getInput("S") && WHEEL_SPEED.has(b.type) && b.getInputTargetBlock("S"); return x?.type === "num" ? x : null; }, sel = Blockly.getSelected(), all = (sel && of(sel) ? [sel] : BK.ws.getAllBlocks(false)).map(of).filter(Boolean); if (!all.length) return null;
+  const now = Math.round(+all[0].getFieldValue("NUM")), up = /fast|up/.test(m[1] || m[2] || ""), to = m[3] ? Math.min(100, +m[3]) : up ? Math.min(100, now + 20) : Math.max(10, now - 20); if (to === now) return null;
+  return { t: `Change the speed: ${now} % to ${to} %`, cat: "move", do: () => { Blockly.Events.setGroup(true); for (const x of all) x.setFieldValue(String(m[3] ? to : Math.max(10, Math.min(100, Math.round(+x.getFieldValue("NUM")) + to - now))), "NUM"); Blockly.Events.setGroup(false); changed(); toast(`Speed: ${to} %`, "", { timeout: 2500 }); } };
+}
+const WHEEL_SPEED = new Set(DEFS.filter((d) => (d.cat === "move" || d.wheels) && d.args.S && /\{S\} %/.test(d.text)).map((d) => d.id));
 /** Three sentences this robot can do, for the empty field. */
 function trySentences() {
   const inv = BK.mode === "robot" ? BK.inv : null, wheels = !inv || (inv.robot ? inv.robot.drive?.kind !== "none" : inv.ros), has = (q) => !inv || !!inv.sources[q]?.length;
@@ -850,21 +987,22 @@ function initQuick() {
   const inp = $("#bkSay"), box = $("#bkIdeas"); let ideas = [], sel = 0;
   const row = (x, i) => {
     const d = document.createElement("button"); d.dataset.i = i; d.id = "bkIdea" + i; d.className = "mi" + (i === sel ? " on" : ""); d.setAttribute("role", "option"); d.tabIndex = -1;
-    d.innerHTML = `${x.n ? groupTile(x.cat) : plainTile(x.ex ? "blocks" : "puzzle")}<span class="grow t"></span><small></small>`; $(".t", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d);
+    d.innerHTML = `${x.n || x.cat ? groupTile(x.cat) : plainTile(x.icon || (x.ex ? "blocks" : "puzzle"))}<span class="grow t"></span><small></small>`; $(".t", d).textContent = x.t; $("small", d).textContent = x.hint; d.onmousedown = (e) => { e.preventDefault(); take(x); }; box.appendChild(d);
   };
   const show = () => {
     const q = inp.value.trim(), a = ideasFor(q); ideas = a.list.map((x, i) => ({ ...x, hint: !i && a.sure ? "Enter adds it" : CATS.find((c) => c[0] === x.cat)?.[1] || "" })); sel = a.sure ? 0 : -1; let head = a.head;
     if (!q) { ideas = trySentences().map((t) => { const n = Lang.understand(t, langOpts()).node; return n && { n, t, cat: DEF[n.type]?.cat, hint: "" }; }).filter(Boolean); head = "Try"; }
     else {
+      const parts = !a.sure || looksLikeNumber(q) ? findSensors(q) : [], numbered = looksLikeNumber(q); if (numbered && (parts.length || /^(?:sen|dfr)/i.test(q))) { ideas = parts.slice(0, 4).map(sensorRow); if (!ideas.length) ideas = [{ do: () => addSensor(q), t: `I don’t know ${q}. Tell me what it is`, hint: "Add a sensor", icon: "plus" }]; head = ""; } else if (!a.sure) ideas.push(...parts.slice(0, 2).map(sensorRow));
       const ex = BLOCK_EXAMPLES.find((e) => q.length > 3 && e.title.toLowerCase().includes(q.toLowerCase())); if (ex) ideas.splice(a.node ? 1 : 0, 0, { ex, t: ex.title, hint: "example program" });
-      if (!a.node && /^[a-z][\w ]{1,20}$/i.test(q) && q.split(" ").length <= 3 && okName(q)) ideas.push({ make: q, t: `Make a new block called “${q}”`, hint: "My blocks" });
+      if (!a.node && !numbered && !ideas.some((x) => x.do || x.n) && /^[a-z][\w ]{1,20}$/i.test(q) && q.split(" ").length <= 3 && okName(q)) ideas.push({ make: q, t: `Make a new block called “${q}”`, hint: "My blocks" });
     }
     box.hidden = false; box.innerHTML = !ideas.length ? `<div class="none">I don't know that yet. Try words like drive, turn, wait, if, distance, camera, pin.</div>` : head ? `<div class="none">${esc(head)}</div>` : "";
     ideas.forEach(row); if (q && q.split(/\s+/).length < 3) box.insertAdjacentHTML("beforeend", '<div class="none">Or a whole sentence: if distance is less than 20 then stop</div>'); mark();
   };
   const hide = () => { box.hidden = true; ideas = []; sel = -1; mark(); };
   const mark = () => { for (const c of $$("button", box)) { const on = +c.dataset.i === sel; c.classList.toggle("on", on); c.setAttribute("aria-selected", String(on)); if (on) c.scrollIntoView({ block: "nearest" }); } inp.setAttribute("aria-expanded", String(!box.hidden)); sel >= 0 ? inp.setAttribute("aria-activedescendant", "bkIdea" + sel) : inp.removeAttribute("aria-activedescendant"); };
-  const take = (x) => { if (x.ex) loadExample(x.ex); else if (x.make) { addNode({ type: "def", fields: { F: x.make } }); addNode(newBlock("call", { F: x.make })); } else addNode(x.n); inp.value = ""; inp.focus(); hide(); };
+  const take = (x) => { if (x.do) x.do(); else if (x.ex) loadExample(x.ex); else if (x.make) { addNode({ type: "def", fields: { F: x.make } }); addNode(newBlock("call", { F: x.make })); } else addNode(x.n); inp.value = ""; inp.focus(); hide(); };
   const loadExample = async (ex) => { if (!(await mayLeave())) return; if (BK.running || BK.launching) await stopProgram(); loadProgram(await freeName(ex.title), LangProgram(ex.text)); setTimeout(saveProgram, 80); };
   inp.setAttribute("role", "combobox"); inp.setAttribute("aria-controls", "bkIdeas"); inp.setAttribute("aria-autocomplete", "list"); box.setAttribute("role", "listbox"); box.setAttribute("aria-label", "Ideas");
   const wide = (on) => { inp.closest(".bk-quick").classList.toggle("open", on); inp.placeholder = on ? "Find a block, or say what the robot should do" : "Find or say it"; };
@@ -901,8 +1039,9 @@ function refreshCheck() {
   const empty = !BK.ws.getAllBlocks(false).length; BK.notes = empty ? [] : checkNow();
   const real = BK.notes.filter((n) => n.level !== "tip"), b = $("#bkCheck");
   for (const n of real) BK.ws.getBlockById(n.block)?.setWarningText(n.text, "check");
-  const bad = BK.notes.filter((n) => n.level === "danger").length, t = !BK.notes.length ? "Looks good" : bad ? `${bad} problem${bad === 1 ? "" : "s"}` : `${BK.notes.length} tip${BK.notes.length === 1 ? "" : "s"}`;
-  b.disabled = false; b.setAttribute("aria-label", t); b.className = (real.length ? "warn" : BK.notes.length ? "tips" : "ok"); b.innerHTML = `${ic(real.length ? "warn" : BK.notes.length ? "bulb" : "checkCircle")}<span>${t}</span>`; b.hidden = empty;
+  for (const n of real) { const i = BK.ws.getBlockById(n.block)?.getIcon(Blockly.icons.IconType.WARNING); if (i) i.onClick = () => { $("#bkNotes").hidden = false; BK.noteFirst = n.block; renderNotes(); }; }      // the notes have the button that repairs it
+  const bad = BK.notes.filter((n) => n.level === "danger").length, fix = real.length - bad, t = !BK.notes.length ? "Looks good" : bad ? `${bad} problem${bad === 1 ? "" : "s"}` : fix ? `${fix} thing${fix === 1 ? "" : "s"} to fix` : `${BK.notes.length} tip${BK.notes.length === 1 ? "" : "s"}`;
+  b.disabled = false; b.setAttribute("aria-label", t); b.className = (bad ? "warn bad" : real.length ? "warn" : BK.notes.length ? "tips" : "ok"); b.innerHTML = `${ic(real.length ? "warn" : BK.notes.length ? "bulb" : "checkCircle")}<span>${t}</span>`; b.hidden = empty;
   if (!$("#bkNotes").hidden) renderNotes();
 }
 /** While it runs the same place says so, with the time from the first minute on. */
@@ -915,7 +1054,8 @@ function toggleCheck() { const b = $("#bkNotes"); if (!b.hidden) return hideChec
 function hideCheck() { $("#bkNotes").hidden = true; }
 function renderNotes() {
   const box = $("#bkNotes"); box.innerHTML = `<div class="row"><b class="grow">${BK.notes.length ? "I looked at your program" : "I looked at your program and found no mistakes."}</b><button class="icon-btn sm" title="Close" aria-label="Close">${icon("x")}</button></div>`; $(".icon-btn", box).onclick = hideCheck;
-  for (const n of BK.notes) {
+  const first = BK.noteFirst; BK.noteFirst = "";
+  for (const n of [...BK.notes].sort((a, b) => (b.block === first && !!first) - (a.block === first && !!first))) {
     const d = document.createElement("div"); d.className = "bk-note " + n.level; d.innerHTML = `${ic(n.level === "tip" ? "bulb" : "warn")}<div><p></p><div class="row gap"></div></div>`; $("p", d).textContent = n.text;
     const add = (l, fn, cls = "") => { const b = document.createElement("button"); b.className = "btn sm " + cls; b.textContent = l; b.onclick = fn; $(".row", d).appendChild(b); };
     if (n.fix) add(n.fix.label, () => fixNote(n), "primary"); if (n.block) add("Show", () => showBlock(n.block)); if (n.level !== "danger") add("Leave it", () => { BK.meta.hush = [...(BK.meta.hush || []), noteKey(n)]; changed(); }, "ghost"); box.appendChild(d);
@@ -926,10 +1066,12 @@ function fixNote(n) {
   if (replaceTree(applyFix(bkSave(), n.fix.ops), "fix")) { hideError(); setTimeout(() => showBlock(n.block), 60); }
 }
 
-async function wordsToBlocks() {
-  const r = checkWords(); if (r.errors.length) return toast("Some lines are not clear yet", "See the notes under the text.", { type: "warn" });
+/** Resolves with true when the blocks are what the words say. */
+async function wordsToBlocks(toRun = false) {
+  const r = checkWords(); if (r.errors.length) { const d = $("#bkWordErrors .bk-werr"); d.scrollIntoView({ block: "center" }); d.classList.remove("nudge"); void d.offsetWidth; d.classList.add("nudge"); return false; }
   if (BK.wordsOld && !(await confirmModal("Replace the newer blocks?", "This program was changed in another window. Your text does not have those changes. The blocks you replace are kept under Earlier versions.", { okLabel: "Replace" }))) return;
-  if (!replaceTree(r.program, "words", true)) return; refreshWords(); toast("Turned into blocks", (r.notes || []).join(" "), { type: "success", timeout: r.notes?.length ? 7000 : 1800 });
+  if (!replaceTree(r.program, "words", true)) return false; refreshWords(); if (toRun !== true || r.notes?.length) toast("Turned into blocks", (r.notes || []).join(" "), { type: "success", timeout: r.notes?.length ? 7000 : 1800 });
+  return true;
 }
 function showPython() { modal({ icon: "fileCode", title: "The Python behind your blocks", subtitle: "For the curious. The blocks write this for you.", wide: true, body: `<pre class="bk-pre">${esc(pythonOf(bkSave()).replace(/^ *at\(.*\)\n/gm, ""))}</pre>`, actions: [{ label: "Close", primary: true, value: 1 }] }); }
 

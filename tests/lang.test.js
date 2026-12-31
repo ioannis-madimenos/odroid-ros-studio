@@ -193,4 +193,20 @@ check("a line that is not clear stays an error, with ideas that fit there", () =
 });
 check("fast enough", () => { const t = Date.now(); for (const [s] of sentences) L.understand(s); const ms = (Date.now() - t) / sentences.length; assert.ok(ms < 30, `${ms} ms`); const t2 = Date.now(); L.understand("drive forward and turn left when i see red and something is close then beep until it is dark or i press the A button and say hello ".repeat(3)); const long = Date.now() - t2; assert.ok(long < 8000, `${long} ms`); });
 check("the tables only name words that exist", () => { for (const w of Object.values(P.hints)) for (const id of w.split(" ")) assert.ok(D.DEF[id], id); });
+check("weight is the scale, until the program makes a name of it", () => { const q = (t) => JSON.stringify(L.program(t).program); for (const t of ["show weight as \"weight\"", "say weight"]) assert.ok(/"sense".*"weight"/.test(q("when the program starts\n    " + t)), t); assert.ok(/"var_get"/.test(q("when the program starts\n    set weight to 5\n    say weight"))); });
+check("what a program calls its own values stays its own", () => {
+  const words = (t) => { const r = L.program(t); assert.deepStrictEqual(r.errors, [], t); return D.toWords(r.program); };
+  assert.ok(!/from auto/.test(words("when the program starts\n    set weight to 70\n    if the weight is greater than 50 then\n        stop driving"))); for (const n of ["the weight", "pulse", "oxygen", "gas", "moisture", "sound level"]) words(`when the program starts\n    set ${n} to 5\n    say ${n}`);
+  assert.ok(/"Q":"heart"/.test(JSON.stringify(L.program("when pulse goes above 100\n    beep").program)));
+});
+check("a sensor's sentence is not changed inside what is said", () => {
+  const o = { senses: { q: [], switches: [{ id: "own:s1", name: "Motion", says: "somebody moves" }], camera: false }, smart: (src, label) => (src === "switch" && label.toLowerCase() === "motion" ? "own:s1" : null) };
+  for (const t of ["when somebody comes say somebody is here", "when the button on pin 16 is pressed say somebody is here"]) { const u = L.understand(t, o); assert.ok(/say "somebody is here"/.test(D.toWords({ blocks: { blocks: [u.node] } })), t + " -> " + D.toWords({ blocks: { blocks: [u.node] } })); }
+});
+check("a condition that has to last needs somebody who looks again", () => { assert.ok(!L.understand("while you see red for 2 seconds drive forward", {}).sure); const u = L.understand("when the plant is dry warn me", {}); assert.ok(u.sure && u.node.type === "when_sensor" && u.node.fields.Q === "moisture"); });
+check("what a value means", () => {
+  const M = require("../static/meaning.js"); for (const [q, l] of Object.entries(M.MEANINGS)) { assert.ok(D.QUANTITIES.some((x) => x[1] === q), q); l.forEach((x, i) => assert.ok(!i || x[0] > l[i - 1][0], q)); }
+  assert.deepStrictEqual([M.meaningOf("co2", 650), M.meaningOf("co2", 1500), M.meaningOf("co2", null), M.meaningOf("co2", NaN), M.meaningOf("temperature", 20), M.meaningOf("battery", 80)], [["fresh air", false], ["open a window", true], null, null, null, null]);
+  for (const q of D.GAS_Q) assert.ok(!M.MEANINGS[q], `${q}: no kind word about a gas that can hurt`);
+});
 console.log(bad ? `${bad} failed` : "all language tests pass"); process.exit(bad ? 1 : 0);

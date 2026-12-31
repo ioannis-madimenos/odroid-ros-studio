@@ -4,7 +4,7 @@
 "use strict";
 
 const Lang = (() => {
-  const D = typeof module !== "undefined" ? require("./blocks_defs.js") : { DEFS, DEF, segments, toWords };
+  const D = typeof module !== "undefined" ? require("./blocks_defs.js") : { DEFS, DEF, segments, toWords, HEARS };
   const P = typeof module !== "undefined" ? require("./blocks_phrases.js") : PHRASES;
   const SAME = {   // other words for the choices in the lists
     "<": ["is less than", "less than", "is below", "below", "is under", "under", "is smaller than", "smaller than", "is closer than", "closer than", "lower than", "is lower than", "<"],
@@ -13,7 +13,7 @@ const Lang = (() => {
     "<=": ["is at most", "<=", "is less than or equal to"], ">=": ["is at least", ">=", "is greater than or equal to"],
     backward: ["back", "backwards", "reverse"], forward: ["ahead", "forwards", "straight", "straight ahead"],
     "tilt_fb": ["tilt", "pitch"], tilt_lr: ["roll"], heading: ["compass", "heading", "direction"], cpu_temp: ["board temperature", "cpu temperature", "processor temperature"], cpu_load: ["board load", "cpu load", "processor load"], light: ["brightness"],
-    distance: ["the distance", "distance in front", "front distance"], temperature: ["the temperature", "temp"], humidity: ["the humidity"], shake: ["shake"], gforce: ["g force"], magnet: ["magnetism", "magnetic field strength"], people: ["how many people"], co2: ["carbon dioxide"], tvoc: ["voc"],
+    distance: ["the distance", "distance in front", "front distance"], temperature: ["the temperature", "temp"], humidity: ["the humidity"], shake: ["shake"], gforce: ["g force"], moisture: ["moisture", "soil humidity"], sound: ["noise level", "sound level"], uv: ["uv"], tds: ["tds", "water purity"], turbidity: ["turbidity"], ec: ["ec value"], wind: ["wind"], gas: ["gas"], magnet: ["magnetism", "magnetic field strength"], people: ["how many people"], co2: ["carbon dioxide"], tvoc: ["voc"], voc_index: ["voc index", "air quality index"], o2: ["oxygen level"], h2s: ["hydrogen sulphide"], so2: ["sulphur dioxide"], voltage2: ["second voltage"], current2: ["second current"], voltage3: ["third voltage"], current3: ["third current"], breath: ["breathing", "breath rate", "respiration rate", "breaths per minute"], heart: ["heartbeat", "pulse", "my pulse", "my heart rate", "heart beat", "pulse rate", "heartbeats per minute", "beats per minute"], spo2: ["spo2", "oxygen saturation", "blood oxygen"], rain: ["rainfall"], weight: ["the weight"], "thumbs up": ["thumb up", "like"], colours: ["colors"], x: ["position"],
     True: ["on", "yes", "true"], False: ["off", "no", "false"] };
   const COMPARE = [["is less than or equal to", "<="], ["is greater than or equal to", ">="], ["is not equal to", "!="], ["is at most", "<="], ["is at least", ">="],
     ...["is less than", "is below", "is under", "is smaller than", "is closer than", "is lower than"].map((w) => [w, "<"]),
@@ -62,6 +62,9 @@ const Lang = (() => {
   };
   const make = (type, fields, inputs) => ({ type, ...(Object.keys(fields).length ? { fields } : {}), ...(Object.keys(inputs).length ? { inputs } : {}) });
 
+  const COMMON = new Set(["people", "level", "angle", "gas", "wind", "sound", "ec", "orp", "breath", "heart"]);      // names inside the app that people also use for their own things
+  const LONG = new Set("distance temperature humidity light tilt_fb tilt_lr turn_rate shake gforce grav_x grav_y grav_z heading magnet mag_x mag_y mag_z people person_dist person_dir person_speed co2 tvoc dust hottest pressure voltage current battery latitude longitude gps_speed satellites altitude cpu_temp cpu_load memory wifi".split(" "));
+  const MAYBE = new Set(D.DEF.sense.args.Q.opts.filter((o) => !LONG.has(o[1])).flatMap((o) => [o[0], ...(COMMON.has(o[1]) ? [] : [o[1]]), ...(SAME[o[1]] || [])]).map((x) => x.toLowerCase()));      // measurements that people also use as names: "set weight to 5" makes a name of it
   const bare = (n) => n.toLowerCase().replace(/^the /, ""), known = (n, ctx) => ctx.vars.has(n) ? n : [...ctx.vars].find((x) => x.toLowerCase() === n.toLowerCase()) || [...ctx.vars].find((x) => bare(x) === bare(n));
   function expr(raw, kind, ctx, depth = 0) {
     let s = raw.trim(); if (!s || depth > 14 || (ctx.work && --ctx.work.left < 0)) return null;
@@ -78,12 +81,14 @@ const Lang = (() => {
     const openEnd = (l) => /[-+*\/×÷]$/.test(l) || (/\b(?:plus|minus|times|divided by)$/i.test(l) && ![...ctx.vars].some((v) => { const b = l.toLowerCase(), x = v.toLowerCase(); return b.endsWith(x) && /(?:^|[-+*\/×÷<>=]|\b(?:plus|minus|times|by|the))\s*$/.test(b.slice(0, b.length - x.length)); }));   // "10 times -5", but a variable may be called "times"
     const two = (word, last) => { for (let i = last ? m.length : 0; last ? i >= 0 : i < m.length; i += last ? -1 : 1) if (at(m, word, i) && i > 0 && !(word === "-" && held(i))) { const r = [s.slice(0, i), s.slice(i + word.length)]; if (r[0].trim() && r[1].trim() && !openEnd(r[0].trim())) return r; } return null; };
     if (kind !== "num") {
+      const long = m.match(/^(.+?)\s+for\s+(\d+(?:\.\d+)?)\s+seconds$/);      // "nobody is here for 600 seconds": all of it has to last
+      if (long && !openEnd(long[1])) { const c = sub(s.slice(0, long[1].length), "bool"); if (c) return make("lasting", {}, { C: put({ k: "bool" }, c), N: put({ k: "num", d: 10 }, numNode(long[2])) }); }
       for (const w of ["or", "and"]) { const p = two(w, true); if (p) { const a = sub(p[0], "bool"), b = sub(p[1], "bool"); if (a && b) return make("logic", { OP: w }, { A: put({ k: "bool" }, a), B: put({ k: "bool" }, b) }); } }
       if (/^not\s/i.test(s)) { const a = sub(s.slice(4), "bool"); if (a) return make("not", {}, { A: put({ k: "bool" }, a) }); }
       if (/^(yes|true)$/i.test(s)) return make("yesno", { V: "True" }, {});
       if (/^(no|false)$/i.test(s)) return make("yesno", { V: "False" }, {});
     }
-    const mine = kind !== "bool" && ctx.given?.size && known(unquote(s), { vars: ctx.given }); if (mine) return make("var_get", { V: mine }, {});      // the program's own names win over the names of sensors
+    const mine = kind !== "bool" && ((ctx.given?.size && known(unquote(s), { vars: ctx.given })) || (MAYBE.has(bare(unquote(s))) && known(unquote(s), ctx))); if (mine) return make("var_get", { V: mine }, {});      // the program's own names win over the names of sensors
     for (const c of compiled) if (c.d.out) { const r = fits(matchDef(c, s, m, ctx, depth)?.node); if (r) return r; }
     if (kind !== "num") for (const [w, op] of COMPARE) {
       const p = two(w); if (!p) continue;
@@ -113,15 +118,16 @@ const Lang = (() => {
       return n && { input: put(a, n) };
     }
     if (a.k === "opt") {
-      const l = s.toLowerCase().replace(/^the /, ""), o = a.opts.find((x) => x[0].toLowerCase() === l || (String(x[1]).toLowerCase() === l && l !== "people") || (SAME[x[1]] || []).includes(l));
+      const l = s.toLowerCase().replace(/^the /, ""), o = a.opts.find((x) => x[0].toLowerCase() === l || (String(x[1]).toLowerCase() === l && !COMMON.has(l)) || (SAME[x[1]] || []).includes(l));
       return o ? { field: o[1] } : null;
     }
     if ((a.k === "smart" || (a.k === "name" && a.group !== "var")) && greedy(s, d.out)) return null;
-    if (a.k === "name" && a.group === "var" && (notName(s) || (!/^"/.test(s) && !(ctx.given && known(s, { vars: ctx.given })) && expr(s, "any", { ...ctx, vars: new Set() }, depth + 1)))) return null;
+    if (a.k === "name" && a.group === "var" && (notName(s) || (!/^"/.test(s) && !MAYBE.has(bare(s)) && !(ctx.given && known(s, { vars: ctx.given })) && expr(s, "any", { ...ctx, vars: new Set() }, depth + 1)))) return null;
     if (a.k === "name") { const n = unquote(s); if (!n || n.length > 40 || (a.group === "var" && !/^"/.test(s) && /["()+*/<>=]|^\d/.test(n))) return null; return { field: (a.group === "var" && known(n, ctx)) || n }; }
     if (a.k === "smart") {
       const n = unquote(s);
       if (a.src === "pin" || (a.src === "servo" && /^(?:on )?(?:pin )?\d+$/i.test(n))) { const p = n.match(/^(?:on )?(?:pin )?(\d{1,2})$/i); return p ? { field: p[1] } : null; }
+      if (a.src === "heard") return D.HEARS.includes(n.toLowerCase()) ? { field: n.toLowerCase() } : null;      // another command would never be heard
       const v = ctx.smart ? ctx.smart(a.src, n, got.Q?.field) : n; if (a.src === "servo" && !/^i2c:/.test(v)) return null; return v == null ? null : { field: v };
     }
     return null;
@@ -199,7 +205,7 @@ const Lang = (() => {
   const hasLooseTail = (n) => Object.values(n.inputs || {}).some((i) => i.shadow?.type === "txt" && / (then|and) |, /.test(i.shadow.fields.TEXT));
   function learn(s, ctx) {
     const v = s.match(/^set\s+"?(.+?)"?\s+to\s/i) || s.match(/\bas\s+"?([\w ]+?)"?$/i) || s.match(/^([\w ]+?)\s*=[^=]/) || s.match(/^change\s+"?(.+?)"?\s+by\s/i) || s.match(/^count\s+(?!with)"?(.+?)"?\s+from\s/i);
-    if (v && !notName(v[1]) && !/^pin\b/i.test(v[1]) && !known(v[1].trim(), ctx)) ctx.vars.add(v[1].trim());
+    if (v && !(MAYBE.has(bare(v[1])) && /^(?:show|learn)\s/i.test(s)) && !notName(v[1]) && !/^pin\b/i.test(v[1]) && !known(v[1].trim(), ctx)) ctx.vars.add(v[1].trim());
   }
 
   /* ---------- whole programs, structure by indentation ---------- */
@@ -294,6 +300,7 @@ const Lang = (() => {
         for (let x = first.next?.block; x; x = x.next?.block) if ((IFS.has(b.type) && IFS.has(x.type)) || (b.type === "for_time" && x.type === "for_time")) return true;
         if (misread(first, loop || LOOPS.has(b.type), typed)) return true;
       }
+      if (typed && b.type === "while" && !loop && b.inputs?.C?.block && has(b.inputs.C.block, new Set(["lasting"]))) return true;      // "while you see red for 2 seconds": no at the first look, so it ends at once
       if (WHEELS.has(b.type)) going = KEEPS.has(b.type) ? b : null; else if (/^wait/.test(b.type)) going = null;
     }
     return false;
@@ -308,6 +315,7 @@ const Lang = (() => {
     each(n, (b) => {
       const d = D.DEF[b.type];
       if (about && b.type === "compare" && b.fields.OP === "=" && ["sense", "lidar", "lidar_at", "lidar_near", "lidar_new_at", "person"].includes(b.inputs?.A?.block?.type)) bad = true;      // "the distance is 20" is never exactly 20
+      if (LOOSE.has(b) && ["save", "show"].some((x) => has(n, new Set([x]))) && b.fields.TEXT.split(/\s*,\s*|\s+and\s+/i).some((x) => quantity(x))) bad = true;      // "save temperature and wetness" would save these words
       if (LOOSE.has(b)) { const t = b.fields.TEXT, m = t.match(/\b([a-z]{3,7}) \d+(?:\.\d+)? seconds$/i); if (CLUE.test(t) || (m && near(lc(m[1]), "every") === 1)) bad = true; }
       if (b.type === "var_set" && LOOSE.has(b.inputs?.X?.shadow || b)) { const m = b.inputs.X.shadow.fields.TEXT.match(/^(.+?) (?:plus|minus|divided by) /i); if (m && [b.fields.V, ...ctx.vars].some((v) => lc(v) === lc(m[1]))) bad = true; }      // "set score to score plus one"
       if (b.type === "call" && !quoted(b.fields.F, typed) && ![...ctx.funcs].some((f) => lc(f) === lc(b.fields.F)) && (/\s/.test(b.fields.F) || /^(?:nothing|it|that|this|something|so)$/i.test(b.fields.F))) bad = true;
@@ -466,7 +474,7 @@ const Lang = (() => {
     const { m, out } = parts(s), clear = out.filter((i) => /^(?:, | then |: | do )/.test(m.slice(i, i + 6))), at0 = [...clear, ...out.filter((i) => !clear.includes(i)).reverse()];
     for (const i of at0) {
       const b = s.slice(i).replace(/^[\s,:]*(?:(?:then|do)\s+(?!\S+$|nothing))?/i, "").replace(/^(?:then|do)\s+(?=\S)/i, (x) => (/^then/i.test(x) ? "" : x)).trim(), h = b && head(s.slice(0, i).replace(/[\s,:]+$/, ""), ctx); if (!h) continue;
-      if (["when", "if", "while"].includes(h.kind) && h.node?.type !== "when_start" && h.n?.type !== "when_start" && !clear.includes(i) && /^for\s/i.test(b)) return null;      // "when nobody is here for 10 minutes turn off the light": after ten minutes, not for ten minutes
+      if (["when", "if", "while"].includes(h.kind) && h.node?.type !== "when_start" && h.n?.type !== "when_start" && !clear.includes(i) && /^for\s/i.test(b)) break;      // "when nobody is here for 10 minutes turn off the light": after ten minutes, not for ten minutes
       if (h.kind === "if") {
         const mm = mask(b), j = mm.search(/(?:^|[ ,])(?:else|otherwise|if not)\b/);
         if (j > 0) {
@@ -483,6 +491,7 @@ const Lang = (() => {
   const TRAIL = /\b(?:when|whenever|as soon as|each time|every time|if|only if|while|as long as|until|every|for|after|forever|all the time|always)\b/g;
   function trailing(s, ctx, memo) {
     const m = mask(s), joined = (x) => JOINED.test(mask(x).replace(/\u0001/g, " ")); let t;
+    const turned = s.match(/^(?:when|whenever|as soon as|if) (.+?)(?:,? then|,)? (alert|warn|notify|tell) me$/i); if (turned) s = `${turned[2]} me when ${turned[1]}`;      // "when the plant is dry warn me"
     const alert = s.match(/^(?:alert|warn|notify|tell) me (?:when|if|as soon as|whenever) (.+)$/i);
     if (alert) { const h = head("when " + alert[1], ctx); if (h) return inside(h, { n: { type: "notify", inputs: { X: { shadow: txtNode(alert[1].replace(/"/g, "'")) } } }, notes: [], eaten: [alert[1]] }, ctx); }
     if ((t = m.match(/^(.+?),? (\S+ times|twice|once)$/))) {
@@ -662,9 +671,39 @@ const Lang = (() => {
 
   /** What a typed sentence means.
       sure: node is meant, Enter may add it. Not sure: node (if any) is a repaired sentence, shown as readAs; ideas are other possibilities. */
+  const PERSON = "(?:somebody|someone|anybody|anyone|a person|people)", NOBODY = "(?:nobody|no one|no person)", ABOUT_HERE = "(?:there|around|near(?:by)?|close(?: by)?|at the door|in front(?: of (?:it|me|you|the (?:robot|sensor|door)))?)";
+  const QWORDS = { "air quality": "tvoc", "bad air": "tvoc", smell: "tvoc", particles: "dust", "fine dust": "dust", "pm2.5": "dust", pm25: "dust", pm: "dust", smoke: "gas", noise: "sound", volume: "sound", sound: "sound", moisture: "moisture", soil: "moisture", plant: "moisture", humidity: "humidity", moist: "humidity", weight: "weight", heartbeat: "heart", pulse: "heart", oxygen: "o2", "oxygen in the air": "o2", monoxide: "co", "rotten eggs": "h2s", ph: "ph", motion: "gforce", gravity: "gforce", magnet: "magnet", uv: "uv", wind: "wind", gas: "gas", heat: "temperature" };
+  /** The measurement that some words name exactly ("CO2", "the temperature", "dust sensor"), or "". loose: also words that only hint at it. */
+  function quantity(text, loose = false) {
+    const t = lc(text).replace(/^(?:the|my) /, "").replace(/ (?:sensor|value|level|measurement)$/, "").trim(), o = D.DEF.sense.args.Q.opts.find((x) => lc(x[0]) === t || lc(x[0]) === lc(text).trim() || (SAME[x[1]] || []).includes(t)); if (o) return o[1];
+    const q = loose && QWORDS[t]; return q && D.DEF.sense.args.Q.opts.some((x) => x[1] === q) ? q : "";
+  }
+  /* "when it hears turn on the light turn on pin 11": the command ends where one of the known ones ends */
+  const HEARD = new RegExp(`\\b(when(?:ever)?) (?:(?:it|the robot) hears|you hear|(?:i|you|somebody|someone) says?)(?: the (?:command|words))? (${[...D.HEARS].sort((a, b) => b.length - a.length).join("|")})(?![\\w-])`, "gi"), HEARD2 = /\b(when(?:ever)?) (?:the robot hears|you hear|(?:i|you|somebody|someone) says?)(?: the (?:command|words))? $/gi;
+  /** What people say -> what the robot can sense. senses: {q: [measurements], switches: [{name, says}], camera}, or null when no robot is known. */
+  function adapt(text, senses) {
+    let t = outsideQuotes(text.replace(/[“”„]/g, '"').replace(/[’‘`]/g, "'"), (s) => { for (const [a, b] of P.early) s = s.replace(a, b); return s.replace(HEARD, (m, w, c) => `${w} it hears "${c.toLowerCase()}"`).replace(HEARD2, "$1 it hears "); });
+    const many = t.match(/^(.*?)\b(save|record|log|show|display)\s+(.+?)(\s+(?:to|in|into)\s+(?:a |the )?file\s+(?:"[^"]*"|[\w-]+))?(\s+every\s.+)?$/i);      // "save temperature, CO2 and dust to file station every 10 seconds"
+    if (many && /,|\band\b/i.test(many[3])) { const l = many[3].split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).filter(Boolean); if (l.length > 1 && l.every((x) => quantity(x))) t = `${many[5] ? many[5].trim() + " " : ""}${many[1]}${l.map((x) => `${/^(?:log|record)$/i.test(many[2]) ? "save" : /^display$/i.test(many[2]) ? "show" : many[2]} ${x}${many[4] ? many[4].replace(/\s+(?:in|into)\s+/i, " to ").replace(/file/i, "file") : ""}`).join(" then ")}`; }
+    if (!senses) return t; const is = (a, b) => new RegExp(`\\b(?:${a}) (?:${b})(?![\\w-])`, "gi"), people = senses.q.includes("people"), eye = (senses.switches || []).find((x) => /^some/.test(x.says));
+    const SAID = /(\b(?:say|speak|pop up|write|print|display|notify(?: me)?)\s(?!(?:when|whenever|if|while|until)\b|\()[^(]*?(?=[,;]|\b(?:when|whenever|if|while|until|then|else|otherwise|as soon as)\b|$))/i;      // these words are said, not asked
+    return outsideQuotes(t, (all) => all.split(SAID).map((s, i) => {
+      if (i % 2) return s;
+      if (people) {
+        s = s.replace(is(`there (?:is|are)`, `${PERSON}(?: ${ABOUT_HERE})?`), "somebody is here").replace(is(`there (?:is|are)`, `${NOBODY}(?: ${ABOUT_HERE})?`), "nobody is here").replace(is(PERSON, `(?:is|are) ${ABOUT_HERE}`), "somebody is here").replace(is(NOBODY, `(?:is|are) ${ABOUT_HERE}`), "nobody is here").replace(is(PERSON, "comes? (?:near(?:er)?|closer?)"), "somebody comes");
+        if (!senses.camera) s = s.replace(is(PERSON, "(?:moves?|(?:is|are) moving)"), "somebody is here");
+      } else if (eye) {
+        const n = `"${eye.name}"`, here = `(?:is|are) (?:here|in the room|moving|${ABOUT_HERE})|moves?|walks? (?:by|past|in)|passes(?: by)?`, sees = /(?:motion|movement) (?:is )?(?:detected|seen|noticed)|there is (?:some |any )?(?:motion|movement)/gi;
+        s = s.replace(new RegExp(`\\b(when(?:ever)?) ${PERSON} (?:comes?(?: in| near| closer?| into the room| here)?|enters?(?: the room)?|arrives?|appears?)\\b`, "gi"), `$1 ${n} notices something`).replace(new RegExp(`\\b(when(?:ever)?) (?:${PERSON} (?:leaves?(?: the room)?|goes? (?:away|out)|is gone)|${NOBODY} is (?:here|there|in the room))(?! for\\b)`, "gi"), `$1 ${n} is quiet again`)
+          .replace(is(PERSON, here), `${n} notices something`).replace(is(NOBODY, `is (?:here|in the room|${ABOUT_HERE})|moves`), `not ${n} notices something`); if (!senses.camera) s = s.replace(sees, `${n} notices something`).replace(/\bsomething moves\b/gi, `${n} notices something`);
+      }
+      for (const x of senses.switches || []) if (x !== eye && x.says && !(x.says === "a magnet is near" && senses.q.includes("magnet"))) s = s.replace(new RegExp(`(?<![\\w"])(?:${x.says.replace(/^it /, "(?:it|the sensor) ").replace(/^a /, "(?:a|the) ")})(?![\\w"])`, "gi"), `"${x.name}" notices something`);
+      return s;
+    }).join(""));
+  }
   const WORK = 20000;      // a very long sentence must not freeze the page
   function understand(text, opts = {}) {
-    const ctx = Object.assign(context(opts), { loop: opts.loop, seen: new Map(), work: { left: WORK } }), memo = new Map(), none = { node: null, sure: false, readAs: "", note: "", ideas: [] }; text = String(text).trim().slice(0, 300); if (!text) return none;
+    const ctx = Object.assign(context(opts), { loop: opts.loop, seen: new Map(), work: { left: WORK } }), memo = new Map(), none = { node: null, sure: false, readAs: "", note: "", ideas: [] }; text = adapt(String(text).trim().slice(0, 300), opts.senses); if (!text) return none;
     const done = (r, sure) => ({ node: r.n, sure, readAs: sure ? "" : oneLine(wordsOf(r.n)), note: r.notes.join(" "), ideas: [] });
     const r = U(text, ctx, memo); if (r && ctx.work.left >= 0 && (r.strict || complete(r, text)) && !misread(r.n, opts.loop, text)) return done(r, true);      // out of patience: some readings were not tried, so never sure
     if (opts.ideas === false) return none;
@@ -685,14 +724,16 @@ const Lang = (() => {
     if (w) for (const t of [`wait until ${w[3]} then ${w[1]}`, `if ${w[3]} then ${w[1]}`]) { const r = understand(t, { ...opts, ideas: false }); if (r.sure) list.unshift(wordsOf(r.node)); }
     if (w) list.splice(0, 2, ...list.slice(0, 2).reverse());
     const fits = (t) => { const r = program(t, { ...opts, strict: true }), b = r.program.blocks.blocks; return !r.errors.length && b.length === 1 && loadable(b[0], !nested); };
+    const starts = /^\s*(?:when|whenever|if|every|while|repeat)\b/i, keeps = list.filter((x) => starts.test(x)); if (starts.test(s) && keeps.length) list.splice(0, list.length, ...keeps);      // "when shaken stop" must not become just "stop"
     return { line: l.no, text: s, ideas: list.filter((x, i) => list.indexOf(x) === i && fits(x)).slice(0, 3).map((words) => ({ words })) };
   }
 
   /* ---------- search ---------- */
-  const WORDS = { led: "pin_set pin_blink pin_dim", light: "pin_set pin_blink sense", lamp: "pin_set", motor: "drive motor_pins pin_dim", wheel: "drive steer", obstacle: "explore when_sensor sense", avoid: "explore", sonar: "ultra",
+  const WORDS = { gesture: "when_gesture last_gesture", hand: "when_gesture", wave: "when_gesture", voice: "when_heard last_heard", hear: "when_heard", listen: "when_heard", command: "when_heard last_heard", huskylens: "husky_sees husky_look husky_where husky_learn husky_count", husky: "husky_sees husky_look husky_where", card: "when_card card_no", rfid: "when_card card_no", nfc: "when_card card_no", tag: "when_card husky_look",
+    lightning: "when_lightning storm_km", storm: "when_lightning storm_km", thunder: "when_lightning", scale: "scale_empty scale_cal scale", weigh: "scale_empty scale_cal sense", weight: "sense scale_empty scale_cal", heart: "sense", pulse: "sense", rain: "sense when_sensor", knob: "when_knob sense", led: "pin_set pin_blink pin_dim", light: "pin_set pin_blink sense", lamp: "pin_set", motor: "drive motor_pins pin_dim", wheel: "drive steer", obstacle: "explore when_sensor sense", avoid: "explore", sonar: "ultra",
     ultrasonic: "ultra", hcsr04: "ultra", imu: "sense", gyro: "sense turn", tilt: "sense", gps: "sense", loop: "forever repeat", thermostat: "regulate", fan: "regulate pin_set", joystick: "pad_drive pad_axis", remote: "pad_drive scr_button",
     music: "beep buzzer", sound: "beep speak buzzer", arduino: "serial serial_send", esp32: "topic_val serial", pico: "topic_val serial", lidar: "lidar lidar_near lidar_zone room_learn lidar_new explore follow_wall", laser: "lidar lidar_near lidar_at lidar_zone", radar: "person_here person when_person", mmwave: "person_here person when_person", presence: "person_here when_person", person: "person_here person when_person cam_faces", people: "person_here when_person sense passes", intruder: "lidar_new when_person room_learn", visitor: "passes when_person", count: "passes lidar_things count var_change", counter: "passes var_change",
-    magnet: "when_magnet magnet_near sense", magnetometer: "when_magnet compass_point compass_cal", compass: "compass_point sense compass_cal face", gravity: "side_up sense motion_is", accelerometer: "when_motion motion_is sense", gyroscope: "sense when_motion", imu: "when_motion motion_is sense", shake: "when_motion motion_is", tap: "when_motion", drop: "when_motion", fall: "when_motion motion_is", tilt: "sense motion_is set_level", tof: "sense passes", level: "motion_is set_level side_up", stairs: "climbed", lift: "climbed", elevator: "climbed", air: "sense", graph: "show", chart: "show", excel: "save", log: "save say", ball: "follow_color cam_sees",
+    magnet: "when_magnet magnet_near sense", magnetometer: "when_magnet compass_point compass_cal", compass: "compass_point sense compass_cal face", gravity: "side_up sense motion_is", accelerometer: "when_motion motion_is sense", gyroscope: "sense when_motion", imu: "when_motion motion_is sense", shake: "when_motion motion_is", lift: "when_motion", lifted: "when_motion", pick: "when_motion", picked: "when_motion", pir: "when_notice notice", motion: "when_notice notice when_motion", movement: "when_notice notice when_motion", door: "when_notice when_magnet", touch: "when_touch pad_touched when_notice notice", water: "when_notice sense", soil: "sense when_sensor", plant: "sense when_sensor", moisture: "sense when_sensor", alarm: "notify beep when_sensor", learn: "learn_state looks_like", teach: "learn_state looks_like", recognize: "looks_like state_now", unusual: "unusual", strange: "unusual", csv: "save", file: "save", table: "save", spreadsheet: "save", record: "save", tap: "when_motion", drop: "when_motion", fall: "when_motion motion_is", tilt: "sense motion_is set_level", tof: "sense passes", level: "motion_is set_level side_up", stairs: "climbed", lift: "climbed", elevator: "climbed", air: "sense", graph: "show", chart: "show", excel: "save", log: "save say", ball: "follow_color cam_sees",
     face: "cam_faces", button: "when_pinbutton scr_button pin_button", variable: "var_set var_change", function: "def call", oled: "display", screen: "display scr_button", potentiometer: "analog", voltage: "sense analog" };
   function search(q) {
     const words = tidy(q).toLowerCase().replace(/\bcolor\b/g, "colour").replace(/"[^"]*"/g, " ").split(/[^\p{L}\p{N}/%]+/u).filter((w) => w.length > 1 && !/^\d+$/.test(w)); if (!words.length) return [];
@@ -707,7 +748,7 @@ const Lang = (() => {
       return { d, score: score - d.text.length / 200 };
     }).filter((x) => x.score > 0.9).sort((a, b) => b.score - a.score).map((x) => x.d);
   }
-  return { program, sentence: (s, opts = {}) => several(s, context(opts), 0), understand, search, tidy };
+  return { quantity, adapt, program, sentence: (s, opts = {}) => several(s, context(opts), 0), understand, search, tidy };
 })();
 
 if (typeof module !== "undefined") module.exports = Lang;

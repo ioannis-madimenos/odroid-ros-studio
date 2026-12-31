@@ -99,20 +99,51 @@ class WhichChip(Base):
                 (0x5B, Chip({0x20: b"\x81\x12"}), "ccs811"), (0x5A, Chip(), "mlx90614"), (0x5B, Chip(), None), (0x58, Chip(answers={b"\x20\x2F": hx("0042DE")}), "sgp30"),
                 (0x62, Chip(answers={b"\xE4\xB8": hx("8000A2")}), "scd4x"), (0x12, Chip(raw=Air.DUST), "pmsa003i"), (0x10, Chip({0x3C: b"LUNA"}), "tfluna"),
                 (0x10, Chip(answers={hx("5A04015F"): hx("5A070103000267")}), "tfmini"), (0x29, Chip({0xC0: b"\xEE\xAA\x10"}), "vl53l0x"), (0x29, Chip({0: b"\xA0"}), "bno055"),
-                (0x29, Chip({0x92: b"\x44"}), "tcs34725"), (0x29, w(regs={0x10F: b"\xEA\xCC"}), "vl53l1x"), (0x29, w(regs={0: b"\xB4"}), "vl6180x"), (0x69, Heat.chip(), "amg8833"), (0x68, Heat.chip(), "amg8833")):
+                (0x29, Chip({0x92: b"\x44"}), "tcs34725"), (0x29, w(regs={0x10F: b"\xEA\xCC"}), "vl53l1x"), (0x29, w(regs={0: b"\xB4"}), "vl6180x"), (0x29, w(regs={0x10F: b"\xEB\xAA"}), "vl53l4cd"),
+                (0x11, Chip({0: hx("110110")}), "urm09"), (0x12, Chip({0: hx("120210")}), "urm13"), (0x11, Chip({0x40: b"\x32"}), "bmm150"), (0x2A, Chip({0: b"\x83", 0x22: hx("1E005802"), 0x26: b"\1"}), "c4001i2c"),
+                (0x2B, Chip({0: b"\x81", 0x20: hx("0705640400 1E0058025802")}), "c4001i2c"), (0x70, Chip({0: hx("06800064")}), "srf"), (0x77, Chip({0: hx("06800064")}), "srf"), (0x77, Chip({0xD0: b"\x58"}), "bmx280"),
+                (0x69, Heat.chip(), "amg8833"), (0x68, Heat.chip(), "amg8833"),
+                (0x1D, Chip({0: hx("C0004373")}), "raingauge"), (0x54, Chip({0: hx("01F63343")}), "rotary"), (0x57, Chip({4: hx("0020000300000100")}), "heart"), (0x39, Chip({0x92: b"\xAB"}), "apds9960"),
+                (0x5B, Chip({0x5C: hx("1024")}), "mpr121"), (0x03, Chip({0: hx("2422C2000000003F00")}), "storm")):      # the others are in test_sensors_clever.py
             self.assertEqual(self.found(addr, chip), kind, (hex(addr), kind))
+
+    @staticmethod
+    def newer():
+        """Chips with a name of their own, on addresses that others use, too."""
+        a = lambda **k: Chip(answers={hx(q[1:]): hx(v) for q, v in k.items()})  # noqa: E731
+        ti = lambda who: a(_FE="5449", _FF=who)  # noqa: E731
+        return ((0x0A, Chip({0: b"\xDD"}), "bma220"), (0x0E, Chip({0: b"\x10"}), "ist8310"), (0x0D, Chip({0: b"\x10", 0x0D: b"\xFF"}), "qmc5883"), (0x0C, Chip({0: b"\x48"}), None), (0x0F, a(_3E="22", _4E="02", _80="03"), "mlx90393"),
+                (0x10, Chip({1: b"\xDF\x10"}), "dfr0566"), (0x10, Chip({0x0C: b"\x26"}), "veml6075"), (0x10, Chip({7: b"\x81\xC4"}), "veml7700"), (0x14, Chip({0: b"\x90"}), "bma400"), (0x15, Chip({2: b"\x33"}), "bmm350"),
+                (0x19, Chip({0x0F: b"\x44"}), "lis2dw12"), (0x18, Chip({0x0F: b"\x32"}), "lis331"), (0x18, Chip({0: b"\x1E"}), "bmi088"), (0x1C, a(_01="4333", _02="1C00", _06="B200"), "sen0540"),
+                (0x29, Chip({0xB2: b"\x50"}), "tsl2591"), (0x29, Chip({0x86: b"\xA0\x05"}), "ltr329"), (0x29, Chip({0x8A: b"\x50"}), "tsl2561"), (0x49, Chip({0x8A: b"\x10"}), "tsl2561"),
+                (0x36, Chip({8: b"\0\x03", 0x0C: b"\x97\x1C"}), "max1704x"), (0x36, Chip({0x0B: b"\x27", 0x0C: b"\x04\0\x04"}), "as5600"), (0x36, Chip({0x0B: b"\x07"}), None),
+                (0x38, Chip({0x40: b"\x0B", 0x92: b"\xE0"}), "bh1745"), (0x39, Chip({0x40: b"\x8B", 0x92: b"\xE0"}), "bh1745"), (0x39, Chip({0x92: b"\x24"}), "as7341"), (0x39, Chip({0x80: b"\0\xFF", 0x92: b"\xAB"}), "apds9960"),
+                (0x53, Chip({6: b"\xB2"}), "ltr390"), (0x53, Chip({6: b"\xB1"}), "ltr308"), (0x53, Chip({6: b"\xB2\xFF"}), None), (0x40, ti("2260"), "ina226"), (0x4F, ti("2270"), "ina260"), (0x41, ti("3220"), "ina3221"),
+                (0x44, a(_3E="5449", _3F="2281"), "ina228"), (0x40, ti("1050"), "hdc1080"), (0x4A, Chip({7: b"\xFF"}), "max44009"), (0x4B, a(_00="0100", _02="8000", _03="7FFF"), "ads1115"), (0x48, a(_00="0100", _02="0000", _03="8000"), "ads1115"),
+                (0x68, Chip({0x75: b"\x47"}), "icm42688"), (0x69, Chip({0x75: b"\x42"}), "icm42688"), (0x68, Chip({0x75: b"\x67"}), "icm42670"), (0x68, Chip({0: b"\xD8"}), "bmx160"), (0x69, Chip({2: b"\x43"}), "bmi323"),
+                (0x68, Chip({0: b"\xD8", 0x75: b"\x70"}), "mpu"), (0x69, Chip({2: b"\x43", 0x75: b"\x71"}), "mpu9250"), (0x68, Chip({0: WhichChip.CLOCK, 0x75: b"\x47"}), "ds3231"),
+                (0x6B, Chip({0x0F: b"\x68"}), "lsm9ds1"), (0x6A, Chip({0: b"\x05\x7C"}), "qmi8658"))
+
+    def test_the_newer_chips(self):
+        for addr, chip, kind in self.newer():
+            self.assertEqual(self.found(addr, chip), kind, (hex(addr), kind))
+            if kind:
+                self.assertEqual([x for x in chip.log if x[1]], [], ("looking wrote into it", kind))
 
     def test_unknown_chips_stay_unknown(self):
         for addr in rt.I2C_ADDRS:
             for fill in (b"\0", b"\xFF"):
                 got = self.found(addr, Chip({0: fill * 256}, raw=fill * 32))
-                self.assertIn(got, {None, {0x0D: "qmc5883", 0x23: "bh1750", 0x5C: "bh1750", 0x38: "aht20", 0x3C: "ssd1306", 0x3D: "ssd1306", 0x5A: "mlx90614"}.get(addr),
+                self.assertIn(got, {None, {0x0D: "qmc5883", 0x23: "bh1750", 0x5C: "bh1750", 0x38: "aht20", 0x3C: "ssd1306", 0x3D: "ssd1306", 0x5A: "mlx90614", 0x64: "voice"}.get(addr),      # it has no name inside and says 0 when it hears nothing
                                     "lm75" if 0x48 <= addr <= 0x4B else None}, hex(addr))
 
     def test_looking_changes_nothing(self):
         """A question must never write into another chip on the same address."""
         for addr, chip in ((0x29, Chip({0xC0: b"\xEE\xAA"})), (0x29, Chip({0: b"\xA0"})), (0x29, Chip({0x92: b"\x44"})), (0x5A, Chip()), (0x68, Chip({0: self.CLOCK})), (0x53, Chip({0: b"\xE5"})),
-                           (0x58, Chip({0x10: b"\x23"})), (0x1E, Chip({0x0A: b"H43"})), (0x30, Chip()), (0x12, Chip(raw=Air.DUST))):
+                           (0x58, Chip({0x10: b"\x23"})), (0x1E, Chip({0x0A: b"H43"})), (0x30, Chip()), (0x12, Chip(raw=Air.DUST)),
+                           (0x11, Chip({0: hx("110110")})), (0x12, Chip({0: hx("120210")})), (0x2A, Chip({0: b"\x83", 0x22: hx("1E005802")})), (0x32, Chip({0: hx("45592304311226")})), (0x33, Chip()),
+                           (0x70, Chip({0: hx("06800064")})), (0x77, Chip({0xD0: b"\x58"})),
+                           (0x5A, Chip({0x20: b"\x81\x12"})), (0x57, Chip({4: hx("0020000300000100")})), (0x65, Chip()), (0x76, Chip({0xD0: b"\x60"}))):
             self.found(addr, chip)
             self.assertEqual([x for x in chip.log if x[1]], [], hex(addr))
 
@@ -186,7 +217,7 @@ class LooseWires(Base):
 
     def setUp(self):
         super().setUp()
-        for name, value in (("_devices", {}), ("_cache", {}), ("_motion_now", []), ("inventory", lambda: {"sources": {"gforce": [{"id": self.ID}]}, "lidars": []})):
+        for name, value in (("_devices", {}), ("_cache", {}), ("_motion_now", []), ("inventory", lambda: {"sources": {"gforce": [{"id": self.ID}], "grav_x": [{"id": self.ID}]}, "lidars": []})):
             p = mock.patch.object(rt, name, value)
             p.start()
             self.addCleanup(p.stop)

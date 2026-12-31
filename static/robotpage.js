@@ -13,22 +13,45 @@ const lockAttr = (off = robotLocked()) => (off ? 'disabled title="Stop the progr
 /* =====================================================================
    What the robot has
    ===================================================================== */
-const Q_ICONS = { distance: "ruler", temperature: "thermo", light: "bulb", battery: "power", voltage: "power", latitude: "pin", heading: "compass", magnet: "magnet", people: "person", person_dist: "person", person_dir: "person", person_speed: "person", hottest: "thermo", co2: "cloud", tvoc: "cloud", dust: "cloud", gforce: "move" };
+const Q_ICONS = { distance: "ruler", temperature: "thermo", light: "bulb", battery: "power", voltage: "power", current: "power", voltage2: "power", current2: "power", voltage3: "power", current3: "power", latitude: "pin", heading: "compass", magnet: "magnet", people: "person", person_dist: "person", person_dir: "person", person_speed: "person", hottest: "thermo", co2: "cloud", tvoc: "cloud", dust: "cloud", gas: "cloud", gforce: "move", moisture: "drop", ph: "drop", tds: "drop", turbidity: "drop", ec: "drop", water_o2: "drop", orp: "drop", water_press: "drop", sound: "sound", wind: "wind", uv: "bulb", angle: "loop", level: "activity", breath: "wind", heart: "activity", spo2: "activity", weight: "box", rain: "drop", rain_hour: "drop", voc_index: "cloud", ...Object.fromEntries(GAS_Q.map((q) => [q, "cloud"])) };
 const qName = (q) => (q === "color" ? "colour" : qInfo(q)[0]);
-/** One entry per device: {icon, name, small, uses: [[label, block, fields]] (what + offers), reads (see sensorsCode()), wire (it hangs on the I2C pins), part (its place in the named pins), setup (the key of a small board)} */
+/** A short name for a device by what it measures. */
+function thingTitle(qs, says) {
+  const has = (...l) => l.every((q) => qs.includes(q)), gas = qs.find((q) => GAS_Q.includes(q)); if (says) return "Yes or no"; if (gas) return cap(qName(gas));
+  return has("gforce") ? (has("heading") ? "Movement, tilt and compass" : "Movement and tilt") : has("people") ? "People" : has("latitude") ? "Place (GPS)" : has("heading") ? (has("magnet") ? "Compass and magnets" : has("tilt_fb") ? "Tilt and compass" : "Compass") : has("co2", "tvoc") ? "Air quality" : has("temperature", "humidity") && qs.length < 4 ? (has("pressure") ? "Weather" : "Temperature and humidity") : has("voltage", "current") ? "Voltage and current" : cap(qs.slice(0, 3).map(qName).join(", "));
+}
+/** What people do with a device: [[label, node]]. Complete pieces of a program first. */
+function thingUses(t) {
+  const many = (q) => (BK.inv?.sources?.[q] || []).length > 1, src = (q) => (many(q) ? t.src : "auto"), say = (type, fields, text) => ({ type, fields, inputs: { DO: { block: newBlock("say", {}, { X: { shadow: { type: "txt", fields: { TEXT: text } } } }) } } }), show = (q) => usesFor(q, src(q))[0], qs = t.qs.filter((q) => !AXIS_Q.includes(q));
+  if (t.qs.includes("grav_x")) return [["When it gets shaken", say("when_motion", { E: "shaken" }, "Hey!")], ["When it gets moved", say("when_motion", { E: "moved" }, "Somebody moves me.")], ["When it is turned over", say("when_motion", { E: "turned over" }, "Help!")], show("tilt_fb"), show("tilt_lr"), ...(qs.includes("heading") ? [show("heading")] : []), ["Is it standing still?", { type: "motion_is", fields: { E: "still" } }]];
+  if (qs.includes("people")) return [["When somebody comes", say("when_person", { E: "comes" }, "Hello!")], ["When somebody leaves", say("when_person", { E: "leaves" }, "Goodbye!")], show("people"), ...["person_dist", "heart", "breath"].filter((q) => qs.includes(q)).map(show), ["Is somebody here?", { type: "person_here" }]];
+  if (qs.includes("magnet")) return [["When a magnet comes near", say("when_magnet", { E: "near" }, "A magnet!")], ...(qs.includes("heading") ? [show("heading"), ["The compass point (north, east …)", { type: "compass_point" }]] : [])];
+  return qs.length === 1 ? usesFor(qs[0], src(qs[0]), t.own ? t.label : "") : [...qs.slice(0, 4).flatMap((q) => usesFor(q, src(q)).slice(0, qs.length > 2 ? 1 : 2)), ...(qs.length > 2 ? qs.slice(0, 3).map((q) => usesFor(q, src(q))[1]) : [])];
+}
+/** What people do with the sensors that think: need -> {icon, does, uses} */
+const EXTRA_USES = Object.fromEntries([["gesture", "activity", "gestures", ["When a gesture is made", "when_gesture"], ["The last gesture", "last_gesture"]], ["voice", "sound", "spoken commands", ["When it hears a command", "when_heard"], ["The last spoken command", "last_heard"]],
+  ["husky", "camera", "faces, lines, colours, objects, tags", ["Choose what it looks for", "husky_look"], ["Does it see number 1?", "husky_sees"], ["Where is it?", "husky_where"]], ["card", "key", "cards", ["When a card is shown", "when_card"], ["The number of the card", "card_no"]],
+  ["touchpad", "power", "touch pads", ["When a pad is touched", "when_touch"], ["Is a pad touched?", "pad_touched"]], ["knob", "power", "a press", ["When the knob is pressed", "when_knob"]], ["lightning", "warn", "lightning", ["When lightning strikes", "when_lightning"], ["How far away is the storm?", "storm_km"]]]
+  .map(([need, icon, does, ...uses]) => [need, { icon, does, uses }]));
+/** One entry per device: {icon, name, small, uses: [[label, block, fields] or [label, node]] (what + offers), qs (what it measures), title (short), label (its own name), own (its id in robot.sensors), says (an on/off sensor), reads (see sensorsCode()), wire (it hangs on the I2C pins), part (its place in the named pins), setup (the key of a small board)} */
 function robotThings(inv = BK.inv) {
   const out = [], by = new Map(), ahead = frontId(inv), have = inv.sources || {}, found = {};
   const read = (q, s) => {      // one key for each: two sensors can measure the same
     const base = have[q].length > 1 ? `${qName(q)}, ${s.label}` : qName(q); found[base] = (found[base] || 0) + 1;
     return { key: found[base] > 1 ? `${base} ${found[base]}` : base, q, id: s.id, unit: q === "color" ? "" : qInfo(q)[2] };
   };
-  const use = (q, s) => [qName(q), q === "color" ? "color_is" : "sense", q === "color" ? {} : { Q: q, ...(have[q].length > 1 ? { SRC: s.id } : {}) }];
   for (const q of [...QUANTITIES.map((x) => x[1]).filter((x) => !BOARD_Q.includes(x)), "color"]) for (const s of have[q] || []) {
     if (String(s.id).startsWith("lidar:")) continue; const k = String(s.id).split("#")[0] + "|" + s.label, wire = k.startsWith("i2c:");
-    if (!by.has(k)) { by.set(k, { icon: Q_ICONS[q] || "activity", names: [], small: s.label, wire, uses: [], reads: [] }); out.push(by.get(k)); }
-    const t = by.get(k); if (!AXIS_Q.includes(q)) t.names.push(qName(q)); t.uses.push(use(q, s)); t.reads.push(read(q, s)); if (s.id === ahead) t.small += ", looks ahead";
+    if (!by.has(k)) { by.set(k, { icon: Q_ICONS[q] || "activity", names: [], small: s.label, label: s.label, wire, uses: [], reads: [], qs: [], src: s.id, ...(k.startsWith("own:") ? { own: k.split("|")[0].slice(4) } : {}) }); out.push(by.get(k)); }
+    const t = by.get(k); t.qs.push(q); if (GAS_Q.includes(q)) t.icon = Q_ICONS[q]; if (!AXIS_Q.includes(q)) { t.names.push(qName(q)); t.reads.push(read(q, s)); } if (s.id === ahead) t.small += ", looks ahead";
   }
-  for (const t of out) t.name = cap(t.names.join(", "));
+  for (const [need, l] of Object.entries(inv.extras || {})) for (const s of l) {      // things that are no measurement: gestures, spoken words, cards ...
+    const x = EXTRA_USES[need]; if (!x) continue; let t = out.find((y) => y.src === s.id);
+    if (!t) out.push(t = { icon: x.icon, names: [], small: s.label, label: s.label, wire: String(s.id).startsWith("i2c:"), uses: [], reads: [], qs: [], src: s.id });
+    t.names.push(x.does); t.more = [...(t.more || []), ...x.uses];
+  }
+  for (const x of inv.switches || []) { const says = SENSOR["pin:" + x.kind]?.says || "it notices something", o = ownOf(x.id); out.push({ icon: sensorIcon({ how: "pin", says }), names: [`notices when ${says}`], small: x.label, label: x.label, qs: [], says, own: x.id.slice(4), uses: usesForSwitch(x.id, says), reads: [{ key: x.label, sw: x.id }], place: o ? placeOf(o) : "" }); }
+  for (const t of out) { t.name = cap(t.names.join(", ")); t.title = t.says ? t.label : t.qs.length ? thingTitle(t.qs) : cap(t.names[0]); if (t.own && !t.says) t.place = ownOf("own:" + t.own) ? placeOf(ownOf("own:" + t.own)) : ""; if (t.place) t.small += `, ${t.place}`; if (!t.says) t.uses = [...(t.more || []), ...(t.qs.length ? thingUses(t) : [])]; }
   const more = (list, fn) => (list || []).forEach((x) => out.push({ uses: [], reads: [], ...fn(x) })), many = (list, x, words) => (list.length > 1 ? `${x.label}, ${words}` : words);
   more(inv.cameras, (x) => ({ icon: "camera", name: "Camera", small: many(inv.cameras, x, "colours, faces, movement"), uses: [["sees a colour", "cam_sees"], ["number of faces", "cam_faces"], ["sees movement", "cam_move"], ["follow a colour", "follow_color"]] }));
   more(inv.lidars, (x) => {
@@ -39,7 +62,7 @@ function robotThings(inv = BK.inv) {
   more(inv.displays, (x) => ({ icon: "screen", name: "Display", small: x.label, wire: true, uses: [["write", "display"]] }));
   if (inv.servos?.length) more([inv.servos], (l) => ({ icon: "cpu", name: "Servo board", wire: true, small: `${l.length} servos`, uses: [["move a servo", "servo", { P: l[0].id }]] }));
   const boards = inv.boards || [], pathOf = (b) => S.hw?.devices?.find((d) => d.key === b.key)?.path;
-  for (const s of (inv.serial || []).filter((x) => !["lidar", "gps", "microros", "radar", "tof"].includes(x.kind))) {
+  for (const s of (inv.serial || []).filter((x) => !["lidar", "gps", "microros", "radar", "tof", "air", "smart"].includes(x.kind))) {
     const known = Object.values(have).flat().map((x) => String(x.id)), names = (s.names || []).filter((n) => !known.includes(`serial:${s.path}#${n}`));      // the others are rows of their own
     if (s.kind === "values" ? !names.length : boards.some((b) => pathOf(b) === s.path)) continue;
     more([s], () => ({ icon: "usb", name: s.label, small: s.kind === "values" ? names.join(", ") : s.kind === "busy" ? "Used by another program right now." : "Quiet. Let it print lines like temp:21.5 and they become blocks.",
@@ -53,10 +76,10 @@ function robotThings(inv = BK.inv) {
 
 /** Adds a block to the open program, from any screen. */
 async function useBlock(id, fields = {}) {
-  await freshEditor(); addNode(newBlock(id, fields));
-  if (screenNow() !== "program") toast(`Added to ${BK.name}`, DEF[id].out ? INTO_GAP + "." : "", { timeout: 5000, actions: [{ label: "Show", run: () => showScreen("program") }] });
+  await freshEditor({ quiet: true }); addNode(newBlock(id, fields));
+  if (screenNow() !== "program") toast(`Added to ${BK.name}`, DEF[id].out ? "Pull it into another block." : "", { timeout: 5000, actions: [{ label: "Show", run: () => showScreen("program") }] });
 }
-const useMenu = (uses) => uses.map(([label, id, fields]) => ({ label: cap(label), icon: "blocks", action: () => useBlock(id, fields) }));
+const useMenu = (uses) => uses.map(([label, id, fields]) => ({ label: cap(label), icon: "blocks", action: () => (typeof id === "object" ? useNode(id) : useBlock(id, fields)) }));
 
 /** Runs a small program for a minute that only reads. No wheel and no pin is touched. The rows show what it says. */
 async function trySensors() {
@@ -64,7 +87,7 @@ async function trySensors() {
   if (!BK.inv) await loadInventory(); const reads = BK.inv ? robotThings().flatMap((t) => t.reads) : []; if (!S.connected || programBusy()) return;
   if (!reads.length) return toast("No sensors found", "Plug one in, then press Look again.", { type: "warn" });
   RP.trying = true; RP.why = ""; BK.launching = (BK.launching || 0) + 1; const stops = BK.stops; runButton();
-  try { await ensureEditor(); BK.values.clear(); BK.hist.clear(); if (BK.stops === stops) { await runCode(sensorsCode(reads), { name: TRY_NAME }); if (BK.stops !== stops) await stopProgram(); } }
+  try { const quiet = BK.noGallery; BK.noGallery = true; try { await ensureEditor(); } finally { BK.noGallery = quiet; } BK.values.clear(); BK.hist.clear(); if (BK.stops === stops) { await runCode(sensorsCode(reads), { name: TRY_NAME }); if (BK.stops !== stops) await stopProgram(); } }
   catch (e) { RP.why = e.message; }
   finally { BK.launching--; RP.trying = false; runButton(); }
 }
@@ -72,7 +95,7 @@ let rpValuesT = 0;
 function drawValues() {
   if (!tryingSensors()) return; const things = robotThings();
   const say = (r) => { const v = BK.values.get(r.key)?.v; return typeof v !== "number" ? (v === undefined ? "…" : text2(v)) : (["latitude", "longitude"].includes(r.q) ? v.toFixed(5) : String(Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10)) + (r.unit ? " " + r.unit : ""); };
-  for (const el of $$("#bkDevices .rp-vals")) el.innerHTML = (things[+el.dataset.i]?.reads || []).map((r) => `<span title="${esc(cap(r.key))}">${esc(say(r))}</span>`).join("");
+  for (const el of $$("#bkDevices .rp-vals")) el.innerHTML = (things[+el.dataset.i]?.reads || []).map((r, i, l) => `<span title="${esc(cap(r.key))}">${l.length > 1 ? `<small>${esc(cap(qName(r.q) || r.key))}</small>` : ""}<b>${esc(say(r))}</b>${meanHtml(r.q, BK.values.get(r.key)?.v)}</span>`).join("");
 }
 onEvent("blk", (m) => {
   if (m.t === "live" && !rpValuesT && screenNow() === "robot") rpValuesT = setTimeout(() => { rpValuesT = 0; drawValues(); }, 200);
@@ -86,32 +109,32 @@ const catColor = (id) => CATS.find((c) => c[0] === id)[2];
 /** What every pin of the header is (also for the side panel of the Program screen): {n, kind: "power" | "taken" | "free" | "move" | "sense" | "camera" | "pins", text}. The last four are block groups, so they have a colour. */
 function pinFacts(inv = BK.inv) {
   const r = inv.robot, notes = pinNotes(r), motors = r?.drive?.kind === "pins" ? [...(r.drive.left || []), ...(r.drive.right || [])].map(Number) : [], ultra = r?.ultra ? [+r.ultra.trig, +r.ultra.echo] : [];
-  const buses = [...new Set((inv.i2c || []).map((d) => d.bus))].sort((a, b) => a - b), wire = {}; [[3, 5], [27, 28]].forEach((two, i) => { const names = (inv.i2c || []).filter((d) => d.bus === buses[i]).map((d) => d.label); if (names.length) for (const n of two) wire[n] = [...new Set(names)].join(", "); });
+  const buses = [...new Set((inv.i2c || []).map((d) => d.bus % 100))].sort((a, b) => a - b), wire = {}; [[3, 5], [27, 28]].forEach((two, i) => { const names = (inv.i2c || []).filter((d) => d.bus % 100 === buses[i]).map((d) => d.label); if (names.length) for (const n of two) wire[n] = [...new Set(names)].join(", "); });
   return Array.from({ length: 40 }, (_, i) => {
     const n = i + 1, p = (inv.pins || []).find((x) => +x.n === n);
-    if (HEADER[n]) return { n, kind: "power", text: HEADER[n] };
+    if (HEADER[n]) return { n, kind: "power", text: HEADER[n] === "AIN" ? "analog input, up to 1.8 V" : HEADER[n] };
     if (notes[n]) return { n, kind: motors.includes(n) ? "move" : ultra.includes(n) ? "sense" : "pins", text: notes[n] };
     if (wire[n]) return { n, kind: "camera", text: wire[n] };
-    return !p || p.used ? { n, kind: "taken", text: p ? "in use" : "not usable" } : { n, kind: "free", text: p.note || "free" };
+    return !p || p.used ? { n, kind: "taken", text: SPECIAL_WORDS[n] || (p ? "in use" : "not usable") } : { n, kind: "free", text: p.note || "free" };
   });
 }
 function pinGrid(inv = BK.inv) {
   const all = pinFacts(inv), of = (k) => all.filter((p) => p.kind === k), words = (k) => [...new Set(of(k).map((p) => p.text))].join(", ");
   const key = [["move", "wheels"], ["sense", "distance"], ["camera", words("camera")], ["pins", words("pins")]].filter(([k]) => of(k).length).map(([k, t]) => `<span><i style="background:${catColor(k)}"></i>${esc(t)}</span>`);
-  return `<div class="pins" role="group" aria-label="The 40 pins, pin 1 is at the top left">${all.map((p) => { const off = ["power", "taken"].includes(p.kind), say = `Pin ${p.n}: ${p.text}`; return `<button data-a="pin" data-pin="${p.n}" data-keep="pin-${p.n}" title="${esc(say)}" aria-label="${esc(say)}" ${off ? 'disabled class="pw"' : p.kind === "free" ? "" : `class="mine" style="background:${catColor(p.kind)}"`}>${p.kind === "power" ? p.text : p.n}</button>`; }).join("")}</div>
+  return `<div class="pins" role="group" aria-label="The 40 pins, pin 1 is at the top left">${all.map((p) => { const off = ["power", "taken"].includes(p.kind), say = `Pin ${p.n}: ${p.text}`; return `<button data-a="pin" data-pin="${p.n}" data-keep="pin-${p.n}" title="${esc(say)}" aria-label="${esc(say)}" ${off ? 'disabled class="pw"' : p.kind === "free" ? "" : `class="mine" style="background:${catColor(p.kind)}"`}>${p.kind === "power" ? (/^analog/.test(p.text) ? "AIN" : p.text) : SPECIAL_WORDS[p.n] && p.kind === "taken" ? (p.n === 3 ? "SDA" : "SCL") : p.n}</button>`; }).join("")}</div>
     <div class="key">${key.join("")}${of("free").length ? '<span><i class="free"></i>free</span>' : ""}<span><i class="off"></i>power, or taken</span></div>`;
 }
-const PIN_USES = [["Turn it on or off", "pin_set"], ["Blink it", "pin_blink"], ["Dim it", "pin_dim"], ["Servo", "servo"], ["Buzzer", "buzzer"], ["Button is pressed", "pin_button"], ["When the button is pressed", "when_pinbutton"]];
+const PIN_USES = [["Turn it on or off", "pin_set"], ["Blink it", "pin_blink"], ["Dim it", "pin_dim"], ["Servo", "servo"], ["Buzzer", "buzzer"], ["Button is pressed", "pin_button"], ["When the button is pressed", "when_pinbutton"]], SPECIAL_WORDS = { 3: "I2C data (SDA)", 5: "I2C clock (SCL)" };
 /** Change and remove the name of a pin. i: its place in the list of named pins. */
 const partItems = (i, off = robotLocked()) => [{ label: "Change the name", icon: "edit", disabled: off, action: () => editPart(i) }, { label: "Remove the name", icon: "x", disabled: off, action: () => robotChange({ parts: BK.inv.robot.parts.filter((_, k) => k !== i) }) }];
 /** What can be done with a pin. Also used by the side panel of the Program screen. */
 function pinMenu(btn, n) {
   const kind = pinFacts().find((p) => p.n === n)?.kind, part = (BK.inv?.robot?.parts || []).findIndex((x) => +x.pin === n), off = robotLocked(), wizard = (label, icon_, step) => ({ label, icon: icon_, disabled: off, action: () => robotWizard({ step }) });
   const uses = PIN_USES.map(([label, id]) => ({ label, icon: "blocks", action: () => useBlock(id, { P: String(n) }) }));
-  const items = kind === "move" ? [wizard("Test the wheels", "wheel", "wheels"), wizard("Change the pins", "edit", "pins")]
+  const own = ownSensors().find((x) => +x.pin === n), items = own ? [...useMenu(usesForSwitch("own:" + own.id, entryOf(own)?.says || "")), "-", { label: "Change or remove the sensor", icon: "edit", disabled: off, action: () => addSensor("", { edit: own.id }) }] : kind === "move" ? [wizard("Test the wheels", "wheel", "wheels"), wizard("Change the pins", "edit", "pins")]
     : kind === "sense" ? [{ label: "Use the distance", icon: "blocks", action: () => useBlock("sense", { Q: "distance" }) }, "-", wizard("Change the pins", "edit", "sensor")]
     : kind === "camera" ? useMenu(robotThings().filter((t) => t.wire).flatMap((t) => t.uses)).slice(0, 10)
-    : [...(part >= 0 ? partItems(part) : [{ label: "Give it a name", icon: "edit", disabled: off, action: () => editPart(-1, n) }]), "-", ...uses];
+    : [...(part >= 0 ? partItems(part) : [{ label: "Give it a name", icon: "edit", disabled: off, action: () => editPart(-1, n) }]), "-", { label: "A sensor is connected here", icon: "plus", disabled: off, action: () => addSensor("", { how: "pin" }) }, ...uses];
   menuFor(btn, items, { title: `Pin ${n}`, label: `Pin ${n}` });
 }
 
@@ -172,9 +195,12 @@ function hasHtml(inv) {
   if (!inv) return `<div class="card list">${!stillLooking() ? rpRow({ icon: "info", name: "I could not look at the robot", small: "Press Look again to try it once more." }) : `<div class="li rp-wait">${spin("Looking at what it has")}</div>`}</div>`;
   const things = robotThings(inv), on = tryingSensors(), into = BK.name || "your program", reads = things.some((t) => t.reads.length);
   const vals = (i) => `<span class="rp-vals" data-i="${i}"></span>`, end = (t, i) => (on && t.reads.length ? (t.reads.length > 1 ? "" : vals(i)) : t.setup ? rpBtn("board", "Set up", { attr: `data-key="${esc(t.setup)}"` }) : t.uses.length ? `<button class="icon-btn" data-a="use" data-i="${i}" data-keep="use-${i}" title="Use it in ${esc(into)}" aria-label="Use ${esc(t.name)} in ${esc(into)}">${ic("plus")}</button>` : "");
-  const rows = things.map((t, i) => rpRow({ icon: t.icon, name: t.name, small: t.small, smallHtml: on && t.reads.length > 1 ? vals(i) : "", end: end(t, i), ...(t.part === undefined ? {} : { nm: "part", attr: `data-part="${t.part}" data-keep="part-${t.part}" title="Change or remove the name"` }) }));
-  if (things.empty) rows.unshift(`<div class="li">${ic("search")}<span class="grow"><b>No sensors found</b><small>Plug one in, then press Look again.</small><details data-keep="how"><summary>How do I connect one?</summary>A USB device: any USB port of the robot. An I2C sensor: pin 1 (3.3V), pin 3 (data), pin 5 (clock) and pin 6 (GND). For an ultrasonic sensor use “Set up” on this page.</details></span></div>`);
+  const rows = things.map((t, i) => rpRow({ icon: t.icon, name: t.name, small: t.small, smallHtml: on && t.reads.length > 1 ? vals(i) : "", end: end(t, i), ...(t.own ? { nm: "own", attr: `data-own="${esc(t.own)}" data-keep="own-${esc(t.own)}" title="Change, calibrate or remove it"` } : t.part === undefined ? {} : { nm: "part", attr: `data-part="${t.part}" data-keep="part-${t.part}" title="Change or remove the name"` }) }));
+  if (things.empty) rows.unshift(`<div class="li">${ic("search")}<span class="grow"><b>No sensors found</b><small>Plug one in, then press Look again. “Add a sensor” shows how to connect it.</small></span></div>`);
+  if (freeInputs().length) rows.push(rpRow({ a: "inputs", icon: "activity", name: `${freeInputs().length} free analog ${freeInputs().length === 1 ? "input" : "inputs"}`, small: "Is something connected there? Tell me what it is.", off: lockAttr() }));
+  rows.push(rpRow({ a: "add", icon: "plus", name: "Add a sensor", small: "Find it by its name or number, and see how to connect it" }));
   if (reads) rows.push(rpRow({ icon: "activity", name: "Try the sensors", small: RP.why && !on ? RP.why : on ? "It ends by itself after a minute" : "See what they measure right now", cls: RP.why && !on ? "wn" : "", end: on ? rpBtn("hide", "Hide", { keep: "try" }) : rpBtn("try", "Show", { off: lockAttr(programBusy()) }) }));
+  if (stationText(inv)) rows.push(rpRow({ a: "station", icon: "list", name: "Make a program for all of them", small: "Shows and saves what they measure, and warns you" }));
   return `<div class="card list">${rows.join("")}</div>`;
 }
 function setupHtml(inv, name) {
@@ -212,7 +238,8 @@ const RP_DO = {
     const draw = (anew) => { const at = b.isConnected ? b : $("#rpHead [data-a=others]"); if (at) menuFor(at, robotItems(() => draw(true)), { title: "Other robots", big: true, again: () => draw(true), anew }); }; draw();
   },
   fix: () => runBoardCheck({ popup: true, force: true }), check: () => runBoardCheck({ popup: true, force: true }), helpers: () => installHelpers(BK.inv.missing, false), again: () => scanHardware().then(() => loadInventory(true)), ros: openSettings,
-  use(b) { const t = robotThings()[+b.dataset.i]; if (!t) return; if (t.uses.length === 1) return useBlock(t.uses[0][1], t.uses[0][2]); menuFor(b, useMenu(t.uses), { title: t.name }); },
+  add: () => addSensor(), station: () => makeStation(), inputs: () => addSensor("", { how: "analog" }), own: (b) => addSensor("", { edit: b.dataset.own }),
+  use(b) { const t = robotThings()[+b.dataset.i]; if (!t) return; if (t.uses.length === 1 && typeof t.uses[0][1] === "string") return useBlock(t.uses[0][1], t.uses[0][2]); menuFor(b, useMenu(t.uses), { title: t.name }); },
   part: (b) => menuFor(b, partItems(+b.dataset.part), { label: "The name of this pin" }), pin: (b) => pinMenu(b, +b.dataset.pin),
   board(b) { const d = S.hw?.devices.find((x) => x.key === b.dataset.key); if (!d) return toast("Press Look again first", "", { type: "warn" }); d.info.group === "mcu" ? microRosWizard(d) : bridgeWizard(d); },
   try: trySensors, hide: () => stopProgram(), setup: () => robotWizard(), move: () => robotWizard({ step: "move" }), wheels: () => robotWizard({ step: "wheels" }), measure: () => robotWizard({ step: "measure" }),

@@ -32,10 +32,21 @@ const PHRASES = (() => {
       [/\bhalf an? /gi, "0.5 "], [/\b(?:an?|one) (?=(?:second|sec|minute|min|hour|meter|metre|centimeter|centimetre|degree)s?\b)/gi, "1 "],
       [/\b(?:when|whenever) (?:somebody|someone|a person|anybody|anyone|people) (?:comes?(?: in| into the room| here)?|enters?(?: the room)?|arrives?|appears?|is (?:here|in the room))\b/gi, "when somebody comes"],
       [/\b(?:when|whenever) (?:(?:somebody|someone|a person|everybody|everyone|people) (?:leaves?(?: the room)?|goes? (?:away|out)|is gone)|nobody is (?:here|in the room))\b/gi, "when somebody leaves"],
+      [/\bwhen (?:the |a |my )?magnet (?:is (?:near|close)|comes (?:close|here|closer))\b/gi, "when a magnet comes near"], [/\bwhen (?:the |a |my )?magnet (?:is (?:gone|away)|leaves)\b/gi, "when a magnet goes away"],
+      [/\bfor (?:at least|more than|longer than|over) (?=[\w.]+ (?:s|sec|min|h|hour)\w*\b)/gi, "for "],
+      [/\ba random number\b/gi, "random number"], [/\b(?:pick |choose )?random number between (\S+) and (\S+)/gi, "random number from $1 to $2"]],
+    /* ways to say what happens to the sensor. Read before everything else, so that "say ouch" behind them needs no quotes */
+    early: [
       [/\bwhen (?:i|you|someone|somebody) (shake|tap|drop|move)s? (?:it|the (?:sensor|robot|box))\b/gi, (m, w) => `when it gets ${{ shake: "shaken", tap: "tapped", drop: "dropped", move: "moved" }[w.toLowerCase()]}`],
       [/\bwhen (?:it|the (?:sensor|robot|box)) (?:falls(?: down)?|is falling|gets? (?:thrown|dropped)|is (?:thrown|dropped))\b/gi, "when it gets dropped"], [/\bwhen (?:it|the (?:sensor|robot|box)) (?:is|gets) (?:turned|flipped) (?:over|upside down)\b/gi, "when it gets turned over"],
-      [/\bwhen (?:the |a |my )?magnet (?:is (?:near|close)|comes (?:close|here|closer))\b/gi, "when a magnet comes near"], [/\bwhen (?:the |a |my )?magnet (?:is (?:gone|away)|leaves)\b/gi, "when a magnet goes away"],
-      [/\ba random number\b/gi, "random number"], [/\b(?:pick |choose )?random number between (\S+) and (\S+)/gi, "random number from $1 to $2"]],
+      [/\bwhen (?:i|you|someone|somebody) (?:turns?|flips?) (?:it|the (?:sensor|robot|box)) (?:over|upside down|around on its head)\b/gi, "when it gets turned over"],
+      [/\b(?:when|if) (?:i|you|someone|somebody) (?:picks?|lifts?|carr(?:y|ies)|takes?) (?:it|the (?:sensor|robot|box))(?: up| away)?\b/gi, "when it gets moved"],
+      [/^(?:when|if|when(?:ever)? (?:it|the (?:sensor|robot|box)) (?:is|gets?)|if (?:it|the (?:sensor|robot|box)) (?:is|gets?)) (?:picked up|lifted(?: up)?|carried)\b/gi, "when it gets moved"],
+      [/^when(?:ever)? (?:it'?s )?(shaken|tapped|dropped|moved|turned over)\b/gi, "when it gets $1"], [/^if (?:it (?:is|gets) )?(tapped|dropped|turned over)\b/gi, "when it gets $1"],
+      [/\bwhen (?:it|the (?:sensor|robot|box)) (?:is|gets) (tapped|dropped|moved)\b/gi, "when it gets $1"],
+      [/\bwhen(?:ever)? (?:i|you|someone|somebody) (?:shows?|holds? up|holds?) (?:it )?(?:a|the|my) card\b/gi, "when a card is shown"], [/\bwhen(?:ever)? (?:i|you|someone|somebody) touch(?:es)? (?:touch )?pad (\d+)\b/gi, "when touch pad $1 is touched"],
+      [/\bwhen(?:ever)? (?:i|you|someone|somebody) (?:swipes?|waves?(?: (?:my|your|a|the) hand)?)(?: to the)? (left|right|up|down)(?=$|,| )/gi, "when gesture $1 is made"], [/\bwhen(?:ever)? (?:i|you|someone|somebody) waves?(?: (?:my|your|a|the) hand)?\b/gi, "when gesture wave is made"],
+      [/\bwhen(?:ever)? it (?:starts to rain|starts raining|rains)\b/gi, "when rain in the last hour goes above 0"]],
     /* after the number words became numbers */
     units: [
       [/(\d+(?:\.\d+)?)\s*(?:ms|milliseconds?)\b/gi, (_, n) => `${+(n / 1000).toFixed(4)} seconds`], [/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/gi, (_, n) => `${+(n * 3600).toFixed(1)} seconds`],
@@ -54,6 +65,11 @@ const PHRASES = (() => {
       [/\b(?:somebody|someone|anybody|anyone|a person) is (?:here|in the room)\b/gi, "somebody is here"], [/\b(?:nobody|no one) is (?:here|in the room)\b/gi, "not somebody is here"],
       [/\b(?:the|there is a|my) magnet is (?:near|close)\b/gi, "a magnet is near"],
       [/\b(?:it|the (?:sensor|box)) is (upside down|level|falling)\b/gi, "the sensor is $1"], [/\bsomething (?:is new|new appears|has changed) in the room\b|\bthe room (?:has )?changed\b/gi, "something new is in the room"],
+      [/\b(?:(?:the|my|a) )?(?:plants?|soil|earth|flowers?|flower pot|pot) (?:(?:is|are|gets?|becomes?) (?:too |very )?dry|(?:is|are) thirsty|needs? (?:some )?water)\b/gi, "soil moisture is less than 30", "I used 30 % for “dry”. You can change it in the block."],
+      [/\b(?:(?:the|my|a) )?(?:plants?|soil|earth|flowers?|flower pot|pot) (?:is|are|gets?|becomes?) (?:too |very )?wet\b/gi, "soil moisture is greater than 80", "I used 80 % for “wet”. You can change it in the block."],
+      [/\b(?:it|the room|the music) (?:is|gets?|becomes?) (?:too |very )?(?:loud|noisy)\b/gi, "loudness is greater than 70", "I used 70 dB for “loud”. You can change it in the block."],
+      [/\bthe air (?:is|gets?|becomes?) (?:too )?(?:bad|stale|old|used up|thick)\b|\bit (?:is|gets?) stuffy\b/gi, "CO2 is greater than 1000", "I used 1000 ppm of CO2 for bad air. You can change it in the block."],
+      [/\bit (?:is|gets?|becomes?) (?:too |very )?windy\b/gi, "wind speed is greater than 8", "I used 8 m/s for “windy”. You can change it in the block."],
       [re(`\\b${ME} (?:do|does|can) not (?:see|spot|notice|detect)\\b`), "not i see"], [re(`\\b(?:${ME}|(?:the )?camera) (?:can )?(?:sees?|spots?|notices?|detects?)\\b`), "i see"],
       [/\bi see (?:some |any |a )?(?:movement|motion|something mov(?:e|ing)|someone mov(?:e|ing))\b|\b(?:something|someone|somebody|anything) (?:is moving|moves)\b|\bthere is (?:some |any )?(?:movement|motion)\b/gi, "something moves"],
       [re(`\\bi see (?:something |anything |some |any |an? |the )?(?:big |small |little )?(${COLOR})(?: (?:${BALL}))?\\b`), "i see $1"],
@@ -102,6 +118,7 @@ const PHRASES = (() => {
 
     /* not clear: offer both readings, never choose. The whole sentence is read again with each replacement. */
     ask: [
+      [/^(?:repeat )?(?:while|as long as) (.+? for \S+ (?:seconds?|minutes?)\b.*)$/i, ["when $1"]],
       [/^(.*\bdistance is )(?=\d)/i, ["$1at least ", "$1at most "]],
       [/^(?:turn|rotate)( \d+(?:\.\d+)?)?(?: degrees)?$/i, ["turn left$1", "turn right$1"]], [/^spin(?: around)?$/i, ["turn left 360 degrees", "turn left 180 degrees"]],
       [/^((?:turn|rotate|spin) .*)slowly$/i, ["drive $1 at 30 %", "$1"]], [/^turn (left|right) (?:slowly|at (\d+) %)$/i, ["drive $1 at 30 %", "turn $1"]],
@@ -129,7 +146,7 @@ const PHRASES = (() => {
     /* words that say nothing about which block is meant */
     small: "the a an to in is it of and then me my you your for with at on be do not i that this some please robot when if there from by nothing".split(" "),
     /* correct words that are not in any block: never "repaired" into something else */
-    known: ("zoom about after again ahead anything around away because before between block bottle bring bump card careful carefully chair clean clap close closer come couple crash cube dark detect does done down draw each else empty explore face find finish first flash floor friend front further "
+    known: ("zoom about plant soil dry wet pot flower thirsty loud noisy after again ahead anything around away because before between block bottle bring bump card careful carefully chair clean clap close closer come couple crash cube dark detect does done down draw each else empty explore face find finish first flash floor friend front further "
       + "game gently gets give goes good great hand have heat hello here high hold home horn hour hours house into jump keep kick kitchen know last later left lift like line little long look lunch make many more most much near nearby nearer never next nice noise nothing object once only open other otherwise "
       + "over person picture place play player press pull push quick quickly really right ring road room round sandwich search shine sing slow slower slowly smoke some somebody someone something song soon sound start stay step still straight than that them then there these they thing this those throw today together tomorrow "
       + "touch toward towards triangle twice under unless very walk wall walls wander want water welcome well were what where which will with without word work write your dance circle square patrol sees full half little bright cold rain rains kitchen table door please thanks hour minute minutes meter meters metres metre inch inches feet").split(" "),

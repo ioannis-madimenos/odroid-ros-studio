@@ -134,7 +134,7 @@ def pretend_values_stay():
 @case
 def check_finds_and_fixes():
     r"""
-    await openText("C1", "when the program starts\n    drive forward\n    turn left 90 degrees"); await until(() => /1 tip/.test($("#bkCheck").textContent), 3000, "1 tip, not " + $("#bkCheck").textContent);
+    await openText("C1", "when the program starts\n    drive forward\n    turn left 90 degrees"); await until(() => /1 thing to fix/.test($("#bkCheck").textContent), 3000, "1 thing to fix, not " + $("#bkCheck").textContent);
     $("#bkCheck").click(); await sleep(50); const b = $("#bkNotes .btn.primary"); must(b, "a fix is offered"); b.click(); await until(() => /Looks good/.test($("#bkCheck").textContent)); must(typesNow().includes("drive_for"), "fixed");
     $("#bkUndo").click(); await sleep(400); must(!typesNow().includes("drive_for"), "undo takes the fix back");
     """

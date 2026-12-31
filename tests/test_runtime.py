@@ -612,8 +612,8 @@ class Hardware(unittest.TestCase):
         self.assertEqual(self.chip(0x44, {0: b"\x39\x9F"}, b"\x39\x9F\0"), "ina219")
         self.assertEqual(self.chip(0x44, {0: b"\x11"}, b"\xBE\xEF\x92"), "sht3x")      # checksum example from the data sheet
         self.assertIsNone(self.chip(0x44, {0: b"\x11"}, b"\xBE\xEF\x00"))
-        self.assertIsNone(self.chip(0x40, {0: b"\x41\x27", 0xFE: b"\x54\x49"}))         # INA226, not a servo board
-        self.assertIsNone(self.chip(0x68, {0x75: b"\x42", 0x0F: b"\xFF", 0x12: b"\xFF"}))
+        self.assertIsNone(self.chip(0x40, {0: b"\x41\x27", 0xFE: b"\x54\x49"}))         # from the maker of the INA226, but not a servo board
+        self.assertIsNone(self.chip(0x68, {0x75: b"\x44", 0x0F: b"\xFF", 0x12: b"\xFF"}))
 
     def test_ads1115_range(self):
         wrote = []

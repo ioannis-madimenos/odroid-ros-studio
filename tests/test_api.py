@@ -42,7 +42,7 @@ LIVING = {"v": 1, "id": "living", "name": "Living room", "w": 400, "h": 300, "st
           "fakes": {"light": 300, "pin 16": 1, "qr": "hello"}}
 ROBOT = {"v": 1, "name": "Robbie", "drive": {"kind": "pins", "left": [29, 31, 32], "right": [35, 36, 26], "topic": "/cmd_vel", "top_cm_s": 40,
                                              "top_deg_s": 103, "measured": False},
-         "front": "auto", "ultra": {"trig": 13, "echo": 15}, "parts": [{"name": "lamp", "pin": 11}], "brake_cm": 15}
+         "front": "auto", "ultra": {"trig": 13, "echo": 15}, "parts": [{"name": "lamp", "pin": 11}], "sensors": [], "brake_cm": 15}
 
 
 def program(n, tag=""):
@@ -438,6 +438,16 @@ class Api(unittest.IsolatedAsyncioTestCase):
         self.assertIn("practice room", r["error"])
 
     # ---------- my robot ----------
+    def test_sensors_that_were_picked(self):
+        import blocks_runtime as rt
+        self.assertEqual((api.PICKED, api.SWITCHES), (set(rt.PICKED), set(rt.SWITCHES)), "both files know the same sensors")
+        soil, pir = {"id": "s1", "kind": "soil", "name": "Plant", "at": "i2c:1:0x48:0", "supply": 3.3, "divide": 1, "cal": {"dry": 2.5, "wet": 1.2}}, {"id": "s2", "kind": "pir", "name": "Door", "pin": 22}
+        self.assertEqual(api.clean_robot({**ROBOT, "sensors": [{**soil, "x": 1}, pir]})["sensors"], [soil, pir])
+        for bad in ([5], 5, [{**soil, "kind": "bomb"}], [{**soil, "id": "a b"}], [soil, soil], [soil, {**soil, "id": "s2", "name": "B"}], [{**soil, "at": "/etc/passwd"}], [{**soil, "cal": {"dry": "x"}}], [{**soil, "cal": {"dry": float("nan")}}],
+                    [{**soil, "name": "Lamp"}], [{**pir, "pin": 11}], [{**pir, "pin": 29}], [{**pir, "pin": "22"}], [{**soil, "supply": -1}]):
+            with self.assertRaises(api.Refused, msg=bad):
+                api.clean_robot({**ROBOT, "sensors": bad})
+
     def test_clean_robot(self):
         r = api.clean_robot({**ROBOT, "junk": 1})
         self.assertEqual({k: v for k, v in r.items() if k != "updated"}, ROBOT)

@@ -5,7 +5,7 @@ const PY = process.env.PYTHON || "python3", ROOT = path.join(__dirname, ".."), t
 let bad = 0; const fail = (name, e) => { bad++; console.log("FAIL", name, "\n   ", String(e.message).split("\n").slice(0, 12).join("\n    ")); };
 const check = (name, fn) => { try { fn(); } catch (e) { fail(name, e); } };
 const same = assert.deepStrictEqual, copy = (x) => JSON.parse(JSON.stringify(x)), prog = (t) => { const r = L.program(t); same(r.errors, [], t); return r.program; };
-const pinsRobot = { v: 1, name: "R", drive: { kind: "pins", left: [29, 31, 32], right: [35, 36, 26], topic: "/cmd_vel", top_cm_s: 62, top_deg_s: 200, measured: true }, front: "ultra:13:15", ultra: { trig: 13, echo: 15 }, parts: [{ name: "Lamp", pin: 11 }], brake_cm: 15 };
+const pinsRobot = { v: 1, name: "R", drive: { kind: "pins", left: [29, 31, 32], right: [35, 36, 26], topic: "/cmd_vel", top_cm_s: 62, top_deg_s: 200, measured: true }, front: "ultra:13:15", ultra: { trig: 13, echo: 15 }, parts: [{ name: "Lamp", pin: 11 }], sensors: [{ id: "s1", kind: "soil", name: "plant", at: "i2c:1:0x48:0", supply: 3.3, divide: 1, cal: { dry: 2.5, wet: 1.2 } }, { id: "s2", kind: "pir", name: "door", pin: 22 }], brake_cm: 15 };
 
 /* ---------- which wheel is which ---------- */
 check("all 8 wirings end with both wheels forward", () => {
@@ -29,7 +29,7 @@ check("answers that can't be right ask again", () => {
 
 /* ---------- the profile ---------- */
 check("pin notes and names", () => {
-  same(R.pinNotes(pinsRobot), { 11: "Lamp", 13: "ultrasonic trigger", 15: "ultrasonic echo", 26: "right motor", 29: "left motor", 31: "left motor", 32: "left motor", 35: "right motor", 36: "right motor" });
+  same(R.pinNotes(pinsRobot), { 11: "Lamp", 13: "ultrasonic trigger", 15: "ultrasonic echo", 22: "door", 26: "right motor", 29: "left motor", 31: "left motor", 32: "left motor", 35: "right motor", 36: "right motor" });
   same(R.partNames(pinsRobot), { lamp: 11 }); same([R.pinNotes(null), R.partNames(null), R.partNames({})], [{}, {}, {}]);
   assert.ok(!R.pinNotes({ ...pinsRobot, drive: { kind: "ros", left: [29, 31, 0] } })[29]); assert.ok(!(0 in R.pinNotes({ ...pinsRobot, drive: { kind: "pins", left: [1, 2, 0], right: [3, 4, 0] } })));
 });

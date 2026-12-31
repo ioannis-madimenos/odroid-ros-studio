@@ -4,7 +4,7 @@ Program a robot on an ODROID N2 (or any Linux board) **with building blocks**. N
 snap blocks together, press **Run**, and watch each block light up while the robot does it.
 The app runs on **Linux** and on **Windows** 10 and 11.
 
-* **126 blocks** for driving, sensors, detecting, camera, pins, servos, sound, remote control, memory, maths and ROS.
+* **150 blocks** for driving, sensors, detecting, smart sensors, camera, pins, servos, sound, remote control, memory, maths and ROS.
 * **Home** shows your robot and all your programs. One tap runs a program, and the red **Stop** is always in the same place.
 * **It knows your robot.** Tell it once how the robot drives (**Robot**, *Set up*). It finds out which wheel is which,
   measures how fast it is, and every program works without any motor settings.
@@ -55,19 +55,47 @@ While a program runs, the panel beside the blocks shows every value it uses, wit
 (buttons, sliders, joystick) that appear by themselves when blocks need them. The **Robot** page has what is connected and a
 clickable map of the pins. **Try the sensors** there shows what they measure right now.
 
+### Sensors made easy
+
+* **Add a sensor** (Robot page, or search for its name or number, such as `SEN0193`) knows about 200 sensors, most of them from DFRobot.
+  It shows which wire goes to which pin, finds the sensor, helps to calibrate it, and offers finished blocks for it.
+* **Make a program for all of them** writes a program for what is connected: it shows the values, saves them in one table, and warns
+  you when the air is bad or the plant is dry.
+* **Show me** (New program): show the robot a situation, such as your hand in front of it. It finds out which sensor notices it, and
+  at which value.
+* **Learn by showing**: the blocks "learn this as …" and "it looks like …" tell situations apart with all sensors together.
+  "… is unusual" learns by itself what is normal.
+* Values say what they mean ("CO2 1300 ppm, open a window"), have graphs for ten minutes, and fill the whole screen if you like.
+  **save** makes a table with a column for each sensor, which the app shows with graphs.
+
 Recognized by themselves:
 
-* **Motion and gravity**: MPU6050/6500/9250, ICM20948, BMI160, LSM6DS, BNO055, ADXL345, LIS3DH, MMA8451/8452.
-* **Compass and magnets**: HMC5883L, QMC5883L, QMC5883P, LIS3MDL, MMC5603, BMM150, and the compass in the MPU9250 and ICM20948.
-* **Distance by light**: VL53L0X, VL53L1X, VL6180X, TF-Luna and TFmini (I2C or USB adapter).
+* **Motion and gravity**: MPU6050/6500/9250, ICM20948, ICM42688, ICM42670, BMI160, BMI323, BMI088, BMX160, LSM6DS, LSM9DS1, QMI8658, BNO055,
+  BNO080/085, ADXL345, LIS3DH, LIS2DW12, LIS331 and H3LIS, BMA220, BMA400, MMA8451/8452.
+* **Compass and magnets**: HMC5883L, QMC5883L, QMC5883P, LIS3MDL, MMC5603, BMM150, BMM350, IST8310, MLX90393, and the compass in the
+  MPU9250, ICM20948, BMX160, LSM9DS1 and BNO085.
+* **Distance by light**: VL53L0X, VL53L1X, VL53L4CD/CX, VL6180X, SEN0628 (8 x 8 matrix), TF-Luna and TFmini (I2C or USB adapter), SEN0492 (RS485 adapter).
+* **Distance by sound**: URM09, URM13, SRF02/SRF10 (I2C); A02YYUW, A01NYUB, URM37, URM07, US-100 (USB adapter).
+  SRF08, MaxBotix I2C and SEN0590 can't say who they are: add them by name with **Add a sensor**.
 * **Laser scanners** (USB): RPLIDAR A1/A2 class, LDROBOT LD06/LD19/STL-19P, LD08/LD14, YDLIDAR X2/X3/X4/G2/Tmini, LDS-01, COIN-D4.
-* **mmWave radars that find people** (USB adapter): LD2410, LD2412, LD2420, LD2450/RD-03D (with everybody's place), SEN0395, C4001.
-* **Air, weather and heat**: SCD40/41, SGP30, CCS811, ENS160, PMSA003I, BMP280/BME280, SHT3x, AHT20, LM75, DS18B20, MLX90614, AMG8833.
-* **And**: BH1750, TCS34725, INA219, ADS1115, DS3231, PCA9685 servo boards, SSD1306 displays, GPS receivers, USB cameras and game
+* **mmWave radars that find people** (USB adapter): LD2410, LD2412, LD2420, LD2450/RD-03D (with everybody's place), LD2460, SEN0395,
+  C4001 (also on the I2C pins); C1001/MR60BHA1 and MR60BHA2 (also breathing and heart rate), MR24HPC1, and LD2451 for cars.
+* **Sensors that think**: HUSKYLENS (SEN0305) and HUSKYLENS 2 (SEN0638) cameras, voice recognition (SEN0539), gestures (PAJ7620/SEN0315,
+  APDS9960, SEN0626, which also counts faces), card reader PN532, touch pads MPR121, turning knob SEN0502, scale (HX711, KIT0176), heart rate
+  (SEN0344), rain gauge (SEN0575), lightning (AS3935/SEN0290). HUSKYLENS 2 and the PN532 need a USB adapter.
+* **Air, weather and heat**: SCD40/41, MH-Z19 and SEN0220 (CO2), SGP30, SGP40/41, CCS811, ENS160, PMSA003I, PMS5003 and SEN0177 (dust), SEN0460,
+  BMP280/BME280, BME680/688, BMP388/390, LPS22, SHT2x/3x/4x, HDC1080, AHT20, SEN0500/0501, LM75, DS18B20, MLX90614, AMG8833.
+* **Gases** (DFRobot SEN0465 to SEN0476, SEN0321, SEN0322): oxygen, carbon monoxide, ozone, ammonia and eight others. Never use them to protect people.
+* **Light, UV and colour**: BH1750, VEML7700, LTR390 (also SEN0540), LTR308, LTR329, VEML6075, TSL2561, TSL2591, MAX44009, TCS34725, BH1745, AS7341.
+* **Power**: INA219, INA226, INA228/238, INA260, INA3221 (three channels), MAX17043/17048 battery gauge.
+* **On an analog input or a pin, you say what it is**: soil moisture, pH, TDS, turbidity, conductivity, oxygen and redox in water, sound, gas (MQ), wind, UV,
+  water pressure, turning knobs; motion (PIR), water, magnet, vibration, flame, touch and other on/off sensors.
+* **And**: the multiplexer TCA9548A (eight equal sensors at once), ADS1115 and DFRobot's IO expansion hat (analog inputs), AS5600 (angle), DS3231, PCA9685 servo boards, SSD1306 displays, GPS receivers, USB cameras and game
   controllers, any Arduino that prints `name:value` lines, and ROS topics (also from micro-ROS boards). HC-SR04, buttons, LEDs,
   buzzers, servos and L298N motor drivers connect to pins you choose.
 
-The drivers are written from the makers' documents and tested with recorded and calculated data, not with every single device.
+The drivers are written from the makers' documents and tested with recorded and calculated data, not with real devices. DFRobot's names and numbers
+only say which sensor is meant; this project does not belong to DFRobot.
 If a compass turns the wrong way or a scanner looks backwards, there are blocks to calibrate or turn it.
 
 Wheels: a motor driver on pins, or a ROS robot (`/cmd_vel` or another topic, chosen in the set-up). At power-on a program

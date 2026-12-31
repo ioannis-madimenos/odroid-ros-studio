@@ -101,7 +101,7 @@ test("a sensor and a name that are called the same", () => {
 test("the picture of a radar that only knows yes or no", () => { const S = require("../static/scan.js"), m = { people: [[null, null, null]] }; assert.strictEqual(S.scanWords(m), "One person, somewhere near"); assert.strictEqual(S.scanRange(m), 200); assert(!/0 cm/.test(S.scanSvg(m, 200))); });
 test("brake: only for programs that drive without watching the distance", () => {
   const want = { avoid: false, avoid2: false, follow: true, square: true, blink: false, remote: true, alarm: false, parking: false, logger: false, servo: false,
-    guard: false, presence: false, radar: false, zone: false, counter: false, shake: false, spirit: false, compass: false, door: false, air: false };
+    guard: false, presence: false, radar: false, zone: false, counter: false, shake: false, spirit: false, compass: false, door: false, air: false, plant: false, station: false, motion: false, learn: false, strange: false, voicelamp: false, face: false, wave: false, card: false, kitchen: false };
   for (const e of BLOCK_EXAMPLES) { const p = prog(e.text); assert.strictEqual(brakes(p), want[e.id], e.id); assert.ok(!/brake_before/.test(D.toPython(p) + D.toPython(p, { brake: 0 }) + D.toPython(p, { brake: -3 }) + D.toPython(p, { brake: NaN })), e.id); }
   for (const t of ["wait until distance is less than 10", "say (laser distance on the front)", "say (ultrasonic distance with trigger pin 13 and echo pin 15)", "follow the wall on the left"]) assert.ok(!brakes(start("drive forward\n" + t)), t);
   assert.ok(brakes(start("drive forward\nwait until temperature is greater than 30")));
@@ -113,6 +113,11 @@ test("brake: a loose or switched-off block doesn't switch it off", () => {
   p.blocks.blocks.push({ type: "when_start", disabledReasons: ["MANUALLY_DISABLED"], inputs: { DO: { block: { type: "explore" } } } }); assert.ok(brakes(p));
   p.blocks.blocks[0].inputs.DO.block.next.block.next = { block: { type: "explore", enabled: false } }; assert.ok(brakes(p));
 });
+test("... for N seconds needs somebody who looks again", () => {
+  const once = (t) => C.check(prog(t)).filter((n) => n.rule === "once").length;
+  assert.strictEqual(once('when screen button "Go" is pressed\n    if pin 16 is on for 3 seconds then\n        beep'), 1); assert.strictEqual(once("when the program starts\n    forever\n        if pin 16 is on for 3 seconds then\n            beep"), 0); assert.strictEqual(once("every 1 seconds\n    if pin 16 is on for 3 seconds then\n        beep"), 0);
+});
+test("a knock sensor measures up to 100 g", () => assert.deepStrictEqual(C.check(prog("when g-force goes above 50\n    beep")).filter((n) => n.rule === "reach"), []));
 test("default pins never collide", () => {
   const all = {}; for (const [id, keys] of Object.entries({ motor_pins: "ABCDEF", ultra: "TE", pin_set: "P", pin_button: "P", servo: "P", buzzer: "P", regulate: "P" })) for (const k of keys) { const n = D.DEF[id].args[k].d; assert.ok(!all[n], `pin ${n}: ${id} and ${all[n]}`); all[n] = id; assert.ok([7, 11, 12, 13, 15, 16, 18, 19, 21, 22, 23, 24, 26, 29, 31, 32, 33, 35, 36].includes(+n)); }
   assert.deepStrictEqual("ABCDEF".split("").map((k) => +D.DEF.motor_pins.args[k].d), [29, 31, 32, 35, 36, 26]);
