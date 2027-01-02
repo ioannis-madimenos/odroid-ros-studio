@@ -46,7 +46,7 @@ function renderHelp() {
     for (const [a, fn] of Object.entries(on)) $(`[data-a=${a}]`, page).onclick = fn;
   });
 }
-const NEWS = [["radar", "Detect", "New blocks for radar, laser scanner, motion sensor, compass and air. They need no wheels."], ["screen", "Windows", "The app runs on Linux, and now also on Windows 10 and 11."], ["home", "Home", "Your robot and all your programs. Run any of them with one tap."], ["search", "Search", "Ctrl K finds blocks, programs and everything the app can do. A whole sentence becomes blocks."], ["robot", "Robot", "What it has, its wheels, brakes and pins, all on one page."],
+const NEWS = [["plus", "Add a sensor", "About 200 sensors, many from DFRobot: the wires, the calibration and finished blocks. It is on the Robot page."], ["sparkle", "Show me", "Show the robot what it should notice. It finds the sensor and the limit by itself. It is under New program."], ["radar", "Detect", "New blocks for radar, laser scanner, motion sensor, compass and air. They need no wheels."], ["screen", "Windows", "The app runs on Linux, and now also on Windows 10 and 11."], ["home", "Home", "Your robot and all your programs. Run any of them with one tap."], ["search", "Search", "Ctrl K finds blocks, programs and everything the app can do. A whole sentence becomes blocks."], ["robot", "Robot", "What it has, its wheels, brakes and pins, all on one page."],
   ["screen", "Runs on", "Beside Run: choose your robot, or practice on the screen."], ["stop", "Stop", "One red button, always in the same place."], ["bulb", "Dark or light", "Choose the look under Settings."]];
 const RELEASES = "https://github.com/ioannis-madimenos/odroid-ros-studio/releases";
 /** "What is new" */
